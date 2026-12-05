@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Shukran Hajj Umrah">
+  <rect width="32" height="32" rx="8" fill="#30251B"/>
+  <rect x="2.2" y="2.2" width="27.6" height="27.6" rx="6" fill="none" stroke="#C99536" stroke-width="1.6"/>
+  <path d="M16 6.2L19 9.2H23V13.2L26 16.2L23 19.2V23.2H19L16 26.2L13 23.2H9V19.2L6 16.2L9 13.2V9.2H13L16 6.2Z" fill="none" stroke="#E5C58B" stroke-width="1.35"/>
+  <rect x="12.2" y="12.4" width="7.6" height="7.6" rx="1" fill="#FFFFFF" stroke="#C99536" stroke-width="1.1"/>
+  <line x1="12.2" y1="14.6" x2="19.8" y2="14.6" stroke="#C99536" stroke-width="1.1"/>
+</svg>
