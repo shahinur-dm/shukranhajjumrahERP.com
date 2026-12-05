@@ -6,6 +6,15 @@ export { DEMO_ADMIN, DEMO_ADMIN_ALIASES };
 
 const DEMO_EMAILS = DEMO_ADMIN_ALIASES.filter((value) => value.includes("@"));
 
+export function isDemoModeAllowed() {
+  return (
+    process.env.NODE_ENV !== "production" ||
+    process.env.SHUKRAN_DEMO_MODE === "1" ||
+    process.env.MONGODB_URI === "memory" ||
+    process.env.USE_MEMORY_MONGO === "1"
+  );
+}
+
 export function normalizeLoginId(value: string) {
   return String(value || "").trim().toLowerCase();
 }
@@ -19,7 +28,10 @@ export async function findDemoAdmin() {
 }
 
 export async function ensureDemoAdminUser(locationId?: unknown, opts?: { resetPassword?: boolean }) {
-  const resetPassword = opts?.resetPassword ?? process.env.NODE_ENV !== "production";
+  if (!isDemoModeAllowed()) {
+    throw new Error("demo_admin_disabled_in_production");
+  }
+  const resetPassword = opts?.resetPassword ?? true;
   let admin = await findDemoAdmin();
   if (!admin) {
     admin = await User.create({
@@ -45,16 +57,15 @@ export async function ensureDemoAdminUser(locationId?: unknown, opts?: { resetPa
   return admin;
 }
 
-/** Demo email + demo password always unlocks, even if the stored hash is stale. */
+/** In isolated demo mode only, demo credentials unlock and sync the hashed demo admin user. */
 export async function resolveLoginUser(email: string, password: string) {
   const loginId = normalizeLoginId(email);
   let user = await User.findOne({ email: loginId });
 
-  if (!user && isDemoAdminIdentity(loginId)) {
-    user = await findDemoAdmin();
-  }
-
-  if (isDemoAdminIdentity(loginId) && password === DEMO_ADMIN.password) {
+  if (isDemoModeAllowed() && isDemoAdminIdentity(loginId) && password === DEMO_ADMIN.password) {
+    if (!user) {
+      user = await findDemoAdmin();
+    }
     if (!user) {
       return ensureDemoAdminUser();
     }

@@ -28,8 +28,11 @@ export default function LoginPage() {
   const locale = useLocale();
   const bn = locale === "bn";
   const router = useRouter();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const showDemoCreds =
+    process.env.NODE_ENV !== "production" ||
+    process.env.NEXT_PUBLIC_DEMO_MODE === "1";
+  const [email, setEmail] = useState(showDemoCreds ? BRAND.demoEmail : "");
+  const [password, setPassword] = useState(showDemoCreds ? BRAND.demoPassword : "");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -257,7 +260,7 @@ export default function LoginPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   autoComplete="username"
-                  placeholder={BRAND.demoEmail}
+                  placeholder={showDemoCreds ? BRAND.demoEmail : "email@company.com"}
                   required
                 />
               </span>
@@ -294,22 +297,24 @@ export default function LoginPage() {
             </button>
           </div>
 
-          <button type="button" onClick={fillDemo} className="erp-login-demo">
-            <div className="erp-login-demo-head">
-              <span>{bn ? "ডেমো অ্যাডমিন" : "Demo admin"}</span>
-              <strong>{bn ? "এক ক্লিকে লগইন" : "Sign in instantly"}</strong>
-            </div>
-            <div className="erp-login-creds">
-              <span>
-                <small>{bn ? "ইমেইল" : "Email"}</small>
-                {BRAND.demoEmail}
-              </span>
-              <span>
-                <small>{bn ? "পাসওয়ার্ড" : "Password"}</small>
-                {BRAND.demoPassword}
-              </span>
-            </div>
-          </button>
+          {showDemoCreds ? (
+            <button type="button" onClick={fillDemo} className="erp-login-demo">
+              <div className="erp-login-demo-head">
+                <span>{bn ? "ডেমো অ্যাডমিন" : "Demo admin"}</span>
+                <strong>{bn ? "এক ক্লিকে লগইন" : "Sign in instantly"}</strong>
+              </div>
+              <div className="erp-login-creds">
+                <span>
+                  <small>{bn ? "ইমেইল" : "Email"}</small>
+                  {BRAND.demoEmail}
+                </span>
+                <span>
+                  <small>{bn ? "পাসওয়ার্ড" : "Password"}</small>
+                  {BRAND.demoPassword}
+                </span>
+              </div>
+            </button>
+          ) : null}
 
           <div className="erp-login-access">
             <p className="erp-login-access-title">{bn ? "লগইনের পর যা পাবেন" : "After you sign in"}</p>

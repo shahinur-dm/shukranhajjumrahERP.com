@@ -1,8 +1,7 @@
 import dns from "node:dns";
 import mongoose from "mongoose";
-import { hashPassword } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
-import { DEMO_ADMIN } from "@/lib/seed-data";
+import { ensureDemoAdminUser } from "@/lib/demo-admin";
 import {
   EMPTY_COMPONENTS,
   computePayrollTotals,
@@ -307,19 +306,7 @@ export async function runShukranDemoSeed(opts: DemoSeedOptions = {}) {
     ]);
   }
 
-  let adminUser = await User.findOne({ email: DEMO_ADMIN.email });
-  if (!adminUser) {
-    adminUser = await User.create({
-      name: DEMO_ADMIN.name,
-      email: DEMO_ADMIN.email,
-      passwordHash: await hashPassword(DEMO_ADMIN.password),
-      role: "admin",
-      phone: DEMO_ADMIN.phone,
-      locale: "bn",
-      isActive: true,
-      locationIds: [hq._id],
-    });
-  }
+  const adminUser = await ensureDemoAdminUser(hq._id, { resetPassword: true });
   const roleSeeds = [
     { name: "Manager Tariq", email: "manager@sigmaelevator.bd", role: "manager", phone: "01730000001", locale: "bn" },
     { name: "Cashier Nafisa", email: "cashier@sigmaelevator.bd", role: "cashier", phone: "01730000002", locale: "bn" },
@@ -327,15 +314,20 @@ export async function runShukranDemoSeed(opts: DemoSeedOptions = {}) {
     { name: "Auditor Samira", email: "viewer@sigmaelevator.bd", role: "viewer", phone: "01730000004", locale: "bn" },
   ];
   for (const r of roleSeeds) {
-    const exists = await User.findOne({ email: r.email }).lean();
-    if (!exists) {
-      await User.create({
-        ...r,
-        passwordHash: adminUser.passwordHash,
-        isActive: true,
-        locationIds: [hq._id],
-      });
-    }
+    await User.findOneAndUpdate(
+      { email: r.email },
+      {
+        $set: {
+          passwordHash: adminUser.passwordHash,
+          isActive: true,
+          locationIds: [hq._id],
+        },
+        $setOnInsert: {
+          ...r,
+        },
+      },
+      { upsert: true },
+    );
   }
 
   await ensureTravelDefaults();

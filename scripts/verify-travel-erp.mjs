@@ -100,7 +100,7 @@ async function main() {
     assert(r2.status === 401, `Expected 401 on /api/travel/finance/summary, got ${r2.status}`);
   });
 
-  const admin = await login("admin@royalgroup.bd", "admin123");
+  const admin = await login("sukranhajj@gmail.com", "Shukran@Demo2027!");
 
   // 2. All 7 new frontend routes render HTTP 200
   await test("2. All 7 travel module frontend pages return HTTP 200", async () => {
@@ -723,7 +723,7 @@ async function main() {
 
   // 14. RBAC role boundary checks using seeded viewer & cashier accounts
   await test("14. RBAC enforces role permissions (viewer & cashier blocked from restricted Travel mutations)", async () => {
-    const viewer = await login("viewer@sigmaelevator.bd", "admin123");
+    const viewer = await login("viewer@sigmaelevator.bd", "Shukran@Demo2027!");
     const vRead = await viewer.json("/api/travel/passengers");
     const vWritePax = await viewer.json("/api/travel/passengers", {
       method: "POST",
@@ -743,7 +743,7 @@ async function main() {
     assert(vWritePax.status === 403, `Viewer MUST get 403 on create passenger, got ${vWritePax.status}`);
     assert(vWriteExp.status === 403, `Viewer MUST get 403 on create expense, got ${vWriteExp.status}`);
 
-    const cashier = await login("cashier@sigmaelevator.bd", "admin123");
+    const cashier = await login("cashier@sigmaelevator.bd", "Shukran@Demo2027!");
     const cReadInv = await cashier.json("/api/travel/invoices");
     const cWritePurpose = await cashier.json("/api/travel/purposes", {
       method: "POST",

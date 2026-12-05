@@ -52,7 +52,7 @@ async function check(name, fn) {
 }
 
 async function main() {
-  const admin = await login("admin@royalgroup.bd", "admin123");
+  const admin = await login("sukranhajj@gmail.com", "Shukran@Demo2027!");
 
   // 1. Removed standalone module routes redirect cleanly
   await check("1. Removed standalone modules (Service, Products, Stock Adjustment) are blocked with 307 redirect", async () => {
@@ -165,7 +165,7 @@ async function main() {
     assert(pnlR.status === 200 && pnlR.body.rows.length === 5, "Legacy P&L report failed");
     assert(Number(pnlR.body.rows.find((r) => r.label === "Net Profit")?.value || 0) > 0, "General P&L should be healthy positive demo data");
 
-    const cashier = await login("cashier@sigmaelevator.bd", "admin123");
+    const cashier = await login("cashier@sigmaelevator.bd", "Shukran@Demo2027!");
     const cDash = await cashier.json("/api/dashboard");
     assert(cDash.status === 200, "Cashier dashboard failed");
     assert(cDash.body.travelDashboard.canViewFinance === false, "Cashier should have canViewFinance=false");

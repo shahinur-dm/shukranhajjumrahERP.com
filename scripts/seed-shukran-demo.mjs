@@ -15,8 +15,8 @@ async function main() {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      email: process.env.DEMO_ADMIN_EMAIL || "admin@royalgroup.bd",
-      password: process.env.DEMO_ADMIN_PASSWORD || "admin123",
+      email: process.env.DEMO_ADMIN_EMAIL || "sukranhajj@gmail.com",
+      password: process.env.DEMO_ADMIN_PASSWORD || "Shukran@Demo2027!",
     }),
   });
   if (!loginRes.ok) {

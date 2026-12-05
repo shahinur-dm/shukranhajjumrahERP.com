@@ -7,23 +7,14 @@
 import ITEM_LIST from "./item-list-catalog.json";
 
 export const DEMO_ADMIN = {
-  email: "admin@royalgroup.bd",
-  password: "admin123",
+  email: "sukranhajj@gmail.com",
+  password: "Shukran@Demo2027!",
   name: "সিস্টেম অ্যাডমিন",
   phone: "01700000000",
 };
 
-/** Local demo aliases only. Production unlocks solely via `admin@sigmaelevator.bd`. */
-const LEGACY_ADMIN_ALIASES = [
-  "admin@sigmaelevator.bd",
-  "admin@ditpharma.bd",
-  "admin@greenpharma.bd",
-  "admin@nureng.bd",
-  "admin@nurengineering.bd",
-  "admin",
-];
-
-export const DEMO_ADMIN_ALIASES = [DEMO_ADMIN.email, ...LEGACY_ADMIN_ALIASES];
+/** Demo admin identity used solely in isolated demo mode. */
+export const DEMO_ADMIN_ALIASES = [DEMO_ADMIN.email];
 
 /** Fixed catalog suppliers used on product cards (stable mobiles = stable identity) */
 export const CATALOG_SUPPLIERS = [
