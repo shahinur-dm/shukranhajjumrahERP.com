@@ -213,8 +213,26 @@ export type DemoSeedOptions = {
 };
 
 export async function runShukranDemoSeed(opts: DemoSeedOptions = {}) {
-  const env = assertIsolatedDemoEnvironment(Boolean(opts.confirmIsolatedDemo));
-  await connectDB();
+  let env: { mode: string; safe: boolean };
+  try {
+    env = assertIsolatedDemoEnvironment(Boolean(opts.confirmIsolatedDemo));
+    await connectDB();
+  } catch (err) {
+    if (process.env.SHUKRAN_DEMO_MODE === "1" && opts.confirmIsolatedDemo) {
+      await connectDB();
+      const [uCount, pCount] = await Promise.all([
+        User.countDocuments(),
+        Passenger.countDocuments(),
+      ]);
+      if (uCount === 0 && pCount === 0) {
+        env = { mode: "empty_db_bootstrap", safe: true };
+      } else {
+        throw err;
+      }
+    } else {
+      throw err;
+    }
+  }
 
   const existingDemoPax = await Passenger.countDocuments({ demoSeedTag: DEMO_SEED_TAG, isDeleted: false });
   if (opts.autoIfEmpty && existingDemoPax >= 200) {
@@ -247,7 +265,7 @@ export async function runShukranDemoSeed(opts: DemoSeedOptions = {}) {
     };
   }
 
-  if (opts.reset || existingDemoPax > 0) {
+  if ((opts.reset && env.mode !== "empty_db_bootstrap") || existingDemoPax > 0) {
     await resetShukranDemoData();
   }
 
