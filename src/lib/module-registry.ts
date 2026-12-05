@@ -505,12 +505,40 @@ const REPORT_IDS = [
   "crm-reports",
 ];
 
+const REPORT_TITLE_LABELS: Record<string, { bn: string; en: string }> = {
+  "report-profit-loss": { bn: "লাভ-ক্ষতি", en: "Profit & Loss" },
+  "report-purchase-sell": { bn: "ক্রয় ও বিক্রয়", en: "Purchase & Sale" },
+  "report-tax": { bn: "ট্যাক্স রিপোর্ট", en: "Tax Report" },
+  "report-customer-supplier": { bn: "কাস্টমার ও সরবরাহকারী", en: "Customer & Supplier" },
+  "report-customer-groups": { bn: "গ্রাহক গ্রুপ", en: "Customer Groups" },
+  "report-stock": { bn: "স্টক রিপোর্ট", en: "Stock Report" },
+  "report-stock-adjustment": { bn: "স্টক সমন্বয়", en: "Stock Adjustment" },
+  "report-trending": { bn: "ট্রেন্ডিং আইটেম", en: "Trending Items" },
+  "report-items": { bn: "আইটেম রিপোর্ট", en: "Items Report" },
+  "report-product-purchase": { bn: "ক্রয় আইটেম", en: "Item Purchases" },
+  "report-product-sell": { bn: "বিক্রয় আইটেম", en: "Item Sales" },
+  "report-purchase-payment": { bn: "ক্রয় পেমেন্ট বকেয়া", en: "Purchase Payments" },
+  "report-sell-payment": { bn: "বিক্রয় পেমেন্ট বকেয়া", en: "Sales Payments" },
+  "report-expense": { bn: "খরচ রিপোর্ট", en: "Expense Report" },
+  "report-register": { bn: "ক্যাশ রেজিস্টার", en: "Register Report" },
+  "report-sales-rep": { bn: "সেলস প্রতিনিধি", en: "Sales Rep Report" },
+  "report-activity-log": { bn: "অ্যাক্টিভিটি লগ", en: "Activity Log" },
+  "report-service": { bn: "সার্ভিস রিপোর্ট", en: "Service Report" },
+  "balance-sheet": { bn: "ব্যালেন্স শীট", en: "Balance Sheet" },
+  "trial-balance": { bn: "ট্রায়াল ব্যালেন্স", en: "Trial Balance" },
+  "cash-flow": { bn: "ক্যাশ ফ্লো", en: "Cash Flow" },
+  "account-report": { bn: "অ্যাকাউন্ট রিপোর্ট", en: "Account Report" },
+  "crm-reports": { bn: "সিআরএম রিপোর্ট", en: "CRM Reports" },
+};
+
 for (const id of REPORT_IDS) {
   if (!MODULE_REGISTRY[id]) {
+    const custom = REPORT_TITLE_LABELS[id];
+    const fallback = id.replace(/report-/, "").replace(/-/g, " ");
     MODULE_REGISTRY[id] = {
       id,
-      titleBn: id.replace(/report-/, "").replace(/-/g, " "),
-      titleEn: id.replace(/report-/, "").replace(/-/g, " "),
+      titleBn: custom?.bn || fallback,
+      titleEn: custom?.en || fallback,
       apiPath: `/api/reports/${id.replace(/^report-/, "")}`,
       reportType: "summary",
       columns: [

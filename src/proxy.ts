@@ -23,9 +23,16 @@ export default async function proxy(req: NextRequest) {
     return NextResponse.next();
   }
 
-  if (PUBLIC.some((p) => pathname === p || pathname.startsWith(p + "/"))) {
+  if (
+    PUBLIC.some((p) => pathname === p || pathname.startsWith(p + "/"))
+  ) {
     return NextResponse.next();
   }
+
+  const REMOVED_STANDALONE_ROUTE =
+    /^\/(services|products|stock\/adjustments|reports\/service|reports\/stock-adjustment)(\/.*)?$/.test(
+      pathname,
+    );
 
   const token = req.cookies.get("gp_erp_session")?.value;
   if (!token) {
@@ -39,6 +46,9 @@ export default async function proxy(req: NextRequest) {
     const secret = process.env.AUTH_SECRET;
     if (!secret) throw new Error("no secret");
     await jwtVerify(token, new TextEncoder().encode(secret));
+    if (REMOVED_STANDALONE_ROUTE) {
+      return NextResponse.redirect(new URL("/dashboard", req.url));
+    }
     return NextResponse.next();
   } catch {
     if (pathname.startsWith("/api/")) {

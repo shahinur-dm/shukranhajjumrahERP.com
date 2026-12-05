@@ -54,10 +54,10 @@ export default function LoginPage() {
         }
         return;
       }
-      await fetch("/api/seed", {
+      await fetch("/api/travel/demo-seed", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: "{}",
+        body: JSON.stringify({ autoIfEmpty: true }),
       }).catch(() => {});
       router.push("/dashboard");
       router.refresh();

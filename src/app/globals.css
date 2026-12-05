@@ -5135,3 +5135,29 @@ input[type="date"].fu-search {
 .fu-del {
   color: var(--gp-danger);
 }
+
+/* ── Shukran Colorful Travel ERP Dashboard Cards ── */
+.shk-kpi-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  border: 1px solid #E9E1D5;
+  border-radius: 14px;
+  padding: 14px 16px;
+  box-shadow: 0 1px 3px rgba(48, 37, 27, 0.05);
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+  text-decoration: none;
+}
+.shk-kpi-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 16px rgba(48, 37, 27, 0.09);
+}
+.shk-kpi-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
+}

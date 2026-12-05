@@ -13,6 +13,15 @@ import { getCrudConfig, isReadOnlyModule, type CrudConfig } from "@/lib/crud-con
 import { useDebouncedValue } from "@/lib/hooks";
 import { animateIn, animateStagger } from "@/lib/gsap";
 
+const SUMMARY_LABELS_BN: Record<string, string> = {
+  "Total Sales": "মোট বিক্রয়",
+  "Total Purchase": "মোট ক্রয়",
+  "Total Expense": "মোট খরচ",
+  "Gross Profit": "মোট মুনাফা",
+  "Net Profit": "নিট মুনাফা",
+  Total: "সর্বমোট",
+};
+
 function cellValue(
   row: Record<string, unknown>,
   key: string,
@@ -21,6 +30,9 @@ function cellValue(
 ) {
   const v = row[key];
   if (v == null) return "";
+  if (key === "label" && locale === "bn" && typeof v === "string" && SUMMARY_LABELS_BN[v]) {
+    return SUMMARY_LABELS_BN[v];
+  }
   if (format === "money") return formatBDT(Number(v), locale);
   if (format === "date") return formatDateBD(String(v), locale);
   if (Array.isArray(v)) {

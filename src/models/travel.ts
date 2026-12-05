@@ -20,6 +20,39 @@ const TravelSettingsSchema = new Schema(
   { timestamps: true },
 );
 
+const TravelPackageSchema = new Schema(
+  {
+    packageCode: { type: String, required: true, unique: true },
+    packageType: { type: String, enum: ["umrah", "hajj"], required: true, index: true },
+    categoryTier: { type: String, enum: ["economy", "standard", "premium", "custom"], required: true },
+    name: { type: String, required: true, trim: true },
+    nameBn: { type: String, default: "" },
+    basePrice: { type: Number, required: true, min: 0 },
+    isStartingPrice: { type: Boolean, default: false },
+    durationDays: { type: Number, default: 14 },
+    durationCategory: { type: String, default: "" },
+    makkahHotel: { type: String, default: "" },
+    makkahDistance: { type: String, default: "" },
+    madinahHotel: { type: String, default: "" },
+    madinahDistance: { type: String, default: "" },
+    airline: { type: String, default: "" },
+    foodIncluded: { type: String, default: "" },
+    transport: { type: String, default: "" },
+    ziyara: { type: Boolean, default: true },
+    guideServices: { type: Boolean, default: true },
+    trainingWorkshop: { type: Boolean, default: true },
+    expectedDepartureDate: { type: Date },
+    expectedReturnDate: { type: Date },
+    notes: { type: String, default: "" },
+    sourceUrl: { type: String, default: "https://shukranhajjumrah.com/" },
+    retrievedDate: { type: String, default: "2026-12-05" },
+    isReference: { type: Boolean, default: true },
+    isDemoData: { type: Boolean, default: false, index: true },
+    demoSeedTag: { type: String, default: "", index: true },
+  },
+  { timestamps: true },
+);
+
 const TravelAgentSchema = new Schema(
   {
     agentCode: { type: String, required: true, unique: true },
@@ -34,6 +67,8 @@ const TravelAgentSchema = new Schema(
     status: { type: String, enum: ["active", "inactive"], default: "active" },
     openingBalance: { type: Number, default: 0 },
     notes: { type: String, default: "" },
+    isDemoData: { type: Boolean, default: false, index: true },
+    demoSeedTag: { type: String, default: "", index: true },
     isDeleted: { type: Boolean, default: false, index: true },
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
     updatedBy: { type: Schema.Types.ObjectId, ref: "User" },
@@ -187,7 +222,22 @@ const UmrahGroupSchema = new Schema(
       enum: ["open", "full", "departed", "completed", "cancelled"],
       default: "open",
     },
+    tier: { type: String, default: "standard" },
+    makkahHotel: { type: String, default: "" },
+    makkahDistance: { type: String, default: "" },
+    madinahHotel: { type: String, default: "" },
+    madinahDistance: { type: String, default: "" },
+    airline: { type: String, default: "" },
+    foodIncluded: { type: String, default: "" },
+    transport: { type: String, default: "" },
+    ziyara: { type: Boolean, default: true },
+    guideServices: { type: Boolean, default: true },
+    trainingWorkshop: { type: Boolean, default: true },
+    sourceUrl: { type: String, default: "" },
+    retrievedDate: { type: String, default: "" },
     notes: { type: String, default: "" },
+    isDemoData: { type: Boolean, default: false, index: true },
+    demoSeedTag: { type: String, default: "", index: true },
     isDeleted: { type: Boolean, default: false, index: true },
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
   },
@@ -280,6 +330,8 @@ const TravelInvoiceSchema = new Schema(
     invoiceDate: { type: Date, default: Date.now, index: true },
     dueDate: { type: Date, index: true },
     notes: { type: String, default: "" },
+    isDemoData: { type: Boolean, default: false, index: true },
+    demoSeedTag: { type: String, default: "", index: true },
     idempotencyKey: { type: String, unique: true, sparse: true },
     isVoided: { type: Boolean, default: false, index: true },
     voidReason: { type: String, default: "" },
@@ -430,6 +482,7 @@ const TravelCounterSchema = new Schema(
 );
 
 export const TravelCounter = models.TravelCounter || model("TravelCounter", TravelCounterSchema);
+export const TravelPackage = models.TravelPackage || model("TravelPackage", TravelPackageSchema);
 export const TravelSettings = models.TravelSettings || model("TravelSettings", TravelSettingsSchema);
 export const TravelAgent = models.TravelAgent || model("TravelAgent", TravelAgentSchema);
 export const Passenger = models.Passenger || model("Passenger", PassengerSchema);

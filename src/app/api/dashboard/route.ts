@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { readSession } from "@/lib/auth";
+import { buildTravelDashboardData } from "@/lib/travel/dashboard-analytics";
+import { ensureTravelDefaults } from "@/lib/travel/defaults";
 import {
   Sale,
   Purchase,
@@ -155,6 +157,7 @@ export async function GET(req: NextRequest) {
     pendingShipments,
     salesByStatusAgg,
     expensesByCategoryAgg,
+    travelDashboard,
   ] = await Promise.all([
     Sale.aggregate([
       { $match: { ...saleMatch, saleDate: { $gte: startOfToday } } },
@@ -273,11 +276,11 @@ export async function GET(req: NextRequest) {
     PurchaseRequisition.find({ status: "pending" }).limit(10).lean(),
     Shipment.find({ status: "pending" }).limit(10).lean(),
     Sale.aggregate([
-      { 
+      {
         $match: {
           ...(Object.keys(dateFilter).length ? dateFilter : { saleDate: { $gte: thirtyDaysAgo } }),
-          ...(locationId ? { locationId } : {})
-        }
+          ...(locationId ? { locationId } : {}),
+        },
       },
       { $group: { _id: "$status", total: { $sum: "$grandTotal" } } },
     ]),
@@ -289,6 +292,9 @@ export async function GET(req: NextRequest) {
       },
       { $group: { _id: "$category", total: { $sum: "$amount" } } },
     ]),
+    ensureTravelDefaults().then(() =>
+      buildTravelDashboardData({ role: session.role, from, to }),
+    ),
   ]);
 
   const lowStock = products
@@ -343,5 +349,6 @@ export async function GET(req: NextRequest) {
       purchaseRequisitions: requisitions,
       pendingShipments,
     },
+    travelDashboard,
   });
 }

@@ -22,16 +22,17 @@ import {
   BarChart3,
   List,
   Package,
-  RotateCcw,
   ShoppingCart,
   Truck,
   Users,
 } from "lucide-react";
 import { AlertBanner, EmptyState, Field, Modal } from "@/components/ui";
-import { CompanyToday, type CompanyTodayData } from "@/components/CompanyToday";
+import {
+  TravelDashboardSection,
+  type TravelDashboardPayload,
+} from "@/components/travel/TravelDashboardSection";
 import { formatBDT } from "@/lib/utils";
 import { fetchJson } from "@/lib/fetch-json";
-import { todayKey } from "@/lib/service-visit";
 
 type Dash = {
   kpis: {
@@ -66,6 +67,7 @@ type Dash = {
     purchaseRequisitions: { reqNo?: string; locationName?: string; status?: string }[];
     pendingShipments: { shipmentNo?: string; customerName?: string; status?: string }[];
   };
+  travelDashboard?: TravelDashboardPayload;
 };
 
 function dashTk(amount: number, locale: string) {
@@ -94,7 +96,6 @@ export default function DashboardPage() {
   const [locationId, setLocationId] = useState("");
   const [showFilters, setShowFilters] = useState(false);
   const [modal, setModal] = useState<{ title: string; rows: Record<string, unknown>[] } | null>(null);
-  const [company, setCompany] = useState<CompanyTodayData | null>(null);
   const [loadError, setLoadError] = useState("");
   const [todayLabel, setTodayLabel] = useState("");
 
@@ -104,31 +105,27 @@ export default function DashboardPage() {
     if (to) qs.set("to", to);
     if (locationId) qs.set("locationId", locationId);
     setLoadError("");
-    const [dash, today] = await Promise.all([
-      fetchJson<Dash>(`/api/dashboard?${qs}`),
-      fetchJson<CompanyTodayData>(`/api/today?date=${todayKey()}`),
-    ]);
+    const dash = await fetchJson<Dash>(`/api/dashboard?${qs}`);
     if (dash.ok && dash.data) setData(dash.data);
     else setLoadError(t("common.error"));
-    if (today.ok && today.data) setCompany(today.data);
   }
 
   useEffect(() => {
-    load();
+    const t1 = setTimeout(() => {
+      void load();
+      setTodayLabel(
+        new Date().toLocaleDateString(locale === "bn" ? "bn-BD" : "en-GB", {
+          timeZone: "Asia/Dhaka",
+          numberingSystem: "latn",
+          weekday: "long",
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+        }),
+      );
+    }, 0);
+    return () => clearTimeout(t1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    setTodayLabel(
-      new Date().toLocaleDateString(locale === "bn" ? "bn-BD" : "en-GB", {
-        timeZone: "Asia/Dhaka",
-        numberingSystem: "latn",
-        weekday: "long",
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-      }),
-    );
   }, [locale]);
 
   async function openBreakdown(type: string, title: string) {
@@ -181,7 +178,9 @@ export default function DashboardPage() {
       </div>
 
       {loadError ? <AlertBanner tone="error" message={loadError} /> : null}
-      <CompanyToday data={company} locale={locale} />
+      {data?.travelDashboard ? (
+        <TravelDashboardSection data={data.travelDashboard} locale={locale} />
+      ) : null}
 
       {showFilters ? (
         <div className="dash-filter">
@@ -352,35 +351,35 @@ export default function DashboardPage() {
       <div className="dash-panel">
         <h2 className="mb-2">{bn ? "দ্রুত কাজ" : "Quick actions"}</h2>
         <div className="dash-qa-grid">
-          <button type="button" className="dash-qa dash-qa-blue" onClick={() => openBreakdown("due", t("dashboard.salesPaymentDue"))}>
+          <Link href="/travel/passengers" className="dash-qa dash-qa-blue">
+            <Users className="h-4 w-4" />
+            {bn ? "পাসপোর্ট / যাত্রী" : "Passport / Pax"}
+          </Link>
+          <Link href="/travel/invoices" className="dash-qa dash-qa-purple">
             <ShoppingCart className="h-4 w-4" />
-            {t("dashboard.salesPaymentDue")}
-          </button>
+            {bn ? "স্মার্ট ইনভয়েস" : "Smart Invoices"}
+          </Link>
+          <Link href="/travel/umrah" className="dash-qa dash-qa-green">
+            <List className="h-4 w-4" />
+            {bn ? "ওমরাহ গ্রুপ" : "Umrah Groups"}
+          </Link>
+          <Link href="/travel/hajj" className="dash-qa dash-qa-amber">
+            <Package className="h-4 w-4" />
+            {bn ? "হজ্জ ব্যবস্থাপনা" : "Hajj Management"}
+          </Link>
+          <Link href="/travel/finance" className="dash-qa dash-qa-mint">
+            <BarChart3 className="h-4 w-4" />
+            {bn ? "ভেন্ডর পেমেন্ট ও লাভ-ক্ষতি" : "Vendor Pay & P&L"}
+          </Link>
           <button type="button" className="dash-qa dash-qa-orange" onClick={() => openBreakdown("purchase-due", t("dashboard.purchasePaymentDue"))}>
             <Truck className="h-4 w-4" />
             {t("dashboard.purchasePaymentDue")}
           </button>
-          <Link href="/sales" className="dash-qa dash-qa-purple">
-            <List className="h-4 w-4" />
-            {t("dashboard.recentSales")}
+          <Link href="/purchases" className="dash-qa dash-qa-blue">
+            <Truck className="h-4 w-4" />
+            {t("nav.purchases")}
           </Link>
-          <Link href="/purchases/requisition" className="dash-qa dash-qa-green">
-            <Users className="h-4 w-4" />
-            {t("dashboard.purchaseRequisition")}
-          </Link>
-          <Link href="/pos" className="dash-qa dash-qa-blue">
-            <ShoppingCart className="h-4 w-4" />
-            {t("nav.pos")}
-          </Link>
-          <Link href="/purchases/returns" className="dash-qa dash-qa-orange">
-            <RotateCcw className="h-4 w-4" />
-            {t("nav.purchaseReturns")}
-          </Link>
-          <Link href="/stock" className="dash-qa dash-qa-mint">
-            <Package className="h-4 w-4" />
-            {t("nav.stock")}
-          </Link>
-          <Link href="/reports" className="dash-qa dash-qa-amber">
+          <Link href="/reports/profit-loss" className="dash-qa dash-qa-amber">
             <BarChart3 className="h-4 w-4" />
             {t("nav.reports")}
           </Link>
