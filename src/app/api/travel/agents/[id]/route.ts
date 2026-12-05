@@ -1,0 +1,144 @@
+import { NextRequest, NextResponse } from "next/server";
+import { connectDB } from "@/lib/db";
+import { recordTravelAudit } from "@/lib/travel/defaults";
+import { roundMoney } from "@/lib/travel/money";
+import { requireTravelPermission } from "@/lib/travel/rbac";
+import { AgentLedgerEntry, Passenger, TravelAgent, TravelInvoice } from "@/models/travel";
+
+type Ctx = { params: Promise<{ id: string }> };
+
+export async function GET(req: NextRequest, ctx: Ctx) {
+  const { error } = await requireTravelPermission("travel:agents.view");
+  if (error) return error;
+  await connectDB();
+  const { id } = await ctx.params;
+
+  const sp = req.nextUrl.searchParams;
+  const from = sp.get("from");
+  const to = sp.get("to");
+
+  const agent = await TravelAgent.findOne({ _id: id, isDeleted: false }).lean() as {
+    _id: unknown;
+    openingBalance?: number;
+  } | null;
+  if (!agent) return NextResponse.json({ error: "not_found" }, { status: 404 });
+
+  const ledgerFilter: Record<string, unknown> = { agentId: id };
+  if (from || to) {
+    const range: Record<string, Date> = {};
+    if (from) range.$gte = new Date(`${from}T00:00:00.000Z`);
+    if (to) range.$lte = new Date(`${to}T23:59:59.999Z`);
+    ledgerFilter.entryDate = range;
+  }
+
+  const [passengers, invoices, ledgerEntries] = await Promise.all([
+    Passenger.find({ agentId: id, isDeleted: false })
+      .select("-photoDataUrl -passportCopyDataUrl")
+      .sort({ createdAt: -1 })
+      .lean(),
+    TravelInvoice.find({ agentId: id, isVoided: false })
+      .populate("passengerId", "fullName passportNumber paxCode")
+      .sort({ invoiceDate: -1 })
+      .lean(),
+    AgentLedgerEntry.find(ledgerFilter)
+      .populate("passengerId", "fullName passportNumber paxCode")
+      .populate("invoiceId", "invoiceNo purposeName")
+      .sort({ entryDate: 1, createdAt: 1 })
+      .lean(),
+  ]);
+
+  let running = roundMoney(agent.openingBalance || 0);
+  const statement = ledgerEntries.map((row) => {
+    running = roundMoney(running + roundMoney(row.debit) - roundMoney(row.credit));
+    return { ...row, runningBalance: running };
+  });
+
+  const totalBilling = roundMoney(
+    roundMoney(agent.openingBalance || 0) +
+      ledgerEntries.reduce((s, r) => s + roundMoney(r.debit), 0),
+  );
+  const totalCollected = roundMoney(
+    ledgerEntries.reduce((s, r) => s + roundMoney(r.credit), 0),
+  );
+  const net = roundMoney(totalBilling - totalCollected);
+
+  return NextResponse.json({
+    data: {
+      agent,
+      summary: {
+        totalPassengers: passengers.length,
+        totalBilling,
+        totalCollected,
+        outstandingBalance: net > 0 ? net : 0,
+        advanceBalance: net < 0 ? Math.abs(net) : 0,
+      },
+      passengers,
+      invoices,
+      statement,
+    },
+  });
+}
+
+export async function PUT(req: NextRequest, ctx: Ctx) {
+  const { session, error } = await requireTravelPermission("travel:agents.manage");
+  if (error || !session) return error!;
+  await connectDB();
+  const { id } = await ctx.params;
+  const body = await req.json();
+
+  const updated = await TravelAgent.findOneAndUpdate(
+    { _id: id, isDeleted: false },
+    {
+      $set: {
+        ...(body.name !== undefined ? { name: String(body.name).trim() } : {}),
+        ...(body.agentType !== undefined ? { agentType: body.agentType === "foreign" ? "foreign" : "local" } : {}),
+        ...(body.country !== undefined ? { country: String(body.country).trim() } : {}),
+        ...(body.address !== undefined ? { address: String(body.address).trim() } : {}),
+        ...(body.phone !== undefined ? { phone: String(body.phone).trim() } : {}),
+        ...(body.whatsapp !== undefined ? { whatsapp: String(body.whatsapp).trim() } : {}),
+        ...(body.email !== undefined ? { email: String(body.email).trim() } : {}),
+        ...(body.contactPerson !== undefined ? { contactPerson: String(body.contactPerson).trim() } : {}),
+        ...(body.status !== undefined ? { status: body.status === "inactive" ? "inactive" : "active" } : {}),
+        ...(body.notes !== undefined ? { notes: String(body.notes).trim() } : {}),
+        updatedBy: session.id,
+      },
+    },
+    { new: true },
+  );
+  if (!updated) return NextResponse.json({ error: "not_found" }, { status: 404 });
+
+  await recordTravelAudit({
+    module: "agents",
+    entityType: "TravelAgent",
+    entityId: id,
+    action: "update",
+    summary: `Updated agent ${updated.name}`,
+    actorId: session.id,
+    actorName: session.name,
+  });
+
+  return NextResponse.json({ data: updated });
+}
+
+export async function DELETE(_req: NextRequest, ctx: Ctx) {
+  const { session, error } = await requireTravelPermission("travel:agents.manage");
+  if (error || !session) return error!;
+  await connectDB();
+  const { id } = await ctx.params;
+
+  const hasEntries = await AgentLedgerEntry.countDocuments({ agentId: id });
+  if (hasEntries > 0) {
+    return NextResponse.json(
+      { error: "in_use", message: "Cannot delete agent with financial ledger history." },
+      { status: 409 },
+    );
+  }
+
+  const deleted = await TravelAgent.findOneAndUpdate(
+    { _id: id, isDeleted: false },
+    { $set: { isDeleted: true, updatedBy: session.id } },
+    { new: true },
+  );
+  if (!deleted) return NextResponse.json({ error: "not_found" }, { status: 404 });
+  return NextResponse.json({ ok: true });
+}

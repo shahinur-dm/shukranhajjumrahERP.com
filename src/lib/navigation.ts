@@ -23,6 +23,12 @@ import {
   Radio,
   AlertTriangle,
   ClipboardList,
+  BookOpenCheck,
+  UserCheck,
+  ListChecks,
+  Compass,
+  Receipt,
+  TrendingUp,
 } from "lucide-react";
 
 export type NavItem = {
@@ -38,6 +44,21 @@ export type NavItem = {
 export const NAV_TREE: NavItem[] = [
   { href: "/dashboard", labelKey: "nav.dashboard", icon: LayoutDashboard },
   { href: "/m", labelKey: "nav.fieldToday", icon: Smartphone },
+  { href: "/travel/passengers", labelKey: "nav.travelPassengers", icon: BookOpenCheck },
+  { href: "/travel/agents", labelKey: "nav.travelAgents", icon: UserCheck },
+  { href: "/travel/vendors", labelKey: "nav.travelVendors", icon: Building2 },
+  { href: "/travel/purposes", labelKey: "nav.travelPurposes", icon: ListChecks },
+  {
+    href: "/travel/umrah",
+    labelKey: "nav.travelUmrahHajj",
+    icon: Compass,
+    children: [
+      { href: "/travel/umrah", labelKey: "nav.travelUmrah", icon: Compass },
+      { href: "/travel/hajj", labelKey: "nav.travelHajj", icon: CalendarDays },
+    ],
+  },
+  { href: "/travel/invoices", labelKey: "nav.travelInvoices", icon: Receipt },
+  { href: "/travel/finance", labelKey: "nav.travelFinance", icon: TrendingUp },
   {
     labelKey: "nav.salesCrm",
     icon: ShoppingCart,
@@ -187,6 +208,14 @@ export const NAV_TREE: NavItem[] = [
 const VIEWER_HREFS = new Set([
   "/dashboard",
   "/m",
+  "/travel/passengers",
+  "/travel/agents",
+  "/travel/vendors",
+  "/travel/purposes",
+  "/travel/umrah",
+  "/travel/hajj",
+  "/travel/invoices",
+  "/travel/finance",
   "/contacts/customers",
   "/services/dispatch",
   "/services",
@@ -223,6 +252,11 @@ const VIEWER_HREFS = new Set([
 const CASHIER_HREFS = new Set([
   "/dashboard",
   "/m",
+  "/travel/passengers",
+  "/travel/agents",
+  "/travel/umrah",
+  "/travel/hajj",
+  "/travel/invoices",
   "/contacts/customers",
   "/pos?mode=quotation",
   "/pos",
@@ -235,6 +269,14 @@ const CASHIER_HREFS = new Set([
 
 const ACCOUNTANT_HREFS = new Set([
   "/dashboard",
+  "/travel/passengers",
+  "/travel/agents",
+  "/travel/vendors",
+  "/travel/purposes",
+  "/travel/umrah",
+  "/travel/hajj",
+  "/travel/invoices",
+  "/travel/finance",
   "/hr/payroll",
   "/contacts/employees",
   "/hr/leaves",

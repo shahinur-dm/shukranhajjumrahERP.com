@@ -157,7 +157,16 @@
     "housesDue": "ডিউ কাস্টমার",
     "leaves": "ছুটি",
     "attendance": "হাজিরা",
-    "clientFollowups": "ক্লায়েন্ট ফলো-আপ"
+    "clientFollowups": "ক্লায়েন্ট ফলো-আপ",
+    "travelPassengers": "পাসপোর্ট / যাত্রী",
+    "travelAgents": "এজেন্ট ব্যবস্থাপনা",
+    "travelVendors": "ভেন্ডর ব্যবস্থাপনা",
+    "travelPurposes": "কাজের তালিকা / উদ্দেশ্য",
+    "travelUmrahHajj": "ওমরাহ ও হজ্জ",
+    "travelUmrah": "ওমরাহ গ্রুপ",
+    "travelHajj": "হজ্জ ব্যবস্থাপনা",
+    "travelInvoices": "স্মার্ট ইনভয়েস",
+    "travelFinance": "ভেন্ডর পেমেন্ট ও লাভ-ক্ষতি"
   },
   "auth": {
     "welcome": "স্বাগতম",

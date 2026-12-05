@@ -1,0 +1,450 @@
+import { Schema, model, models } from "mongoose";
+
+const TravelSettingsSchema = new Schema(
+  {
+    key: { type: String, required: true, unique: true, default: "default" },
+    adultMinAge: { type: Number, default: 12, min: 1 },
+    childMinAge: { type: Number, default: 2, min: 0 },
+    agePolicyNote: {
+      type: String,
+      default: "Default IATA/Hajj-Umrah age policy: Infant (<2 yrs), Child (2 to <12 yrs), Adult (12+ yrs). Configurable by Admin.",
+    },
+    zktecoHost: { type: String, default: "" },
+    zktecoPort: { type: Number, default: 4370 },
+    zktecoDeviceId: { type: String, default: "" },
+    zktecoCommKey: { type: String, default: "" },
+    zktecoEnabled: { type: Boolean, default: false },
+    zktecoLastSyncAt: { type: Date },
+    zktecoLastStatus: { type: String, default: "not_configured" },
+  },
+  { timestamps: true },
+);
+
+const TravelAgentSchema = new Schema(
+  {
+    agentCode: { type: String, required: true, unique: true },
+    name: { type: String, required: true, trim: true },
+    agentType: { type: String, enum: ["local", "foreign"], required: true, default: "local" },
+    country: { type: String, default: "Bangladesh", trim: true },
+    address: { type: String, default: "" },
+    phone: { type: String, required: true, trim: true },
+    whatsapp: { type: String, default: "" },
+    email: { type: String, default: "" },
+    contactPerson: { type: String, default: "" },
+    status: { type: String, enum: ["active", "inactive"], default: "active" },
+    openingBalance: { type: Number, default: 0 },
+    notes: { type: String, default: "" },
+    isDeleted: { type: Boolean, default: false, index: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+    updatedBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true },
+);
+TravelAgentSchema.index({ name: "text", phone: "text", agentCode: "text" });
+TravelAgentSchema.index({ agentType: 1, status: 1 });
+
+const PassengerSchema = new Schema(
+  {
+    paxCode: { type: String, required: true, unique: true },
+    fullName: { type: String, required: true, trim: true },
+    passportNumber: { type: String, required: true, uppercase: true, trim: true },
+    dateOfBirth: { type: Date, required: true },
+    ageCategory: { type: String, enum: ["adult", "child", "infant"], required: true },
+    gender: { type: String, enum: ["male", "female", "other"], required: true, default: "male" },
+    nationality: { type: String, default: "Bangladeshi", trim: true },
+    mobile: { type: String, required: true, trim: true },
+    address: { type: String, default: "" },
+    passportIssueDate: { type: Date },
+    passportExpiryDate: { type: Date, required: true },
+    originalPassportStatus: {
+      type: String,
+      enum: ["received", "not_received", "returned", "pending"],
+      default: "pending",
+    },
+    photoDataUrl: { type: String, default: "" },
+    photoMime: { type: String, default: "" },
+    photoName: { type: String, default: "" },
+    passportCopyDataUrl: { type: String, default: "" },
+    passportCopyMime: { type: String, default: "" },
+    passportCopyName: { type: String, default: "" },
+    clientType: { type: String, enum: ["agent", "direct", "walk_in"], default: "direct" },
+    agentId: { type: Schema.Types.ObjectId, ref: "TravelAgent", index: true },
+    notes: { type: String, default: "" },
+    isDeleted: { type: Boolean, default: false, index: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+    updatedBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true },
+);
+PassengerSchema.index(
+  { passportNumber: 1 },
+  { unique: true, partialFilterExpression: { isDeleted: false } },
+);
+PassengerSchema.index({ fullName: "text", passportNumber: "text", mobile: "text", paxCode: "text" });
+PassengerSchema.index({ passportExpiryDate: 1 });
+
+const PassengerTaskSchema = new Schema(
+  {
+    passengerId: { type: Schema.Types.ObjectId, ref: "Passenger", required: true, index: true },
+    taskType: {
+      type: String,
+      enum: ["medical", "ttc", "finger", "clearance", "ticket"],
+      required: true,
+    },
+    status: {
+      type: String,
+      enum: ["pending", "in_progress", "completed", "rejected"],
+      default: "pending",
+    },
+    assignedStaffId: { type: Schema.Types.ObjectId, ref: "User" },
+    assignedStaffName: { type: String, default: "" },
+    processingDate: { type: Date },
+    completionDate: { type: Date },
+    notes: { type: String, default: "" },
+    history: [
+      {
+        fromStatus: String,
+        toStatus: String,
+        changedBy: { type: Schema.Types.ObjectId, ref: "User" },
+        changedByName: String,
+        note: String,
+        changedAt: { type: Date, default: Date.now },
+      },
+    ],
+  },
+  { timestamps: true },
+);
+PassengerTaskSchema.index({ passengerId: 1, taskType: 1 }, { unique: true });
+
+const TravelVendorSchema = new Schema(
+  {
+    vendorCode: { type: String, required: true, unique: true },
+    name: { type: String, required: true, trim: true },
+    category: {
+      type: String,
+      enum: ["airlines", "medical", "stamping", "visa_processing", "hotel", "transport", "other"],
+      required: true,
+      default: "other",
+    },
+    isSystem: { type: Boolean, default: false },
+    systemKey: { type: String, sparse: true, unique: true },
+    contactPerson: { type: String, default: "" },
+    phone: { type: String, default: "" },
+    address: { type: String, default: "" },
+    country: { type: String, default: "Bangladesh" },
+    paymentTerms: { type: String, default: "" },
+    status: { type: String, enum: ["active", "inactive"], default: "active" },
+    notes: { type: String, default: "" },
+    isDeleted: { type: Boolean, default: false, index: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+    updatedBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true },
+);
+TravelVendorSchema.index({ name: "text", vendorCode: "text", phone: "text" });
+TravelVendorSchema.index({ category: 1, status: 1 });
+
+const WorkPurposeSchema = new Schema(
+  {
+    code: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    name: { type: String, required: true, trim: true },
+    nameBn: { type: String, default: "" },
+    category: {
+      type: String,
+      enum: ["travel", "pilgrimage", "processing", "hospitality", "other"],
+      default: "other",
+    },
+    description: { type: String, default: "" },
+    isActive: { type: Boolean, default: true, index: true },
+    isSystem: { type: Boolean, default: false },
+    sortOrder: { type: Number, default: 100 },
+    formFields: [
+      {
+        key: { type: String, required: true },
+        label: { type: String, required: true },
+        labelBn: { type: String, default: "" },
+        type: { type: String, enum: ["text", "number", "date", "select", "textarea"], default: "text" },
+        required: { type: Boolean, default: false },
+        options: [{ type: String }],
+      },
+    ],
+  },
+  { timestamps: true },
+);
+
+const UmrahGroupSchema = new Schema(
+  {
+    groupCode: { type: String, required: true, unique: true },
+    groupName: { type: String, required: true, trim: true },
+    travelMonth: { type: String, required: true },
+    departureDate: { type: Date },
+    returnDate: { type: Date },
+    packageName: { type: String, required: true, trim: true },
+    packagePrice: { type: Number, required: true, min: 0 },
+    paxLimit: { type: Number, required: true, min: 1 },
+    status: {
+      type: String,
+      enum: ["open", "full", "departed", "completed", "cancelled"],
+      default: "open",
+    },
+    notes: { type: String, default: "" },
+    isDeleted: { type: Boolean, default: false, index: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true },
+);
+UmrahGroupSchema.index({ travelMonth: 1, status: 1 });
+
+const UmrahGroupMemberSchema = new Schema(
+  {
+    groupId: { type: Schema.Types.ObjectId, ref: "UmrahGroup", required: true, index: true },
+    passengerId: { type: Schema.Types.ObjectId, ref: "Passenger", required: true, index: true },
+    packageSubOption: { type: String, default: "" },
+    agreedPrice: { type: Number, required: true, min: 0 },
+    invoiceId: { type: Schema.Types.ObjectId, ref: "TravelInvoice" },
+    notes: { type: String, default: "" },
+    assignedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    assignedAt: { type: Date, default: Date.now },
+  },
+  { timestamps: true },
+);
+UmrahGroupMemberSchema.index({ groupId: 1, passengerId: 1 }, { unique: true });
+
+const HajjSeasonSchema = new Schema(
+  {
+    seasonCode: { type: String, required: true, unique: true },
+    seasonYear: { type: Number, required: true },
+    title: { type: String, required: true, trim: true },
+    packageName: { type: String, required: true, trim: true },
+    defaultPrice: { type: Number, required: true, min: 0 },
+    defaultInstallments: { type: Number, default: 3, min: 1, max: 12 },
+    status: { type: String, enum: ["open", "active", "closed"], default: "open" },
+    notes: { type: String, default: "" },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true },
+);
+
+const HajjInstallmentSchema = new Schema(
+  {
+    installmentNo: { type: Number, required: true },
+    title: { type: String, required: true },
+    dueDate: { type: Date, required: true },
+    amountDue: { type: Number, required: true, min: 0 },
+    amountPaid: { type: Number, default: 0, min: 0 },
+    paidAt: { type: Date },
+    status: { type: String, enum: ["paid", "partial", "unpaid"], default: "unpaid" },
+    paymentRef: { type: String, default: "" },
+  },
+  { _id: true },
+);
+
+const HajjRegistrationSchema = new Schema(
+  {
+    seasonId: { type: Schema.Types.ObjectId, ref: "HajjSeason", required: true, index: true },
+    passengerId: { type: Schema.Types.ObjectId, ref: "Passenger", required: true, index: true },
+    groupName: { type: String, default: "" },
+    packageName: { type: String, required: true },
+    totalPackagePrice: { type: Number, required: true, min: 0 },
+    paidAmount: { type: Number, default: 0, min: 0 },
+    remainingAmount: { type: Number, default: 0, min: 0 },
+    status: { type: String, enum: ["paid", "partial", "unpaid"], default: "unpaid" },
+    invoiceId: { type: Schema.Types.ObjectId, ref: "TravelInvoice" },
+    installments: [HajjInstallmentSchema],
+    notes: { type: String, default: "" },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true },
+);
+HajjRegistrationSchema.index({ seasonId: 1, passengerId: 1 }, { unique: true });
+
+const TravelInvoiceSchema = new Schema(
+  {
+    invoiceNo: { type: String, required: true, unique: true },
+    purposeId: { type: Schema.Types.ObjectId, ref: "WorkPurpose", required: true, index: true },
+    purposeCode: { type: String, required: true, index: true },
+    purposeName: { type: String, required: true },
+    passengerId: { type: Schema.Types.ObjectId, ref: "Passenger", required: true, index: true },
+    clientType: { type: String, enum: ["agent", "direct", "walk_in"], default: "direct" },
+    agentId: { type: Schema.Types.ObjectId, ref: "TravelAgent", index: true },
+    umrahGroupId: { type: Schema.Types.ObjectId, ref: "UmrahGroup", index: true },
+    hajjRegistrationId: { type: Schema.Types.ObjectId, ref: "HajjRegistration", index: true },
+    serviceDetails: { type: Schema.Types.Mixed, default: {} },
+    subtotal: { type: Number, required: true, min: 0 },
+    discount: { type: Number, default: 0, min: 0 },
+    tax: { type: Number, default: 0, min: 0 },
+    totalAmount: { type: Number, required: true, min: 0 },
+    paidAmount: { type: Number, default: 0, min: 0 },
+    outstandingAmount: { type: Number, default: 0, min: 0 },
+    paymentStatus: { type: String, enum: ["paid", "partial", "unpaid"], default: "unpaid" },
+    invoiceDate: { type: Date, default: Date.now, index: true },
+    dueDate: { type: Date, index: true },
+    notes: { type: String, default: "" },
+    idempotencyKey: { type: String, unique: true, sparse: true },
+    isVoided: { type: Boolean, default: false, index: true },
+    voidReason: { type: String, default: "" },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true },
+);
+TravelInvoiceSchema.index({ paymentStatus: 1, dueDate: 1 });
+
+const TravelPaymentSchema = new Schema(
+  {
+    receiptNo: { type: String, required: true, unique: true },
+    invoiceId: { type: Schema.Types.ObjectId, ref: "TravelInvoice", required: true, index: true },
+    passengerId: { type: Schema.Types.ObjectId, ref: "Passenger", required: true, index: true },
+    clientType: { type: String, enum: ["agent", "direct", "walk_in"], default: "direct" },
+    agentId: { type: Schema.Types.ObjectId, ref: "TravelAgent", index: true },
+    amount: { type: Number, required: true, min: 0.01 },
+    method: { type: String, enum: ["cash", "bank"], required: true, default: "cash" },
+    bankName: { type: String, default: "" },
+    bankAccount: { type: String, default: "" },
+    transactionRef: { type: String, default: "" },
+    paymentDate: { type: Date, default: Date.now, index: true },
+    note: { type: String, default: "" },
+    idempotencyKey: { type: String, unique: true, sparse: true },
+    isReversed: { type: Boolean, default: false, index: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true },
+);
+
+const AgentLedgerEntrySchema = new Schema(
+  {
+    agentId: { type: Schema.Types.ObjectId, ref: "TravelAgent", index: true },
+    clientType: { type: String, enum: ["agent", "direct", "walk_in"], required: true, default: "agent" },
+    passengerId: { type: Schema.Types.ObjectId, ref: "Passenger", index: true },
+    invoiceId: { type: Schema.Types.ObjectId, ref: "TravelInvoice", index: true },
+    paymentId: { type: Schema.Types.ObjectId, ref: "TravelPayment" },
+    entryType: { type: String, enum: ["bill", "payment", "adjustment", "refund"], required: true },
+    debit: { type: Number, default: 0, min: 0 },
+    credit: { type: Number, default: 0, min: 0 },
+    referenceNo: { type: String, default: "" },
+    note: { type: String, default: "" },
+    entryDate: { type: Date, default: Date.now, index: true },
+    idempotencyKey: { type: String, unique: true, sparse: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true },
+);
+
+const VendorBillSchema = new Schema(
+  {
+    billNo: { type: String, required: true, unique: true },
+    vendorId: { type: Schema.Types.ObjectId, ref: "TravelVendor", required: true, index: true },
+    passengerId: { type: Schema.Types.ObjectId, ref: "Passenger", index: true },
+    invoiceId: { type: Schema.Types.ObjectId, ref: "TravelInvoice", index: true },
+    serviceType: { type: String, required: true, default: "other" },
+    description: { type: String, default: "" },
+    totalCost: { type: Number, required: true, min: 0 },
+    paidAmount: { type: Number, default: 0, min: 0 },
+    outstandingAmount: { type: Number, default: 0, min: 0 },
+    status: { type: String, enum: ["paid", "partial", "unpaid"], default: "unpaid" },
+    billDate: { type: Date, default: Date.now, index: true },
+    dueDate: { type: Date },
+    idempotencyKey: { type: String, unique: true, sparse: true },
+    isVoided: { type: Boolean, default: false, index: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true },
+);
+
+const VendorPaymentSchema = new Schema(
+  {
+    paymentNo: { type: String, required: true, unique: true },
+    vendorId: { type: Schema.Types.ObjectId, ref: "TravelVendor", required: true, index: true },
+    vendorBillId: { type: Schema.Types.ObjectId, ref: "VendorBill", required: true, index: true },
+    passengerId: { type: Schema.Types.ObjectId, ref: "Passenger", index: true },
+    amount: { type: Number, required: true, min: 0.01 },
+    method: { type: String, enum: ["cash", "bank"], required: true, default: "cash" },
+    bankName: { type: String, default: "" },
+    bankAccount: { type: String, default: "" },
+    transactionRef: { type: String, default: "" },
+    paymentDate: { type: Date, default: Date.now, index: true },
+    note: { type: String, default: "" },
+    idempotencyKey: { type: String, unique: true, sparse: true },
+    isReversed: { type: Boolean, default: false, index: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true },
+);
+
+const TravelExpenseSchema = new Schema(
+  {
+    expenseNo: { type: String, required: true, unique: true },
+    category: { type: String, required: true, default: "General" },
+    title: { type: String, required: true, trim: true },
+    amount: { type: Number, required: true, min: 0.01 },
+    method: { type: String, enum: ["cash", "bank"], default: "cash" },
+    referenceNo: { type: String, default: "" },
+    expenseDate: { type: Date, default: Date.now, index: true },
+    note: { type: String, default: "" },
+    idempotencyKey: { type: String, unique: true, sparse: true },
+    isVoided: { type: Boolean, default: false, index: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true },
+);
+
+const TravelRefundSchema = new Schema(
+  {
+    refundNo: { type: String, required: true, unique: true },
+    refundType: { type: String, enum: ["customer_refund", "vendor_refund"], required: true, default: "customer_refund" },
+    invoiceId: { type: Schema.Types.ObjectId, ref: "TravelInvoice", index: true },
+    vendorBillId: { type: Schema.Types.ObjectId, ref: "VendorBill", index: true },
+    passengerId: { type: Schema.Types.ObjectId, ref: "Passenger", index: true },
+    agentId: { type: Schema.Types.ObjectId, ref: "TravelAgent", index: true },
+    vendorId: { type: Schema.Types.ObjectId, ref: "TravelVendor", index: true },
+    amount: { type: Number, required: true, min: 0.01 },
+    method: { type: String, enum: ["cash", "bank"], default: "cash" },
+    referenceNo: { type: String, default: "" },
+    reason: { type: String, default: "" },
+    refundDate: { type: Date, default: Date.now, index: true },
+    idempotencyKey: { type: String, unique: true, sparse: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true },
+);
+
+const TravelAuditLogSchema = new Schema(
+  {
+    module: { type: String, required: true, index: true },
+    entityType: { type: String, required: true },
+    entityId: { type: String, required: true, index: true },
+    action: { type: String, required: true },
+    summary: { type: String, required: true },
+    meta: { type: Schema.Types.Mixed, default: {} },
+    actorId: { type: Schema.Types.ObjectId, ref: "User" },
+    actorName: { type: String, default: "" },
+  },
+  { timestamps: true },
+);
+
+const TravelCounterSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    seq: { type: Number, default: 0 },
+  },
+  { timestamps: false },
+);
+
+export const TravelCounter = models.TravelCounter || model("TravelCounter", TravelCounterSchema);
+export const TravelSettings = models.TravelSettings || model("TravelSettings", TravelSettingsSchema);
+export const TravelAgent = models.TravelAgent || model("TravelAgent", TravelAgentSchema);
+export const Passenger = models.Passenger || model("Passenger", PassengerSchema);
+export const PassengerTask = models.PassengerTask || model("PassengerTask", PassengerTaskSchema);
+export const TravelVendor = models.TravelVendor || model("TravelVendor", TravelVendorSchema);
+export const WorkPurpose = models.WorkPurpose || model("WorkPurpose", WorkPurposeSchema);
+export const UmrahGroup = models.UmrahGroup || model("UmrahGroup", UmrahGroupSchema);
+export const UmrahGroupMember = models.UmrahGroupMember || model("UmrahGroupMember", UmrahGroupMemberSchema);
+export const HajjSeason = models.HajjSeason || model("HajjSeason", HajjSeasonSchema);
+export const HajjRegistration = models.HajjRegistration || model("HajjRegistration", HajjRegistrationSchema);
+export const TravelInvoice = models.TravelInvoice || model("TravelInvoice", TravelInvoiceSchema);
+export const TravelPayment = models.TravelPayment || model("TravelPayment", TravelPaymentSchema);
+export const AgentLedgerEntry = models.AgentLedgerEntry || model("AgentLedgerEntry", AgentLedgerEntrySchema);
+export const VendorBill = models.VendorBill || model("VendorBill", VendorBillSchema);
+export const VendorPayment = models.VendorPayment || model("VendorPayment", VendorPaymentSchema);
+export const TravelExpense = models.TravelExpense || model("TravelExpense", TravelExpenseSchema);
+export const TravelRefund = models.TravelRefund || model("TravelRefund", TravelRefundSchema);
+export const TravelAuditLog = models.TravelAuditLog || model("TravelAuditLog", TravelAuditLogSchema);

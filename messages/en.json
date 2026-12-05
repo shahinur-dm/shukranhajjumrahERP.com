@@ -157,7 +157,16 @@
     "housesDue": "Due customers",
     "leaves": "Leaves",
     "attendance": "Attendance",
-    "clientFollowups": "Client follow-ups"
+    "clientFollowups": "Client follow-ups",
+    "travelPassengers": "Passport / Pax",
+    "travelAgents": "Agents",
+    "travelVendors": "Vendors",
+    "travelPurposes": "Work List / Purposes",
+    "travelUmrahHajj": "Umrah & Hajj",
+    "travelUmrah": "Umrah Groups",
+    "travelHajj": "Hajj Management",
+    "travelInvoices": "Smart Invoices",
+    "travelFinance": "Vendor Pay & P&L"
   },
   "auth": {
     "welcome": "Welcome",

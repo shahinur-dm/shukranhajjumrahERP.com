@@ -1,0 +1,734 @@
+"use client";
+
+import { FormEvent, useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useLocale } from "next-intl";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Eye,
+  FileUp,
+  Pencil,
+  Plus,
+  Printer,
+  Search,
+  ShieldAlert,
+  UserCheck,
+} from "lucide-react";
+import { AlertBanner, EmptyState, Field, Modal, PageHeader, TableSkeleton } from "@/components/ui";
+import { fmtDate, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
+
+type TaskInfo = {
+  status: string;
+  assignedStaffName?: string;
+  notes?: string;
+  processingDate?: string;
+  completionDate?: string;
+};
+
+type PassengerRow = {
+  _id: string;
+  paxCode: string;
+  fullName: string;
+  passportNumber: string;
+  dateOfBirth: string;
+  ageCategory: "adult" | "child" | "infant";
+  gender: string;
+  nationality: string;
+  mobile: string;
+  address?: string;
+  passportIssueDate?: string;
+  passportExpiryDate: string;
+  originalPassportStatus: string;
+  clientType: "agent" | "direct" | "walk_in";
+  agentId?: { _id: string; name: string; agentCode: string };
+  notes?: string;
+  expiryStatus: "expired" | "expiring_soon" | "valid";
+  daysRemaining: number;
+  hasPhoto: boolean;
+  hasPassportCopy: boolean;
+  tasks: Record<string, TaskInfo>;
+};
+
+type AgentOption = { _id: string; name: string; agentCode: string; agentType: string };
+
+const TASK_KEYS = ["medical", "ttc", "finger", "clearance", "ticket"] as const;
+const TASK_LABELS: Record<string, { en: string; bn: string }> = {
+  medical: { en: "Medical", bn: "মেডিকেল" },
+  ttc: { en: "TTC", bn: "টিটিসি" },
+  finger: { en: "Finger", bn: "ফিঙ্গার" },
+  clearance: { en: "Clearance", bn: "ক্লিয়ারেন্স" },
+  ticket: { en: "Ticket", bn: "টিকেট" },
+};
+
+const EMPTY_FORM = {
+  _id: "",
+  fullName: "",
+  passportNumber: "",
+  dateOfBirth: "",
+  gender: "male",
+  nationality: "Bangladeshi",
+  mobile: "",
+  address: "",
+  passportIssueDate: "",
+  passportExpiryDate: "",
+  originalPassportStatus: "pending",
+  clientType: "direct",
+  agentId: "",
+  notes: "",
+  photoDataUrl: "",
+  photoMime: "",
+  photoName: "",
+  passportCopyDataUrl: "",
+  passportCopyMime: "",
+  passportCopyName: "",
+};
+
+function fileToDataUrl(file: File): Promise<{ dataUrl: string; mime: string; name: string }> {
+  return new Promise((resolve, reject) => {
+    if (file.size > 1_500_000) {
+      reject(new Error("File must be under 1.5MB"));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () =>
+      resolve({ dataUrl: String(reader.result || ""), mime: file.type, name: file.name });
+    reader.onerror = () => reject(new Error("Could not read file"));
+    reader.readAsDataURL(file);
+  });
+}
+
+export default function TravelPassengersPage() {
+  const locale = useLocale();
+  const bn = locale === "bn";
+
+  const [rows, setRows] = useState<PassengerRow[]>([]);
+  const [agents, setAgents] = useState<AgentOption[]>([]);
+  const [summary, setSummary] = useState({ expiredCount: 0, expiringSoonCount: 0 });
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [q, setQ] = useState("");
+  const [expiry, setExpiry] = useState("");
+  const [originalStatus, setOriginalStatus] = useState("");
+  const [ageCategory, setAgeCategory] = useState("");
+  const [banner, setBanner] = useState<{ tone: "success" | "error"; message: string } | null>(null);
+
+  const [formOpen, setFormOpen] = useState(false);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState("");
+
+  const [taskModal, setTaskModal] = useState<{
+    pax: PassengerRow;
+    taskType: (typeof TASK_KEYS)[number];
+    status: string;
+    assignedStaffName: string;
+    processingDate: string;
+    notes: string;
+  } | null>(null);
+  const [taskBusy, setTaskBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const qs = new URLSearchParams({ page: String(page), limit: "20" });
+      if (q.trim()) qs.set("q", q.trim());
+      if (expiry) qs.set("expiry", expiry);
+      if (originalStatus) qs.set("originalStatus", originalStatus);
+      if (ageCategory) qs.set("ageCategory", ageCategory);
+
+      const [paxRes, agRes] = await Promise.all([
+        fetch(`/api/travel/passengers?${qs}`),
+        fetch("/api/travel/agents"),
+      ]);
+      const paxJson = await paxRes.json();
+      const agJson = await agRes.json();
+      if (!paxRes.ok) throw new Error(paxJson.message || paxJson.error || "Failed to load");
+      setRows(paxJson.data || []);
+      setTotal(paxJson.pagination?.total || 0);
+      setTotalPages(paxJson.pagination?.totalPages || 1);
+      setSummary(paxJson.summary || { expiredCount: 0, expiringSoonCount: 0 });
+      if (agRes.ok) setAgents(agJson.data || []);
+    } catch (err) {
+      setBanner({ tone: "error", message: err instanceof Error ? err.message : "Load error" });
+    } finally {
+      setLoading(false);
+    }
+  }, [page, q, expiry, originalStatus, ageCategory]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void load();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [load]);
+
+  function openNew() {
+    setForm(EMPTY_FORM);
+    setFormError("");
+    setFormOpen(true);
+  }
+
+  function openEdit(row: PassengerRow) {
+    setForm({
+      ...EMPTY_FORM,
+      _id: row._id,
+      fullName: row.fullName,
+      passportNumber: row.passportNumber,
+      dateOfBirth: row.dateOfBirth ? row.dateOfBirth.slice(0, 10) : "",
+      gender: row.gender || "male",
+      nationality: row.nationality || "Bangladeshi",
+      mobile: row.mobile || "",
+      address: row.address || "",
+      passportIssueDate: row.passportIssueDate ? row.passportIssueDate.slice(0, 10) : "",
+      passportExpiryDate: row.passportExpiryDate ? row.passportExpiryDate.slice(0, 10) : "",
+      originalPassportStatus: row.originalPassportStatus || "pending",
+      clientType: row.clientType || "direct",
+      agentId: row.agentId?._id || "",
+      notes: row.notes || "",
+    });
+    setFormError("");
+    setFormOpen(true);
+  }
+
+  async function savePassenger(e: FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setFormError("");
+    try {
+      const isEdit = Boolean(form._id);
+      const url = isEdit ? `/api/travel/passengers/${form._id}` : "/api/travel/passengers";
+      const method = isEdit ? "PUT" : "POST";
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(form),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setFormError(json.message || json.error || "Could not save passenger.");
+        return;
+      }
+      if (isEdit && (form.photoDataUrl || form.passportCopyDataUrl)) {
+        if (form.photoDataUrl) {
+          await fetch(`/api/travel/passengers/${form._id}/document`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              kind: "photo",
+              dataUrl: form.photoDataUrl,
+              fileName: form.photoName,
+            }),
+          });
+        }
+        if (form.passportCopyDataUrl) {
+          await fetch(`/api/travel/passengers/${form._id}/document`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              kind: "passport",
+              dataUrl: form.passportCopyDataUrl,
+              fileName: form.passportCopyName,
+            }),
+          });
+        }
+      }
+      setFormOpen(false);
+      setBanner({
+        tone: "success",
+        message: isEdit
+          ? bn ? "যাত্রী তথ্য আপডেট হয়েছে" : "Passenger updated"
+          : bn ? "নতুন যাত্রী নিবন্ধিত হয়েছে" : "Passenger registered",
+      });
+      await load();
+    } catch {
+      setFormError("Network error while saving.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function saveTaskUpdate(e: FormEvent) {
+    e.preventDefault();
+    if (!taskModal) return;
+    setTaskBusy(true);
+    try {
+      const res = await fetch(`/api/travel/passengers/${taskModal.pax._id}/tasks`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          taskType: taskModal.taskType,
+          status: taskModal.status,
+          assignedStaffName: taskModal.assignedStaffName,
+          processingDate: taskModal.processingDate || undefined,
+          notes: taskModal.notes,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Update failed");
+      setTaskModal(null);
+      setBanner({
+        tone: "success",
+        message: `${TASK_LABELS[taskModal.taskType].en} status updated for ${taskModal.pax.fullName}`,
+      });
+      await load();
+    } catch (err) {
+      setBanner({ tone: "error", message: err instanceof Error ? err.message : "Failed" });
+    } finally {
+      setTaskBusy(false);
+    }
+  }
+
+  return (
+    <div className="gp-desk">
+      <TravelPrintLetterhead
+        title="Passport & Passenger Register"
+        subtitle={`Total Listed: ${total}`}
+      />
+
+      <div className="no-print">
+        <PageHeader
+          kicker={bn ? "শুকরান হজ্ব ওমরাহ · মডিউল ১" : "Shukran Hajj Umrah · Module 1"}
+          title={bn ? "পাসপোর্ট ও যাত্রী ব্যবস্থাপনা" : "Passport & Pax Management"}
+          subtitle={
+            bn
+              ? "ডুপ্লিকেট পাসপোর্ট যাচাই, মেয়াদ সতর্কতা, ডকুমেন্ট সংরক্ষণ এবং স্বাধীন ৫-ধাপ প্রসেসিং ট্র্যাকিং।"
+              : "Unique passport validation, 6-month expiry alerts, secure documents, and independent 5-stage processing."
+          }
+          stats={[
+            { label: bn ? "মোট যাত্রী" : "Total Pax", value: total },
+            { label: bn ? "মেয়াদ <৬ মাস" : "Expiring <6m", value: summary.expiringSoonCount },
+            { label: bn ? "মেয়াদ উত্তীর্ণ" : "Expired", value: summary.expiredCount },
+          ]}
+          actions={
+            <>
+              <button type="button" className="gp-btn gp-btn-ghost" onClick={() => window.print()}>
+                <Printer className="h-4 w-4" />
+                {bn ? "রিপোর্ট প্রিন্ট" : "Print Report"}
+              </button>
+              <button type="button" className="gp-btn gp-btn-primary" onClick={openNew}>
+                <Plus className="h-4 w-4" />
+                {bn ? "নতুন যাত্রী" : "Add Passenger"}
+              </button>
+            </>
+          }
+        />
+      </div>
+
+      {banner ? (
+        <AlertBanner tone={banner.tone} message={banner.message} onClose={() => setBanner(null)} />
+      ) : null}
+
+      <div className="gp-kpi-grid no-print">
+        <button
+          type="button"
+          onClick={() => { setExpiry(""); setPage(1); }}
+          className="gp-card p-3.5 text-left hover:border-[#C99536] transition cursor-pointer"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase text-[#756F67]">{bn ? "সকল যাত্রী" : "All Passengers"}</span>
+            <UserCheck className="h-4 w-4 text-[#C99536]" />
+          </div>
+          <p className="gp-money mt-1.5 text-xl text-[#30251B]">{total}</p>
+        </button>
+        <button
+          type="button"
+          onClick={() => { setExpiry("expiring_soon"); setPage(1); }}
+          className="gp-card p-3.5 text-left border-l-4 border-l-amber-500 hover:border-[#C99536] transition cursor-pointer"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase text-amber-800">{bn ? "৬ মাসের কম মেয়াদ" : "Expiring < 6 Months"}</span>
+            <AlertTriangle className="h-4 w-4 text-amber-600" />
+          </div>
+          <p className="gp-money mt-1.5 text-xl text-amber-800">{summary.expiringSoonCount}</p>
+        </button>
+        <button
+          type="button"
+          onClick={() => { setExpiry("expired"); setPage(1); }}
+          className="gp-card p-3.5 text-left border-l-4 border-l-rose-600 hover:border-rose-400 transition cursor-pointer"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase text-rose-700">{bn ? "মেয়াদোত্তীর্ণ পাসপোর্ট" : "Expired Passports"}</span>
+            <ShieldAlert className="h-4 w-4 text-rose-600" />
+          </div>
+          <p className="gp-money mt-1.5 text-xl text-rose-700">{summary.expiredCount}</p>
+        </button>
+        <button
+          type="button"
+          onClick={() => { setExpiry("valid"); setPage(1); }}
+          className="gp-card p-3.5 text-left border-l-4 border-l-emerald-600 hover:border-emerald-400 transition cursor-pointer"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase text-emerald-700">{bn ? "বৈধ পাসপোর্ট" : "Valid (>6m)"}</span>
+            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+          </div>
+          <p className="gp-money mt-1.5 text-xl text-emerald-700">
+            {Math.max(0, total - summary.expiredCount - summary.expiringSoonCount)}
+          </p>
+        </button>
+      </div>
+
+      <div className="dash-panel grid gap-2 p-3 sm:grid-cols-2 lg:grid-cols-5 no-print">
+        <div className="relative lg:col-span-2">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#756F67]" />
+          <input
+            className="gp-input gp-input-icon-left"
+            value={q}
+            onChange={(e) => { setQ(e.target.value); setPage(1); }}
+            placeholder={bn ? "নাম, পাসপোর্ট নং, মোবাইল বা কোড..." : "Search name, passport no, mobile, code..."}
+          />
+        </div>
+        <select
+          className="gp-input"
+          value={expiry}
+          onChange={(e) => { setExpiry(e.target.value); setPage(1); }}
+        >
+          <option value="">{bn ? "সব মেয়াদ স্ট্যাটাস" : "All Expiry Status"}</option>
+          <option value="valid">{bn ? "বৈধ (>৬ মাস)" : "Valid (>6 Months)"}</option>
+          <option value="expiring_soon">{bn ? "সতর্কতা (<৬ মাস)" : "Expiring Soon (<6m)"}</option>
+          <option value="expired">{bn ? "মেয়াদোত্তীর্ণ" : "Expired"}</option>
+        </select>
+        <select
+          className="gp-input"
+          value={originalStatus}
+          onChange={(e) => { setOriginalStatus(e.target.value); setPage(1); }}
+        >
+          <option value="">{bn ? "অরিজিনাল পাসপোর্ট" : "Original Passport: All"}</option>
+          <option value="received">Received</option>
+          <option value="not_received">Not Received</option>
+          <option value="returned">Returned</option>
+          <option value="pending">Pending</option>
+        </select>
+        <select
+          className="gp-input"
+          value={ageCategory}
+          onChange={(e) => { setAgeCategory(e.target.value); setPage(1); }}
+        >
+          <option value="">{bn ? "সব বয়স ক্যাটাগরি" : "All Age Categories"}</option>
+          <option value="adult">Adult</option>
+          <option value="child">Child</option>
+          <option value="infant">Infant</option>
+        </select>
+      </div>
+
+      {loading ? (
+        <TableSkeleton rows={6} cols={8} />
+      ) : rows.length === 0 ? (
+        <EmptyState
+          title={bn ? "কোনো যাত্রী পাওয়া যায়নি" : "No passengers found"}
+          message={bn ? "নতুন যাত্রী যোগ করুন অথবা ফিল্টার পরিবর্তন করুন।" : "Add a passenger or adjust your search filters."}
+        />
+      ) : (
+        <div className="gp-table-wrap">
+          <table className="gp-table">
+            <thead>
+              <tr>
+                <th>Pax / Name</th>
+                <th>Passport & Expiry</th>
+                <th>Category</th>
+                <th>Original PP</th>
+                <th>Client / Agent</th>
+                <th>Processing (Click to Update)</th>
+                <th className="no-print">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row._id}>
+                  <td>
+                    <Link href={`/travel/passengers/${row._id}`} className="font-bold text-[#8C6318] hover:underline">
+                      {row.fullName}
+                    </Link>
+                    <p className="text-xs text-[#756F67]">{row.paxCode} · {row.mobile}</p>
+                  </td>
+                  <td>
+                    <span className="font-mono font-bold text-[#30251B]">{row.passportNumber}</span>
+                    <div className="mt-0.5 flex items-center gap-1.5">
+                      <span className="text-xs text-[#756F67]">{fmtDate(row.passportExpiryDate)}</span>
+                      <TravelStatusBadge
+                        status={row.expiryStatus}
+                        label={
+                          row.expiryStatus === "expired"
+                            ? "Expired"
+                            : row.expiryStatus === "expiring_soon"
+                              ? `${row.daysRemaining}d left`
+                              : "Valid"
+                        }
+                      />
+                    </div>
+                  </td>
+                  <td className="capitalize">
+                    <span className="font-semibold">{row.ageCategory}</span>
+                    <p className="text-xs text-[#756F67]">{row.gender}</p>
+                  </td>
+                  <td>
+                    <TravelStatusBadge status={row.originalPassportStatus} />
+                  </td>
+                  <td>
+                    {row.clientType === "agent" && row.agentId ? (
+                      <Link href={`/travel/agents/${row.agentId._id}`} className="text-xs font-bold text-[#8C6318] hover:underline">
+                        {row.agentId.name}
+                      </Link>
+                    ) : (
+                      <span className="text-xs font-semibold text-[#75634F] capitalize">
+                        {row.clientType.replace("_", "-")}
+                      </span>
+                    )}
+                  </td>
+                  <td>
+                    <div className="flex flex-wrap gap-1">
+                      {TASK_KEYS.map((key) => {
+                        const t = row.tasks?.[key] || { status: "pending" };
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() =>
+                              setTaskModal({
+                                pax: row,
+                                taskType: key,
+                                status: t.status || "pending",
+                                assignedStaffName: t.assignedStaffName || "",
+                                processingDate: t.processingDate ? t.processingDate.slice(0, 10) : "",
+                                notes: t.notes || "",
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-md border border-[#E9E1D5] bg-[#F8F7F4] px-1.5 py-0.5 text-[0.68rem] font-bold hover:border-[#C99536] cursor-pointer"
+                            title={`Update ${TASK_LABELS[key].en}`}
+                          >
+                            <span>{TASK_LABELS[key].en}:</span>
+                            <TravelStatusBadge status={t.status || "pending"} />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </td>
+                  <td className="no-print">
+                    <div className="flex items-center gap-1">
+                      <Link href={`/travel/passengers/${row._id}`} className="gp-btn gp-btn-ghost" title="View 360">
+                        <Eye className="h-3.5 w-3.5" />
+                      </Link>
+                      <button type="button" className="gp-btn gp-btn-ghost" onClick={() => openEdit(row)} title="Edit">
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {totalPages > 1 ? (
+        <div className="flex items-center justify-between text-xs font-semibold text-[#756F67] no-print">
+          <span>Page {page} of {totalPages} ({total} total)</span>
+          <div className="flex gap-2">
+            <button type="button" disabled={page <= 1} className="gp-btn gp-btn-ghost" onClick={() => setPage((p) => p - 1)}>
+              Previous
+            </button>
+            <button type="button" disabled={page >= totalPages} className="gp-btn gp-btn-ghost" onClick={() => setPage((p) => p + 1)}>
+              Next
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Add / Edit Passenger Modal */}
+      <Modal
+        open={formOpen}
+        title={form._id ? (bn ? "যাত্রী সম্পাদনা" : "Edit Passenger") : (bn ? "নতুন যাত্রী নিবন্ধন" : "Register New Passenger")}
+        onClose={() => setFormOpen(false)}
+        wide
+        scrollBody
+      >
+        <form onSubmit={savePassenger} className="gp-form-grid">
+          {formError ? (
+            <div className="sm:col-span-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700">
+              {formError}
+            </div>
+          ) : null}
+          <Field label={bn ? "পূর্ণ নাম *" : "Full Name *"}>
+            <input className="gp-input" required value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} />
+          </Field>
+          <Field label={bn ? "পাসপোর্ট নম্বর *" : "Passport Number *"}>
+            <input
+              className="gp-input font-mono uppercase"
+              required
+              value={form.passportNumber}
+              onChange={(e) => setForm({ ...form, passportNumber: e.target.value.toUpperCase() })}
+              placeholder="e.g. A12345678"
+            />
+          </Field>
+          <Field label={bn ? "জন্ম তারিখ *" : "Date of Birth *"}>
+            <input type="date" className="gp-input" required value={form.dateOfBirth} onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })} />
+          </Field>
+          <Field label={bn ? "পাসপোর্ট মেয়াদ *" : "Passport Expiry Date *"}>
+            <input type="date" className="gp-input" required value={form.passportExpiryDate} onChange={(e) => setForm({ ...form, passportExpiryDate: e.target.value })} />
+          </Field>
+          <Field label={bn ? "পাসপোর্ট ইস্যু তারিখ" : "Passport Issue Date"}>
+            <input type="date" className="gp-input" value={form.passportIssueDate} onChange={(e) => setForm({ ...form, passportIssueDate: e.target.value })} />
+          </Field>
+          <Field label={bn ? "লিঙ্গ" : "Gender"}>
+            <select className="gp-input" value={form.gender} onChange={(e) => setForm({ ...form, gender: e.target.value })}>
+              <option value="male">Male</option>
+              <option value="female">Female</option>
+              <option value="other">Other</option>
+            </select>
+          </Field>
+          <Field label={bn ? "জাতীয়তা" : "Nationality"}>
+            <input className="gp-input" value={form.nationality} onChange={(e) => setForm({ ...form, nationality: e.target.value })} />
+          </Field>
+          <Field label={bn ? "মোবাইল নম্বর *" : "Mobile Number *"}>
+            <input className="gp-input" required value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} />
+          </Field>
+          <Field label={bn ? "অরিজিনাল পাসপোর্ট স্ট্যাটাস" : "Original Passport Status"}>
+            <select className="gp-input" value={form.originalPassportStatus} onChange={(e) => setForm({ ...form, originalPassportStatus: e.target.value })}>
+              <option value="pending">Pending</option>
+              <option value="received">Received</option>
+              <option value="not_received">Not Received</option>
+              <option value="returned">Returned</option>
+            </select>
+          </Field>
+          <Field label={bn ? "ক্লায়েন্ট ধরন" : "Client / Agent Source"}>
+            <select
+              className="gp-input"
+              value={form.clientType}
+              onChange={(e) => setForm({ ...form, clientType: e.target.value, agentId: e.target.value === "agent" ? form.agentId : "" })}
+            >
+              <option value="direct">Direct Client</option>
+              <option value="walk_in">Walk-in Client</option>
+              <option value="agent">Local / Foreign Agent</option>
+            </select>
+          </Field>
+          {form.clientType === "agent" ? (
+            <Field label={bn ? "এজেন্ট নির্বাচন *" : "Select Agent *"} className="sm:col-span-2">
+              <select className="gp-input" required value={form.agentId} onChange={(e) => setForm({ ...form, agentId: e.target.value })}>
+                <option value="">-- Select Agent --</option>
+                {agents.map((a) => (
+                  <option key={a._id} value={a._id}>
+                    {a.name} ({a.agentCode} · {a.agentType})
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ) : null}
+          <Field label={bn ? "ঠিকানা" : "Address"} className="sm:col-span-2">
+            <input className="gp-input" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+          </Field>
+          <Field label={bn ? "যাত্রীর ছবি (Photo)" : "Passenger Photo (Image < 1.5MB)"}>
+            <label className="flex items-center gap-2 rounded-lg border border-dashed border-[#D3C7B6] bg-[#F8F7F4] px-3 py-2 text-xs font-semibold cursor-pointer">
+              <FileUp className="h-4 w-4 text-[#8C6318]" />
+              <span className="truncate">{form.photoName || "Choose image..."}</span>
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="hidden"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  try {
+                    const out = await fileToDataUrl(f);
+                    setForm((prev) => ({ ...prev, photoDataUrl: out.dataUrl, photoMime: out.mime, photoName: out.name }));
+                  } catch (err) {
+                    setFormError(err instanceof Error ? err.message : "Invalid file");
+                  }
+                }}
+              />
+            </label>
+          </Field>
+          <Field label={bn ? "পাসপোর্ট কপি (Image/PDF)" : "Passport Document Copy (Image/PDF < 1.5MB)"}>
+            <label className="flex items-center gap-2 rounded-lg border border-dashed border-[#D3C7B6] bg-[#F8F7F4] px-3 py-2 text-xs font-semibold cursor-pointer">
+              <FileUp className="h-4 w-4 text-[#8C6318]" />
+              <span className="truncate">{form.passportCopyName || "Choose file..."}</span>
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp,application/pdf"
+                className="hidden"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  try {
+                    const out = await fileToDataUrl(f);
+                    setForm((prev) => ({ ...prev, passportCopyDataUrl: out.dataUrl, passportCopyMime: out.mime, passportCopyName: out.name }));
+                  } catch (err) {
+                    setFormError(err instanceof Error ? err.message : "Invalid file");
+                  }
+                }}
+              />
+            </label>
+          </Field>
+          <Field label={bn ? "নোট" : "Notes"} className="sm:col-span-2">
+            <textarea rows={2} className="gp-input" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+          </Field>
+          <div className="sm:col-span-2 flex justify-end gap-2 pt-2">
+            <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setFormOpen(false)}>Cancel</button>
+            <button type="submit" disabled={saving} className="gp-btn gp-btn-primary">
+              {saving ? "Saving..." : "Save Passenger"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Independent Task Update Modal */}
+      <Modal
+        open={Boolean(taskModal)}
+        title={taskModal ? `${TASK_LABELS[taskModal.taskType].en} Processing — ${taskModal.pax.fullName}` : ""}
+        onClose={() => setTaskModal(null)}
+        compact
+      >
+        {taskModal ? (
+          <form onSubmit={saveTaskUpdate} className="space-y-3">
+            <p className="text-xs text-[#756F67]">
+              Updating <b>{TASK_LABELS[taskModal.taskType].en}</b> status independently. Other stages remain untouched.
+            </p>
+            <Field label="Status">
+              <select
+                className="gp-input"
+                value={taskModal.status}
+                onChange={(e) => setTaskModal({ ...taskModal, status: e.target.value })}
+              >
+                <option value="pending">Pending</option>
+                <option value="in_progress">In Progress</option>
+                <option value="completed">Completed</option>
+                <option value="rejected">Rejected / Failed</option>
+              </select>
+            </Field>
+            <Field label="Assigned Staff">
+              <input
+                className="gp-input"
+                value={taskModal.assignedStaffName}
+                onChange={(e) => setTaskModal({ ...taskModal, assignedStaffName: e.target.value })}
+                placeholder="Staff name"
+              />
+            </Field>
+            <Field label="Processing Date">
+              <input
+                type="date"
+                className="gp-input"
+                value={taskModal.processingDate}
+                onChange={(e) => setTaskModal({ ...taskModal, processingDate: e.target.value })}
+              />
+            </Field>
+            <Field label="Notes">
+              <textarea
+                rows={2}
+                className="gp-input"
+                value={taskModal.notes}
+                onChange={(e) => setTaskModal({ ...taskModal, notes: e.target.value })}
+              />
+            </Field>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setTaskModal(null)}>Cancel</button>
+              <button type="submit" disabled={taskBusy} className="gp-btn gp-btn-primary">
+                {taskBusy ? "Saving..." : "Save Status"}
+              </button>
+            </div>
+          </form>
+        ) : null}
+      </Modal>
+    </div>
+  );
+}

@@ -54,6 +54,15 @@ function navLabel(t: ReturnType<typeof useTranslations>, locale: string, key: st
   if (key === "nav.upcomingService") return locale === "bn" ? "আপকামিং সার্ভিস" : "Upcoming service";
   if (key === "nav.dueService") return locale === "bn" ? "ডিউ সার্ভিস" : "Due service";
   if (key === "nav.customers") return locale === "bn" ? "কাস্টমার" : "Customers";
+  if (key === "nav.travelPassengers") return locale === "bn" ? "পাসপোর্ট / যাত্রী" : "Passport / Pax";
+  if (key === "nav.travelAgents") return locale === "bn" ? "এজেন্ট ব্যবস্থাপনা" : "Agents";
+  if (key === "nav.travelVendors") return locale === "bn" ? "ভেন্ডর ব্যবস্থাপনা" : "Vendors";
+  if (key === "nav.travelPurposes") return locale === "bn" ? "কাজের তালিকা / উদ্দেশ্য" : "Work List / Purposes";
+  if (key === "nav.travelUmrahHajj") return locale === "bn" ? "ওমরাহ ও হজ্জ" : "Umrah & Hajj";
+  if (key === "nav.travelUmrah") return locale === "bn" ? "ওমরাহ গ্রুপ" : "Umrah Groups";
+  if (key === "nav.travelHajj") return locale === "bn" ? "হজ্জ ব্যবস্থাপনা" : "Hajj Management";
+  if (key === "nav.travelInvoices") return locale === "bn" ? "স্মার্ট ইনভয়েস" : "Smart Invoices";
+  if (key === "nav.travelFinance") return locale === "bn" ? "ভেন্ডর পেমেন্ট ও লাভ-ক্ষতি" : "Vendor Pay & P&L";
   return key;
 }
 
@@ -154,9 +163,9 @@ function NestedNavGroup({
   const [isOpen, setIsOpen] = useState(() => parentActive || hasActiveChild || !!child.defaultOpen);
 
   useEffect(() => {
-    if (parentActive || hasActiveChild) {
-      setIsOpen(true);
-    }
+    if (!(parentActive || hasActiveChild)) return;
+    const timer = setTimeout(() => setIsOpen(true), 0);
+    return () => clearTimeout(timer);
   }, [parentActive, hasActiveChild]);
 
   const label = navLabel(t, locale, child.labelKey);
@@ -269,9 +278,9 @@ function NavGroup({
   const [isOpen, setIsOpen] = useState(() => childActive || !!item.defaultOpen);
 
   useEffect(() => {
-    if (childActive) {
-      setIsOpen(true);
-    }
+    if (!childActive) return;
+    const timer = setTimeout(() => setIsOpen(true), 0);
+    return () => clearTimeout(timer);
   }, [childActive]);
 
   const handleHeaderClick = () => {

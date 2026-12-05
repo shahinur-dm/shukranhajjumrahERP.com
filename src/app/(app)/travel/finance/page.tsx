@@ -1,0 +1,534 @@
+"use client";
+
+import { FormEvent, useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useLocale } from "next-intl";
+import { CreditCard, Plus, Printer } from "lucide-react";
+import { AlertBanner, EmptyState, Field, Modal, PageHeader } from "@/components/ui";
+import { fmtDate, moneyTk, newIdempotencyKey, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
+
+type FinanceSummary = {
+  period: { mode: string; label: string };
+  accountingBasis: string;
+  accrual: {
+    invoicedSales: number;
+    totalDiscounts: number;
+    customerRefunds: number;
+    recognizedRevenue: number;
+    vendorCostIncurred: number;
+    vendorRefunds: number;
+    netVendorCost: number;
+    grossProfit: number;
+    operatingExpenses: number;
+    netProfitLoss: number;
+  };
+  cashFlow: {
+    cashCollections: number;
+    vendorPayments: number;
+    operatingExpenses: number;
+    customerRefunds: number;
+    vendorRefunds: number;
+    netCashFlow: number;
+  };
+  balances: { accountsReceivable: number; accountsPayable: number };
+  auditLogs: { _id: string; module: string; action: string; summary: string; actorName: string; createdAt: string }[];
+};
+
+type VendorBillRow = {
+  _id: string;
+  billNo: string;
+  vendorId?: { _id: string; name: string; category: string };
+  passengerId?: { _id: string; fullName: string; passportNumber: string };
+  serviceType: string;
+  description: string;
+  totalCost: number;
+  paidAmount: number;
+  outstandingAmount: number;
+  status: string;
+  billDate: string;
+};
+
+type ExpenseRow = { _id: string; expenseNo: string; category: string; title: string; amount: number; method: string; expenseDate: string };
+type RefundRow = { _id: string; refundNo: string; refundType: string; amount: number; method: string; reason: string; refundDate: string; passengerId?: { fullName: string } };
+type VendorOption = { _id: string; name: string; category: string };
+type PaxOption = { _id: string; fullName: string; passportNumber: string };
+
+export default function TravelFinancePage() {
+  const locale = useLocale();
+  const bn = locale === "bn";
+
+  const [mode, setMode] = useState<"daily" | "monthly">("monthly");
+  const [refDate, setRefDate] = useState(new Date().toISOString().slice(0, 10));
+  const [tab, setTab] = useState<"bills" | "expenses" | "refunds" | "audit">("bills");
+
+  const [summary, setSummary] = useState<FinanceSummary | null>(null);
+  const [bills, setBills] = useState<VendorBillRow[]>([]);
+  const [expenses, setExpenses] = useState<ExpenseRow[]>([]);
+  const [refunds, setRefunds] = useState<RefundRow[]>([]);
+  const [vendors, setVendors] = useState<VendorOption[]>([]);
+  const [passengers, setPassengers] = useState<PaxOption[]>([]);
+
+  const [banner, setBanner] = useState<{ tone: "success" | "error"; message: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const [billModal, setBillModal] = useState(false);
+  const [billForm, setBillForm] = useState({ vendorId: "", passengerId: "", serviceType: "air_ticket", totalCost: "", description: "" });
+
+  const [payBill, setPayBill] = useState<VendorBillRow | null>(null);
+  const [payForm, setPayForm] = useState({ amount: "", method: "cash", bankName: "", transactionRef: "", note: "" });
+  const [payKey, setPayKey] = useState("");
+
+  const [expModal, setExpModal] = useState(false);
+  const [expForm, setExpForm] = useState({ title: "", category: "Office & Admin", amount: "", method: "cash", note: "" });
+  const [expKey, setExpKey] = useState("");
+
+  const [refModal, setRefModal] = useState(false);
+  const [refForm, setRefForm] = useState({ refundType: "customer_refund", passengerId: "", amount: "", method: "cash", reason: "" });
+  const [refKey, setRefKey] = useState("");
+
+  const load = useCallback(async () => {
+    const [sumRes, billRes, expRes, rfdRes, vndRes, paxRes] = await Promise.all([
+      fetch(`/api/travel/finance/summary?mode=${mode}&date=${refDate}`),
+      fetch("/api/travel/vendor-bills"),
+      fetch("/api/travel/expenses"),
+      fetch("/api/travel/refunds"),
+      fetch("/api/travel/vendors"),
+      fetch("/api/travel/passengers?limit=100"),
+    ]);
+    if (sumRes.ok) setSummary((await sumRes.json()).data);
+    if (billRes.ok) setBills((await billRes.json()).data || []);
+    if (expRes.ok) setExpenses((await expRes.json()).data || []);
+    if (rfdRes.ok) setRefunds((await rfdRes.json()).data || []);
+    if (vndRes.ok) setVendors((await vndRes.json()).data || []);
+    if (paxRes.ok) setPassengers((await paxRes.json()).data || []);
+  }, [mode, refDate]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void load();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [load]);
+
+  async function createBill(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const res = await fetch("/api/travel/vendor-bills", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...billForm, totalCost: Number(billForm.totalCost) }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.message || json.error || "Failed");
+      setBillModal(false);
+      setBanner({ tone: "success", message: "Vendor bill recorded." });
+      await load();
+    } catch (err) {
+      setBanner({ tone: "error", message: err instanceof Error ? err.message : "Error" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitVendorPayment(e: FormEvent) {
+    e.preventDefault();
+    if (!payBill) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/travel/vendor-payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          vendorBillId: payBill._id,
+          amount: Number(payForm.amount),
+          method: payForm.method,
+          bankName: payForm.bankName,
+          transactionRef: payForm.transactionRef,
+          note: payForm.note,
+          idempotencyKey: payKey,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.message || json.error || "Failed");
+      setPayBill(null);
+      setBanner({ tone: "success", message: "Vendor payment recorded cleanly." });
+      await load();
+    } catch (err) {
+      setBanner({ tone: "error", message: err instanceof Error ? err.message : "Error" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createExpense(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const res = await fetch("/api/travel/expenses", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...expForm, amount: Number(expForm.amount), idempotencyKey: expKey }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.message || json.error || "Failed");
+      setExpModal(false);
+      setBanner({ tone: "success", message: "Operating expense recorded." });
+      await load();
+    } catch (err) {
+      setBanner({ tone: "error", message: err instanceof Error ? err.message : "Error" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createRefund(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const res = await fetch("/api/travel/refunds", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...refForm, amount: Number(refForm.amount), idempotencyKey: refKey }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.message || json.error || "Failed");
+      setRefModal(false);
+      setBanner({ tone: "success", message: "Refund recorded." });
+      await load();
+    } catch (err) {
+      setBanner({ tone: "error", message: err instanceof Error ? err.message : "Error" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="gp-desk">
+      <TravelPrintLetterhead
+        title={`Financial & Profit-Loss Report (${summary?.period.mode.toUpperCase() || ""})`}
+        subtitle={`Period: ${summary?.period.label || ""}`}
+      />
+
+      <div className="no-print">
+        <PageHeader
+          kicker={bn ? "শুকরান হজ্ব ওমরাহ · মডিউল ৭" : "Shukran Hajj Umrah · Module 7"}
+          title={bn ? "ভেন্ডর পেমেন্ট ও লাভ-ক্ষতি ব্যবস্থাপনা" : "Vendor Payment & Profit-Loss"}
+          subtitle="Accrual P&L (Recognized Revenue vs Vendor Cost Incurred & Operating Expenses) + separate Cash Collections & Payables."
+          actions={
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="gp-btn gp-btn-ghost" onClick={() => window.print()}>
+                <Printer className="h-4 w-4" /> Print P&L
+              </button>
+              <button type="button" className="gp-btn gp-btn-ghost" onClick={() => { setExpKey(newIdempotencyKey("exp")); setExpModal(true); }}>
+                <Plus className="h-4 w-4" /> Add Expense
+              </button>
+              <button type="button" className="gp-btn gp-btn-ghost" onClick={() => { setRefKey(newIdempotencyKey("rfd")); setRefModal(true); }}>
+                <Plus className="h-4 w-4" /> Record Refund
+              </button>
+              <button type="button" className="gp-btn gp-btn-primary" onClick={() => setBillModal(true)}>
+                <Plus className="h-4 w-4" /> Add Vendor Bill
+              </button>
+            </div>
+          }
+        />
+      </div>
+
+      {banner ? <AlertBanner tone={banner.tone} message={banner.message} onClose={() => setBanner(null)} /> : null}
+
+      <div className="dash-panel flex flex-wrap items-center justify-between gap-3 p-3 no-print">
+        <div className="flex items-center gap-2">
+          <button type="button" className={`gp-btn text-xs ${mode === "daily" ? "gp-btn-primary" : "gp-btn-ghost"}`} onClick={() => setMode("daily")}>Daily P&L</button>
+          <button type="button" className={`gp-btn text-xs ${mode === "monthly" ? "gp-btn-primary" : "gp-btn-ghost"}`} onClick={() => setMode("monthly")}>Monthly P&L</button>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-bold text-[#756F67]">Reference Date:</span>
+          <input type="date" className="gp-input w-44" value={refDate} onChange={(e) => setRefDate(e.target.value)} />
+        </div>
+      </div>
+
+      {summary ? (
+        <div className="grid gap-3 lg:grid-cols-3">
+          <div className="dash-panel space-y-2 border-l-4 border-l-[#C99536]">
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#8C6318]">
+              Accrual Profit & Loss ({summary.period.label})
+            </h2>
+            <div className="space-y-1 text-sm">
+              <div className="flex justify-between"><span>Invoiced Sales</span><b className="gp-money">{moneyTk(summary.accrual.invoicedSales)}</b></div>
+              <div className="flex justify-between text-rose-700"><span>Less: Customer Refunds</span><b className="gp-money">-{moneyTk(summary.accrual.customerRefunds)}</b></div>
+              <div className="flex justify-between font-bold border-t border-[#E9E1D5] pt-1"><span>Recognized Revenue</span><b className="gp-money">{moneyTk(summary.accrual.recognizedRevenue)}</b></div>
+              <div className="flex justify-between text-[#75634F]"><span>Vendor Cost Incurred (Net)</span><b className="gp-money">-{moneyTk(summary.accrual.netVendorCost)}</b></div>
+              <div className="flex justify-between text-[#75634F]"><span>Operating Expenses</span><b className="gp-money">-{moneyTk(summary.accrual.operatingExpenses)}</b></div>
+              <div className={`flex justify-between border-t border-[#D3C7B6] pt-1.5 text-base font-extrabold ${summary.accrual.netProfitLoss >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
+                <span>Net Profit / Loss</span>
+                <b className="gp-money">{moneyTk(summary.accrual.netProfitLoss)}</b>
+              </div>
+            </div>
+          </div>
+
+          <div className="dash-panel space-y-2 border-l-4 border-l-[#30251B]">
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#30251B]">
+              Cash Flow Statement ({summary.period.label})
+            </h2>
+            <div className="space-y-1 text-sm">
+              <div className="flex justify-between text-emerald-700"><span>Cash Collections</span><b className="gp-money">{moneyTk(summary.cashFlow.cashCollections)}</b></div>
+              <div className="flex justify-between"><span>Vendor Refunds Received</span><b className="gp-money">{moneyTk(summary.cashFlow.vendorRefunds)}</b></div>
+              <div className="flex justify-between text-rose-700"><span>Vendor Payments Out</span><b className="gp-money">-{moneyTk(summary.cashFlow.vendorPayments)}</b></div>
+              <div className="flex justify-between text-rose-700"><span>Operating Expenses Out</span><b className="gp-money">-{moneyTk(summary.cashFlow.operatingExpenses)}</b></div>
+              <div className="flex justify-between text-rose-700"><span>Customer Refunds Out</span><b className="gp-money">-{moneyTk(summary.cashFlow.customerRefunds)}</b></div>
+              <div className="flex justify-between border-t border-[#D3C7B6] pt-1.5 text-base font-extrabold text-[#30251B]">
+                <span>Net Cash Flow</span>
+                <b className="gp-money">{moneyTk(summary.cashFlow.netCashFlow)}</b>
+              </div>
+            </div>
+          </div>
+
+          <div className="dash-panel space-y-3 border-l-4 border-l-[#75634F]">
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#75634F]">Live Open Balances</h2>
+            <div className="rounded-xl bg-[#F5EFE5] p-3">
+              <span className="text-xs font-bold uppercase text-[#756F67]">Accounts Receivable (Customer/Agent Due)</span>
+              <p className="gp-money mt-1 text-xl text-[#30251B]">{moneyTk(summary.balances.accountsReceivable)}</p>
+            </div>
+            <div className="rounded-xl bg-rose-50 p-3">
+              <span className="text-xs font-bold uppercase text-rose-700">Accounts Payable (Vendor Due)</span>
+              <p className="gp-money mt-1 text-xl text-rose-700">{moneyTk(summary.balances.accountsPayable)}</p>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="flex flex-wrap gap-2 no-print">
+        {(["bills", "expenses", "refunds", "audit"] as const).map((t) => (
+          <button
+            key={t}
+            type="button"
+            className={`gp-btn text-xs ${tab === t ? "gp-btn-primary" : "gp-btn-ghost"}`}
+            onClick={() => setTab(t)}
+          >
+            {t === "bills"
+              ? `Passenger Vendor Bills (${bills.length})`
+              : t === "expenses"
+                ? `Operating Expenses (${expenses.length})`
+                : t === "refunds"
+                  ? `Refunds (${refunds.length})`
+                  : "Audit Trail"}
+          </button>
+        ))}
+      </div>
+
+      {tab === "bills" ? (
+        bills.length === 0 ? (
+          <EmptyState title="No vendor bills" message="Add a passenger-wise vendor bill or link vendor cost inside Dynamic Invoices." />
+        ) : (
+          <div className="gp-table-wrap">
+            <table className="gp-table">
+              <thead>
+                <tr><th>Bill No</th><th>Vendor</th><th>Passenger</th><th>Service</th><th>Total Cost</th><th>Paid</th><th>Outstanding</th><th>Status</th><th className="no-print">Pay</th></tr>
+              </thead>
+              <tbody>
+                {bills.map((b) => (
+                  <tr key={b._id}>
+                    <td className="font-mono font-bold">{b.billNo}</td>
+                    <td>
+                      {b.vendorId ? (
+                        <Link href={`/travel/vendors/${b.vendorId._id}`} className="font-bold text-[#8C6318] hover:underline">
+                          {b.vendorId.name}
+                        </Link>
+                      ) : "—"}
+                    </td>
+                    <td>{b.passengerId?.fullName || "General"}</td>
+                    <td className="capitalize">{b.serviceType.replace("_", " ")}</td>
+                    <td className="gp-money">{moneyTk(b.totalCost)}</td>
+                    <td className="gp-money text-emerald-700">{moneyTk(b.paidAmount)}</td>
+                    <td className="gp-money text-rose-700">{moneyTk(b.outstandingAmount)}</td>
+                    <td><TravelStatusBadge status={b.status} /></td>
+                    <td className="no-print">
+                      {b.outstandingAmount > 0 ? (
+                        <button
+                          type="button"
+                          className="gp-btn gp-btn-primary text-xs"
+                          onClick={() => {
+                            setPayBill(b);
+                            setPayKey(newIdempotencyKey("vp"));
+                            setPayForm({ amount: String(b.outstandingAmount), method: "cash", bankName: "", transactionRef: "", note: "" });
+                          }}
+                        >
+                          <CreditCard className="h-3.5 w-3.5" /> Pay
+                        </button>
+                      ) : <span className="text-xs font-bold text-emerald-700">Paid</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      ) : null}
+
+      {tab === "expenses" ? (
+        <div className="gp-table-wrap">
+          <table className="gp-table">
+            <thead><tr><th>No</th><th>Date</th><th>Category</th><th>Title</th><th>Method</th><th>Amount</th></tr></thead>
+            <tbody>
+              {expenses.map((ex) => (
+                <tr key={ex._id}>
+                  <td className="font-mono font-bold">{ex.expenseNo}</td>
+                  <td>{fmtDate(ex.expenseDate)}</td>
+                  <td>{ex.category}</td>
+                  <td>{ex.title}</td>
+                  <td className="uppercase">{ex.method}</td>
+                  <td className="gp-money text-rose-700">{moneyTk(ex.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+
+      {tab === "refunds" ? (
+        <div className="gp-table-wrap">
+          <table className="gp-table">
+            <thead><tr><th>No</th><th>Date</th><th>Type</th><th>Passenger</th><th>Reason</th><th>Amount</th></tr></thead>
+            <tbody>
+              {refunds.map((rf) => (
+                <tr key={rf._id}>
+                  <td className="font-mono font-bold">{rf.refundNo}</td>
+                  <td>{fmtDate(rf.refundDate)}</td>
+                  <td className="capitalize">{rf.refundType.replace("_", " ")}</td>
+                  <td>{rf.passengerId?.fullName || "—"}</td>
+                  <td>{rf.reason || "—"}</td>
+                  <td className="gp-money">{moneyTk(rf.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+
+      {tab === "audit" ? (
+        <div className="gp-table-wrap">
+          <table className="gp-table">
+            <thead><tr><th>Time</th><th>Module</th><th>Action</th><th>Summary</th><th>Actor</th></tr></thead>
+            <tbody>
+              {(summary?.auditLogs || []).map((a) => (
+                <tr key={a._id}>
+                  <td className="text-xs">{fmtDate(a.createdAt)}</td>
+                  <td className="uppercase text-xs font-bold">{a.module}</td>
+                  <td className="uppercase text-xs">{a.action}</td>
+                  <td>{a.summary}</td>
+                  <td>{a.actorName || "System"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+
+      {/* Add Vendor Bill Modal */}
+      <Modal open={billModal} title="Add Passenger / Vendor Cost Bill" onClose={() => setBillModal(false)} compact>
+        <form onSubmit={createBill} className="space-y-3">
+          <Field label="Vendor *">
+            <select className="gp-input" required value={billForm.vendorId} onChange={(e) => setBillForm({ ...billForm, vendorId: e.target.value })}>
+              <option value="">-- Select Vendor --</option>
+              {vendors.map((v) => <option key={v._id} value={v._id}>{v.name} ({v.category})</option>)}
+            </select>
+          </Field>
+          <Field label="Passenger (Optional)">
+            <select className="gp-input" value={billForm.passengerId} onChange={(e) => setBillForm({ ...billForm, passengerId: e.target.value })}>
+              <option value="">-- General / No Passenger --</option>
+              {passengers.map((p) => <option key={p._id} value={p._id}>{p.fullName} ({p.passportNumber})</option>)}
+            </select>
+          </Field>
+          <Field label="Service Type">
+            <select className="gp-input" value={billForm.serviceType} onChange={(e) => setBillForm({ ...billForm, serviceType: e.target.value })}>
+              <option value="air_ticket">Air Ticket</option>
+              <option value="umrah">Umrah</option>
+              <option value="hajj">Hajj</option>
+              <option value="visa">Visa</option>
+              <option value="hotel">Hotel</option>
+              <option value="medical">Medical</option>
+              <option value="stamping">Stamping</option>
+              <option value="transport">Transport</option>
+              <option value="other">Other</option>
+            </select>
+          </Field>
+          <Field label="Total Cost (BDT) *"><input type="number" step="0.01" min="0.01" required className="gp-input" value={billForm.totalCost} onChange={(e) => setBillForm({ ...billForm, totalCost: e.target.value })} /></Field>
+          <Field label="Description"><input className="gp-input" value={billForm.description} onChange={(e) => setBillForm({ ...billForm, description: e.target.value })} /></Field>
+          <div className="flex justify-end gap-2">
+            <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setBillModal(false)}>Cancel</button>
+            <button type="submit" disabled={busy} className="gp-btn gp-btn-primary">{busy ? "Saving..." : "Save Bill"}</button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Pay Vendor Bill Modal */}
+      <Modal open={Boolean(payBill)} title={payBill ? `Pay Vendor Bill ${payBill.billNo}` : ""} onClose={() => setPayBill(null)} compact>
+        {payBill ? (
+          <form onSubmit={submitVendorPayment} className="space-y-3">
+            <p className="text-xs text-[#756F67]">Vendor: <b>{payBill.vendorId?.name}</b> · Outstanding: <b>{moneyTk(payBill.outstandingAmount)}</b></p>
+            <Field label="Amount (BDT) *"><input type="number" step="0.01" min="0.01" max={payBill.outstandingAmount} required className="gp-input" value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} /></Field>
+            <Field label="Method">
+              <select className="gp-input" value={payForm.method} onChange={(e) => setPayForm({ ...payForm, method: e.target.value })}>
+                <option value="cash">Cash</option>
+                <option value="bank">Bank</option>
+              </select>
+            </Field>
+            {payForm.method === "bank" ? (
+              <>
+                <Field label="Bank Name"><input className="gp-input" required value={payForm.bankName} onChange={(e) => setPayForm({ ...payForm, bankName: e.target.value })} /></Field>
+                <Field label="Transaction Ref"><input className="gp-input" required value={payForm.transactionRef} onChange={(e) => setPayForm({ ...payForm, transactionRef: e.target.value })} /></Field>
+              </>
+            ) : null}
+            <div className="flex justify-end gap-2">
+              <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setPayBill(null)}>Cancel</button>
+              <button type="submit" disabled={busy} className="gp-btn gp-btn-primary">{busy ? "Processing..." : "Pay Vendor"}</button>
+            </div>
+          </form>
+        ) : null}
+      </Modal>
+
+      {/* Add Operating Expense Modal */}
+      <Modal open={expModal} title="Record Operating Expense" onClose={() => setExpModal(false)} compact>
+        <form onSubmit={createExpense} className="space-y-3">
+          <Field label="Expense Title *"><input className="gp-input" required value={expForm.title} onChange={(e) => setExpForm({ ...expForm, title: e.target.value })} /></Field>
+          <Field label="Category"><input className="gp-input" value={expForm.category} onChange={(e) => setExpForm({ ...expForm, category: e.target.value })} /></Field>
+          <Field label="Amount (BDT) *"><input type="number" step="0.01" min="0.01" required className="gp-input" value={expForm.amount} onChange={(e) => setExpForm({ ...expForm, amount: e.target.value })} /></Field>
+          <Field label="Method">
+            <select className="gp-input" value={expForm.method} onChange={(e) => setExpForm({ ...expForm, method: e.target.value })}>
+              <option value="cash">Cash</option>
+              <option value="bank">Bank</option>
+            </select>
+          </Field>
+          <div className="flex justify-end gap-2">
+            <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setExpModal(false)}>Cancel</button>
+            <button type="submit" disabled={busy} className="gp-btn gp-btn-primary">{busy ? "Saving..." : "Save Expense"}</button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Record Refund Modal */}
+      <Modal open={refModal} title="Record Refund" onClose={() => setRefModal(false)} compact>
+        <form onSubmit={createRefund} className="space-y-3">
+          <Field label="Refund Type">
+            <select className="gp-input" value={refForm.refundType} onChange={(e) => setRefForm({ ...refForm, refundType: e.target.value })}>
+              <option value="customer_refund">Customer Refund</option>
+              <option value="vendor_refund">Vendor Refund</option>
+            </select>
+          </Field>
+          <Field label="Passenger">
+            <select className="gp-input" value={refForm.passengerId} onChange={(e) => setRefForm({ ...refForm, passengerId: e.target.value })}>
+              <option value="">-- Optional --</option>
+              {passengers.map((p) => <option key={p._id} value={p._id}>{p.fullName} ({p.passportNumber})</option>)}
+            </select>
+          </Field>
+          <Field label="Amount (BDT) *"><input type="number" step="0.01" min="0.01" required className="gp-input" value={refForm.amount} onChange={(e) => setRefForm({ ...refForm, amount: e.target.value })} /></Field>
+          <Field label="Reason"><input className="gp-input" value={refForm.reason} onChange={(e) => setRefForm({ ...refForm, reason: e.target.value })} /></Field>
+          <div className="flex justify-end gap-2">
+            <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setRefModal(false)}>Cancel</button>
+            <button type="submit" disabled={busy} className="gp-btn gp-btn-primary">{busy ? "Saving..." : "Record Refund"}</button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

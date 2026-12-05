@@ -1,0 +1,348 @@
+"use client";
+
+import { FormEvent, useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useLocale } from "next-intl";
+import { Eye, Pencil, Plus, Printer, Search, Users } from "lucide-react";
+import { AlertBanner, EmptyState, Field, Modal, PageHeader, TableSkeleton } from "@/components/ui";
+import { moneyTk, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
+
+type AgentRow = {
+  _id: string;
+  agentCode: string;
+  name: string;
+  agentType: "local" | "foreign";
+  country: string;
+  address?: string;
+  phone: string;
+  whatsapp?: string;
+  email?: string;
+  contactPerson?: string;
+  status: string;
+  openingBalance: number;
+  notes?: string;
+  totalPassengers: number;
+  totalBilling: number;
+  totalCollected: number;
+  outstandingBalance: number;
+  advanceBalance: number;
+};
+
+type BuiltInSummary = {
+  direct: { passengers: number; totalBilling: number; totalCollected: number };
+  walk_in: { passengers: number; totalBilling: number; totalCollected: number };
+};
+
+const EMPTY_AGENT = {
+  _id: "",
+  name: "",
+  agentType: "local",
+  country: "Bangladesh",
+  address: "",
+  phone: "",
+  whatsapp: "",
+  email: "",
+  contactPerson: "",
+  status: "active",
+  openingBalance: "0",
+  notes: "",
+};
+
+export default function TravelAgentsPage() {
+  const locale = useLocale();
+  const bn = locale === "bn";
+
+  const [rows, setRows] = useState<AgentRow[]>([]);
+  const [builtIn, setBuiltIn] = useState<BuiltInSummary>({
+    direct: { passengers: 0, totalBilling: 0, totalCollected: 0 },
+    walk_in: { passengers: 0, totalBilling: 0, totalCollected: 0 },
+  });
+  const [loading, setLoading] = useState(true);
+  const [q, setQ] = useState("");
+  const [agentType, setAgentType] = useState("");
+  const [banner, setBanner] = useState<{ tone: "success" | "error"; message: string } | null>(null);
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState(EMPTY_AGENT);
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const qs = new URLSearchParams();
+      if (q.trim()) qs.set("q", q.trim());
+      if (agentType) qs.set("agentType", agentType);
+      const res = await fetch(`/api/travel/agents?${qs}`);
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Load failed");
+      setRows(json.data || []);
+      if (json.builtInClients) setBuiltIn(json.builtInClients);
+    } catch (err) {
+      setBanner({ tone: "error", message: err instanceof Error ? err.message : "Error" });
+    } finally {
+      setLoading(false);
+    }
+  }, [q, agentType]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void load();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [load]);
+
+  async function saveAgent(e: FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const isEdit = Boolean(form._id);
+      const res = await fetch(isEdit ? `/api/travel/agents/${form._id}` : "/api/travel/agents", {
+        method: isEdit ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...form, openingBalance: Number(form.openingBalance || 0) }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.message || json.error || "Save failed");
+      setOpen(false);
+      setBanner({ tone: "success", message: isEdit ? "Agent updated" : "Agent created" });
+      await load();
+    } catch (err) {
+      setBanner({ tone: "error", message: err instanceof Error ? err.message : "Save error" });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const totalBilling = rows.reduce((s, r) => s + r.totalBilling, 0);
+  const totalCollected = rows.reduce((s, r) => s + r.totalCollected, 0);
+  const totalDue = rows.reduce((s, r) => s + r.outstandingBalance, 0);
+
+  return (
+    <div className="gp-desk">
+      <TravelPrintLetterhead title="Agent & Client Ledger Directory" subtitle={`Agents: ${rows.length}`} />
+      <div className="no-print">
+        <PageHeader
+          kicker={bn ? "শুকরান হজ্ব ওমরাহ · মডিউল ২" : "Shukran Hajj Umrah · Module 2"}
+          title={bn ? "এজেন্ট ও ক্লায়েন্ট ব্যবস্থাপনা" : "Agent & Client Management"}
+          subtitle={
+            bn
+              ? "লোকাল ও ফরেন এজেন্ট, ডাইরেক্ট ও ওয়াক-ইন ক্লায়েন্ট, এবং এজেন্টভিত্তিক লেজার স্টেটমেন্ট।"
+              : "Unlimited local & foreign agents, built-in direct/walk-in clients, and real-time agent ledgers."
+          }
+          stats={[
+            { label: "Agents", value: rows.length },
+            { label: "Total Due", value: moneyTk(totalDue) },
+          ]}
+          actions={
+            <>
+              <button type="button" className="gp-btn gp-btn-ghost" onClick={() => window.print()}>
+                <Printer className="h-4 w-4" />
+                Print List
+              </button>
+              <button
+                type="button"
+                className="gp-btn gp-btn-primary"
+                onClick={() => { setForm(EMPTY_AGENT); setOpen(true); }}
+              >
+                <Plus className="h-4 w-4" />
+                Add Agent
+              </button>
+            </>
+          }
+        />
+      </div>
+
+      {banner ? <AlertBanner tone={banner.tone} message={banner.message} onClose={() => setBanner(null)} /> : null}
+
+      <div className="gp-kpi-grid">
+        <div className="gp-card p-3.5">
+          <span className="text-xs font-bold uppercase text-[#756F67]">Agent Billing / Collected</span>
+          <p className="gp-money mt-1 text-lg text-[#30251B]">{moneyTk(totalBilling)}</p>
+          <p className="text-xs text-emerald-700 font-semibold">Collected: {moneyTk(totalCollected)}</p>
+        </div>
+        <div className="gp-card p-3.5 border-l-4 border-l-rose-600">
+          <span className="text-xs font-bold uppercase text-rose-700">Total Agent Outstanding</span>
+          <p className="gp-money mt-1 text-lg text-rose-700">{moneyTk(totalDue)}</p>
+          <p className="text-xs text-[#756F67]">{rows.length} registered agents</p>
+        </div>
+        <div className="gp-card p-3.5 bg-[#F5EFE5]/60">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase text-[#8C6318]">Direct Clients (Built-in)</span>
+            <Users className="h-4 w-4 text-[#8C6318]" />
+          </div>
+          <p className="gp-money mt-1 text-lg text-[#30251B]">{builtIn.direct.passengers} Pax</p>
+          <p className="text-xs text-[#756F67]">
+            Bill: {moneyTk(builtIn.direct.totalBilling)} · Paid: {moneyTk(builtIn.direct.totalCollected)}
+          </p>
+        </div>
+        <div className="gp-card p-3.5 bg-[#F5EFE5]/60">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase text-[#8C6318]">Walk-in Clients (Built-in)</span>
+            <Users className="h-4 w-4 text-[#8C6318]" />
+          </div>
+          <p className="gp-money mt-1 text-lg text-[#30251B]">{builtIn.walk_in.passengers} Pax</p>
+          <p className="text-xs text-[#756F67]">
+            Bill: {moneyTk(builtIn.walk_in.totalBilling)} · Paid: {moneyTk(builtIn.walk_in.totalCollected)}
+          </p>
+        </div>
+      </div>
+
+      <div className="dash-panel grid gap-2 p-3 sm:grid-cols-3 no-print">
+        <div className="relative sm:col-span-2">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#756F67]" />
+          <input
+            className="gp-input gp-input-icon-left"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Search agent name, code, phone, country..."
+          />
+        </div>
+        <select className="gp-input" value={agentType} onChange={(e) => setAgentType(e.target.value)}>
+          <option value="">All Agent Types</option>
+          <option value="local">Local Agent</option>
+          <option value="foreign">Foreign Agent</option>
+        </select>
+      </div>
+
+      {loading ? (
+        <TableSkeleton rows={5} cols={7} />
+      ) : rows.length === 0 ? (
+        <EmptyState title="No agents yet" message="Add your first local or foreign agent. Direct & Walk-in clients are already selectable on Passengers & Invoices." />
+      ) : (
+        <div className="gp-table-wrap">
+          <table className="gp-table">
+            <thead>
+              <tr>
+                <th>Agent</th>
+                <th>Type / Country</th>
+                <th>Contact</th>
+                <th>Pax</th>
+                <th>Total Bill</th>
+                <th>Collected</th>
+                <th>Due / Advance</th>
+                <th>Status</th>
+                <th className="no-print">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r._id}>
+                  <td>
+                    <Link href={`/travel/agents/${r._id}`} className="font-bold text-[#8C6318] hover:underline">
+                      {r.name}
+                    </Link>
+                    <p className="text-xs text-[#756F67] font-mono">{r.agentCode}</p>
+                  </td>
+                  <td className="capitalize">
+                    <span className="font-semibold">{r.agentType}</span>
+                    <p className="text-xs text-[#756F67]">{r.country}</p>
+                  </td>
+                  <td>
+                    <span>{r.phone}</span>
+                    {r.contactPerson ? <p className="text-xs text-[#756F67]">{r.contactPerson}</p> : null}
+                  </td>
+                  <td className="gp-money">{r.totalPassengers}</td>
+                  <td className="gp-money">{moneyTk(r.totalBilling)}</td>
+                  <td className="gp-money text-emerald-700">{moneyTk(r.totalCollected)}</td>
+                  <td className="gp-money">
+                    {r.outstandingBalance > 0 ? (
+                      <span className="text-rose-700">Due {moneyTk(r.outstandingBalance)}</span>
+                    ) : r.advanceBalance > 0 ? (
+                      <span className="text-emerald-700">Adv {moneyTk(r.advanceBalance)}</span>
+                    ) : (
+                      <span className="text-[#756F67]">Settled</span>
+                    )}
+                  </td>
+                  <td><TravelStatusBadge status={r.status} /></td>
+                  <td className="no-print">
+                    <div className="flex items-center gap-1">
+                      <Link href={`/travel/agents/${r._id}`} className="gp-btn gp-btn-ghost" title="Statement">
+                        <Eye className="h-3.5 w-3.5" />
+                      </Link>
+                      <button
+                        type="button"
+                        className="gp-btn gp-btn-ghost"
+                        onClick={() => {
+                          setForm({
+                            _id: r._id,
+                            name: r.name,
+                            agentType: r.agentType,
+                            country: r.country || "",
+                            address: r.address || "",
+                            phone: r.phone || "",
+                            whatsapp: r.whatsapp || "",
+                            email: r.email || "",
+                            contactPerson: r.contactPerson || "",
+                            status: r.status || "active",
+                            openingBalance: String(r.openingBalance || 0),
+                            notes: r.notes || "",
+                          });
+                          setOpen(true);
+                        }}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <Modal open={open} title={form._id ? "Edit Agent" : "Add Local / Foreign Agent"} onClose={() => setOpen(false)} wide>
+        <form onSubmit={saveAgent} className="gp-form-grid">
+          <Field label="Agent Name *">
+            <input className="gp-input" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          </Field>
+          <Field label="Agent Type *">
+            <select
+              className="gp-input"
+              value={form.agentType}
+              onChange={(e) => setForm({ ...form, agentType: e.target.value, country: e.target.value === "local" ? "Bangladesh" : form.country })}
+            >
+              <option value="local">Local Agent</option>
+              <option value="foreign">Foreign Agent</option>
+            </select>
+          </Field>
+          <Field label="Country">
+            <input className="gp-input" value={form.country} onChange={(e) => setForm({ ...form, country: e.target.value })} />
+          </Field>
+          <Field label="Phone *">
+            <input className="gp-input" required value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+          </Field>
+          <Field label="WhatsApp">
+            <input className="gp-input" value={form.whatsapp} onChange={(e) => setForm({ ...form, whatsapp: e.target.value })} />
+          </Field>
+          <Field label="Email">
+            <input type="email" className="gp-input" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+          </Field>
+          <Field label="Contact Person">
+            <input className="gp-input" value={form.contactPerson} onChange={(e) => setForm({ ...form, contactPerson: e.target.value })} />
+          </Field>
+          <Field label="Opening Balance (BDT)">
+            <input type="number" step="0.01" disabled={Boolean(form._id)} className="gp-input" value={form.openingBalance} onChange={(e) => setForm({ ...form, openingBalance: e.target.value })} />
+          </Field>
+          <Field label="Address" className="sm:col-span-2">
+            <input className="gp-input" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+          </Field>
+          <Field label="Status">
+            <select className="gp-input" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+              <option value="active">Active</option>
+              <option value="inactive">Inactive</option>
+            </select>
+          </Field>
+          <Field label="Notes">
+            <input className="gp-input" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+          </Field>
+          <div className="sm:col-span-2 flex justify-end gap-2 pt-2">
+            <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setOpen(false)}>Cancel</button>
+            <button type="submit" disabled={saving} className="gp-btn gp-btn-primary">
+              {saving ? "Saving..." : "Save Agent"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

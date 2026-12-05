@@ -1,0 +1,94 @@
+"use client";
+
+import { BRAND } from "@/lib/brand";
+import { cn } from "@/lib/utils";
+
+export function moneyTk(amount: unknown) {
+  const n = Number(amount) || 0;
+  return `৳${n.toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+}
+
+export function fmtDate(value: unknown) {
+  if (!value) return "—";
+  const d = new Date(value as string | Date);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+}
+
+export function newIdempotencyKey(prefix = "trv") {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+const BADGE_STYLES: Record<string, string> = {
+  paid: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  completed: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  valid: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  received: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  active: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  open: "bg-emerald-50 text-emerald-700 border-emerald-200",
+
+  partial: "bg-amber-50 text-amber-800 border-amber-200",
+  in_progress: "bg-[#F5EFE5] text-[#8C6318] border-[#E5C58B]",
+  expiring_soon: "bg-amber-50 text-amber-800 border-amber-200",
+  returned: "bg-[#F5EFE5] text-[#75634F] border-[#D3C7B6]",
+  full: "bg-amber-50 text-amber-800 border-amber-200",
+
+  unpaid: "bg-rose-50 text-rose-700 border-rose-200",
+  rejected: "bg-rose-50 text-rose-700 border-rose-200",
+  expired: "bg-rose-50 text-rose-700 border-rose-200",
+  not_received: "bg-rose-50 text-rose-700 border-rose-200",
+  inactive: "bg-stone-100 text-stone-600 border-stone-200",
+  cancelled: "bg-rose-50 text-rose-700 border-rose-200",
+
+  pending: "bg-[#F8F7F4] text-[#756F67] border-[#E9E1D5]",
+};
+
+export function TravelStatusBadge({
+  status,
+  label,
+}: {
+  status: string;
+  label?: string;
+}) {
+  const key = String(status || "pending").toLowerCase();
+  const text = label || key.replace(/_/g, " ");
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center rounded-full border px-2.5 py-0.5 text-[0.7rem] font-bold uppercase tracking-wide whitespace-nowrap",
+        BADGE_STYLES[key] || BADGE_STYLES.pending,
+      )}
+    >
+      {text}
+    </span>
+  );
+}
+
+export function TravelPrintLetterhead({
+  title,
+  subtitle,
+}: {
+  title: string;
+  subtitle?: string;
+}) {
+  return (
+    <div className="hidden print:flex items-center justify-between border-b-2 border-[#30251B] pb-3 mb-4">
+      <div className="flex items-center gap-3">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={BRAND.logoPath} alt={BRAND.appName} className="h-12 w-auto object-contain" />
+        <div>
+          <p className="text-lg font-extrabold tracking-tight text-[#30251B]">{BRAND.company}</p>
+          <p className="text-[11px] font-semibold text-[#8C6318]">{BRAND.documentTagline}</p>
+        </div>
+      </div>
+      <div className="text-right">
+        <p className="text-base font-extrabold uppercase text-[#30251B]">{title}</p>
+        {subtitle ? <p className="text-xs text-[#756F67]">{subtitle}</p> : null}
+        <p className="text-[11px] text-[#756F67]">Printed: {fmtDate(new Date())}</p>
+      </div>
+    </div>
+  );
+}

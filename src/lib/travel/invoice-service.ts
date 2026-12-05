@@ -1,0 +1,515 @@
+import mongoose, { type ClientSession } from "mongoose";
+import { runInTransaction } from "@/lib/db";
+import { nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
+import { calcBillStatus, calcInvoiceAmounts, roundMoney } from "@/lib/travel/money";
+import {
+  AgentLedgerEntry,
+  HajjRegistration,
+  Passenger,
+  TravelAgent,
+  TravelInvoice,
+  TravelPayment,
+  TravelVendor,
+  UmrahGroup,
+  UmrahGroupMember,
+  VendorBill,
+  WorkPurpose,
+} from "@/models/travel";
+
+export type CreateInvoiceInput = {
+  purposeId: string;
+  passengerId: string;
+  clientType?: "agent" | "direct" | "walk_in";
+  agentId?: string;
+  umrahGroupId?: string;
+  hajjRegistrationId?: string;
+  serviceDetails?: Record<string, unknown>;
+  subtotal: number;
+  discount?: number;
+  tax?: number;
+  invoiceDate?: string;
+  dueDate?: string;
+  notes?: string;
+  idempotencyKey?: string;
+  initialPayment?: {
+    amount: number;
+    method: "cash" | "bank";
+    bankName?: string;
+    bankAccount?: string;
+    transactionRef?: string;
+    paymentDate?: string;
+    note?: string;
+  };
+  vendorCostEntry?: {
+    vendorId: string;
+    totalCost: number;
+    description?: string;
+    dueDate?: string;
+  };
+  actorId: string;
+  actorName: string;
+};
+
+export function sanitizeServiceDetails(purposeCode: string, raw: Record<string, unknown> = {}) {
+  const details = { ...raw };
+  // SRS requirement: Country field must be hidden and omitted for Umrah invoices
+  if (purposeCode === "umrah") {
+    delete details.country;
+    delete details.visaCountry;
+  }
+  return details;
+}
+
+export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
+  if (input.idempotencyKey) {
+    const existing = await TravelInvoice.findOne({ idempotencyKey: input.idempotencyKey }).lean();
+    if (existing) {
+      return { invoice: existing, deduplicated: true };
+    }
+  }
+
+  const purpose = await WorkPurpose.findById(input.purposeId).lean() as {
+    _id: mongoose.Types.ObjectId;
+    code: string;
+    name: string;
+    isActive: boolean;
+  } | null;
+  if (!purpose) throw new Error("purpose_not_found");
+  if (!purpose.isActive) throw new Error("purpose_inactive");
+
+  const passenger = await Passenger.findOne({ _id: input.passengerId, isDeleted: false }).lean() as {
+    _id: mongoose.Types.ObjectId;
+    fullName: string;
+    clientType?: "agent" | "direct" | "walk_in";
+    agentId?: mongoose.Types.ObjectId;
+  } | null;
+  if (!passenger) throw new Error("passenger_not_found");
+
+  const clientType = input.clientType || passenger.clientType || "direct";
+  let resolvedAgentId: string | undefined = undefined;
+  if (clientType === "agent") {
+    const targetAgentId = input.agentId || (passenger.agentId ? String(passenger.agentId) : "");
+    if (!targetAgentId) throw new Error("agent_required");
+    const agent = await TravelAgent.findOne({ _id: targetAgentId, isDeleted: false }).lean();
+    if (!agent) throw new Error("agent_not_found");
+    resolvedAgentId = String(targetAgentId);
+  }
+
+  const details = sanitizeServiceDetails(purpose.code, input.serviceDetails || {});
+  const initialPaid = Math.max(0, roundMoney(input.initialPayment?.amount || 0));
+  const calc = calcInvoiceAmounts({
+    subtotal: input.subtotal,
+    discount: input.discount,
+    tax: input.tax,
+    paidAmount: initialPaid,
+  });
+
+  if (initialPaid > calc.totalAmount) {
+    throw new Error("payment_exceeds_total");
+  }
+
+  if (input.vendorCostEntry && roundMoney(input.vendorCostEntry.totalCost) > 0) {
+    const vendor = await TravelVendor.findOne({
+      _id: input.vendorCostEntry.vendorId,
+      isDeleted: false,
+    }).lean();
+    if (!vendor) throw new Error("vendor_not_found");
+  }
+
+  const result = await runInTransaction(async (session?: ClientSession) => {
+    const invoiceNo = await nextTravelCode("travel_invoice_no", "SHU-INV", session);
+    const invoiceDate = input.invoiceDate ? new Date(input.invoiceDate) : new Date();
+    const dueDate = input.dueDate ? new Date(input.dueDate) : undefined;
+
+    const [created] = await TravelInvoice.create(
+      [
+        {
+          invoiceNo,
+          purposeId: purpose._id,
+          purposeCode: purpose.code,
+          purposeName: purpose.name,
+          passengerId: passenger._id,
+          clientType,
+          agentId: resolvedAgentId || undefined,
+          umrahGroupId: input.umrahGroupId || undefined,
+          hajjRegistrationId: input.hajjRegistrationId || undefined,
+          serviceDetails: details,
+          subtotal: calc.subtotal,
+          discount: calc.discount,
+          tax: calc.tax,
+          totalAmount: calc.totalAmount,
+          paidAmount: calc.paidAmount,
+          outstandingAmount: calc.outstandingAmount,
+          paymentStatus: calc.paymentStatus,
+          invoiceDate,
+          dueDate,
+          notes: input.notes || "",
+          idempotencyKey: input.idempotencyKey || undefined,
+          createdBy: input.actorId,
+        },
+      ],
+      session ? { session } : undefined,
+    );
+
+    if (calc.totalAmount > 0) {
+      await AgentLedgerEntry.create(
+        [
+          {
+            agentId: resolvedAgentId || undefined,
+            clientType,
+            passengerId: passenger._id,
+            invoiceId: created._id,
+            entryType: "bill",
+            debit: calc.totalAmount,
+            credit: 0,
+            referenceNo: invoiceNo,
+            note: `${purpose.name} invoice for ${passenger.fullName}`,
+            entryDate: invoiceDate,
+            idempotencyKey: `bill-${created._id}`,
+            createdBy: input.actorId,
+          },
+        ],
+        session ? { session } : undefined,
+      );
+    }
+
+    if (calc.paidAmount > 0 && input.initialPayment) {
+      const receiptNo = await nextTravelCode("travel_receipt_no", "SHU-RCP", session);
+      const payDate = input.initialPayment.paymentDate
+        ? new Date(input.initialPayment.paymentDate)
+        : invoiceDate;
+      const [payDoc] = await TravelPayment.create(
+        [
+          {
+            receiptNo,
+            invoiceId: created._id,
+            passengerId: passenger._id,
+            clientType,
+            agentId: resolvedAgentId || undefined,
+            amount: calc.paidAmount,
+            method: input.initialPayment.method || "cash",
+            bankName: input.initialPayment.bankName || "",
+            bankAccount: input.initialPayment.bankAccount || "",
+            transactionRef: input.initialPayment.transactionRef || "",
+            paymentDate: payDate,
+            note: input.initialPayment.note || "",
+            idempotencyKey: `init-pay-${created._id}`,
+            createdBy: input.actorId,
+          },
+        ],
+        session ? { session } : undefined,
+      );
+
+      await AgentLedgerEntry.create(
+        [
+          {
+            agentId: resolvedAgentId || undefined,
+            clientType,
+            passengerId: passenger._id,
+            invoiceId: created._id,
+            paymentId: payDoc._id,
+            entryType: "payment",
+            debit: 0,
+            credit: calc.paidAmount,
+            referenceNo: receiptNo,
+            note: `Payment via ${payDoc.method}`,
+            entryDate: payDate,
+            idempotencyKey: `pay-ledger-${payDoc._id}`,
+            createdBy: input.actorId,
+          },
+        ],
+        session ? { session } : undefined,
+      );
+    }
+
+    if (input.vendorCostEntry && roundMoney(input.vendorCostEntry.totalCost) > 0) {
+      const billNo = await nextTravelCode("travel_vendor_bill_no", "SHU-VB", session);
+      const billState = calcBillStatus(input.vendorCostEntry.totalCost, 0);
+      await VendorBill.create(
+        [
+          {
+            billNo,
+            vendorId: input.vendorCostEntry.vendorId,
+            passengerId: passenger._id,
+            invoiceId: created._id,
+            serviceType: purpose.code,
+            description:
+              input.vendorCostEntry.description || `${purpose.name} vendor cost (${invoiceNo})`,
+            totalCost: billState.totalCost,
+            paidAmount: 0,
+            outstandingAmount: billState.outstandingAmount,
+            status: "unpaid",
+            billDate: invoiceDate,
+            dueDate: input.vendorCostEntry.dueDate
+              ? new Date(input.vendorCostEntry.dueDate)
+              : undefined,
+            idempotencyKey: `vb-${created._id}`,
+            createdBy: input.actorId,
+          },
+        ],
+        session ? { session } : undefined,
+      );
+    }
+
+    await recordTravelAudit({
+      module: "invoices",
+      entityType: "TravelInvoice",
+      entityId: String(created._id),
+      action: "create",
+      summary: `Created ${purpose.name} invoice ${invoiceNo} (${calc.totalAmount} BDT)`,
+      meta: { invoiceNo, totalAmount: calc.totalAmount, paidAmount: calc.paidAmount },
+      actorId: input.actorId,
+      actorName: input.actorName,
+      session,
+    });
+
+    return { invoice: created.toObject(), deduplicated: false };
+  });
+
+  return result;
+}
+
+export async function recordTravelPaymentAtomic(input: {
+  invoiceId: string;
+  amount: number;
+  method: "cash" | "bank";
+  bankName?: string;
+  bankAccount?: string;
+  transactionRef?: string;
+  paymentDate?: string;
+  note?: string;
+  idempotencyKey?: string;
+  actorId: string;
+  actorName: string;
+}) {
+  if (input.idempotencyKey) {
+    const existing = await TravelPayment.findOne({ idempotencyKey: input.idempotencyKey }).lean();
+    if (existing) return { payment: existing, deduplicated: true };
+  }
+
+  const amount = roundMoney(input.amount);
+  if (amount <= 0) throw new Error("invalid_amount");
+
+  return runInTransaction(async (session?: ClientSession) => {
+    const invoice = await TravelInvoice.findById(input.invoiceId).session(session || null);
+    if (!invoice || invoice.isVoided) throw new Error("invoice_not_found");
+    if (amount > roundMoney(invoice.outstandingAmount) + 0.001) {
+      throw new Error("payment_exceeds_outstanding");
+    }
+
+    const receiptNo = await nextTravelCode("travel_receipt_no", "SHU-RCP", session);
+    const payDate = input.paymentDate ? new Date(input.paymentDate) : new Date();
+
+    const [payment] = await TravelPayment.create(
+      [
+        {
+          receiptNo,
+          invoiceId: invoice._id,
+          passengerId: invoice.passengerId,
+          clientType: invoice.clientType,
+          agentId: invoice.agentId || undefined,
+          amount,
+          method: input.method,
+          bankName: input.bankName || "",
+          bankAccount: input.bankAccount || "",
+          transactionRef: input.transactionRef || "",
+          paymentDate: payDate,
+          note: input.note || "",
+          idempotencyKey: input.idempotencyKey || undefined,
+          createdBy: input.actorId,
+        },
+      ],
+      session ? { session } : undefined,
+    );
+
+    const nextCalc = calcInvoiceAmounts({
+      subtotal: invoice.subtotal,
+      discount: invoice.discount,
+      tax: invoice.tax,
+      paidAmount: roundMoney(invoice.paidAmount) + amount,
+    });
+
+    invoice.paidAmount = nextCalc.paidAmount;
+    invoice.outstandingAmount = nextCalc.outstandingAmount;
+    invoice.paymentStatus = nextCalc.paymentStatus;
+    await invoice.save(session ? { session } : undefined);
+
+    await AgentLedgerEntry.create(
+      [
+        {
+          agentId: invoice.agentId || undefined,
+          clientType: invoice.clientType,
+          passengerId: invoice.passengerId,
+          invoiceId: invoice._id,
+          paymentId: payment._id,
+          entryType: "payment",
+          debit: 0,
+          credit: amount,
+          referenceNo: receiptNo,
+          note: input.note || `Payment for ${invoice.invoiceNo}`,
+          entryDate: payDate,
+          idempotencyKey: `pay-ledger-${payment._id}`,
+          createdBy: input.actorId,
+        },
+      ],
+      session ? { session } : undefined,
+    );
+
+    if (invoice.hajjRegistrationId) {
+      const reg = await HajjRegistration.findById(invoice.hajjRegistrationId).session(session || null);
+      if (reg) {
+        await applyPaymentToHajjInstallments(reg, amount, receiptNo, payDate, session);
+      }
+    }
+
+    await recordTravelAudit({
+      module: "payments",
+      entityType: "TravelPayment",
+      entityId: String(payment._id),
+      action: "create",
+      summary: `Recorded ${amount} BDT payment (${receiptNo}) for ${invoice.invoiceNo}`,
+      meta: { invoiceId: String(invoice._id), amount, method: input.method },
+      actorId: input.actorId,
+      actorName: input.actorName,
+      session,
+    });
+
+    return { payment: payment.toObject(), invoice: invoice.toObject(), deduplicated: false };
+  });
+}
+
+export async function applyPaymentToHajjInstallments(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  reg: any,
+  amount: number,
+  paymentRef: string,
+  paidAt: Date,
+  session?: ClientSession,
+) {
+  let remainingToAllocate = roundMoney(amount);
+  for (const inst of reg.installments) {
+    if (remainingToAllocate <= 0) break;
+    const due = roundMoney(inst.amountDue - inst.amountPaid);
+    if (due <= 0) continue;
+    const take = Math.min(due, remainingToAllocate);
+    inst.amountPaid = roundMoney(inst.amountPaid + take);
+    inst.paidAt = paidAt;
+    inst.paymentRef = paymentRef;
+    inst.status =
+      inst.amountPaid >= inst.amountDue
+        ? "paid"
+        : inst.amountPaid > 0
+          ? "partial"
+          : "unpaid";
+    remainingToAllocate = roundMoney(remainingToAllocate - take);
+  }
+  reg.paidAmount = roundMoney(
+    Math.min(reg.totalPackagePrice, roundMoney(reg.paidAmount) + roundMoney(amount)),
+  );
+  reg.remainingAmount = Math.max(0, roundMoney(reg.totalPackagePrice - reg.paidAmount));
+  reg.status =
+    reg.remainingAmount <= 0 ? "paid" : reg.paidAmount > 0 ? "partial" : "unpaid";
+  await reg.save(session ? { session } : undefined);
+}
+
+export async function assignPassengerToUmrahGroupAtomic(input: {
+  groupId: string;
+  passengerId: string;
+  packageSubOption?: string;
+  agreedPrice?: number;
+  notes?: string;
+  actorId: string;
+  actorName: string;
+}) {
+  const group = await UmrahGroup.findOne({ _id: input.groupId, isDeleted: false }).lean() as {
+    _id: mongoose.Types.ObjectId;
+    groupName: string;
+    groupCode: string;
+    packageName: string;
+    packagePrice: number;
+    paxLimit: number;
+    departureDate?: Date;
+  } | null;
+  if (!group) throw new Error("group_not_found");
+
+  const passenger = await Passenger.findOne({ _id: input.passengerId, isDeleted: false }).lean() as {
+    _id: mongoose.Types.ObjectId;
+    fullName: string;
+    clientType?: "agent" | "direct" | "walk_in";
+    agentId?: mongoose.Types.ObjectId;
+  } | null;
+  if (!passenger) throw new Error("passenger_not_found");
+
+  const dup = await UmrahGroupMember.findOne({
+    groupId: group._id,
+    passengerId: passenger._id,
+  }).lean();
+  if (dup) throw new Error("duplicate_group_member");
+
+  const occupied = await UmrahGroupMember.countDocuments({ groupId: group._id });
+  if (occupied >= Number(group.paxLimit || 0)) {
+    throw new Error("group_capacity_exceeded");
+  }
+
+  const umrahPurpose = await WorkPurpose.findOne({ code: "umrah" }).lean() as {
+    _id: mongoose.Types.ObjectId;
+    name: string;
+  } | null;
+  if (!umrahPurpose) throw new Error("umrah_purpose_missing");
+
+  const price = roundMoney(
+    input.agreedPrice != null ? input.agreedPrice : group.packagePrice,
+  );
+  const idempotencyKey = `umrah-grp-${group._id}-pax-${passenger._id}`;
+
+  // Create/reuse idempotent invoice first or inside transaction
+  const invResult = await createTravelInvoiceAtomic({
+    purposeId: String(umrahPurpose._id),
+    passengerId: String(passenger._id),
+    clientType: passenger.clientType || "direct",
+    agentId: passenger.agentId ? String(passenger.agentId) : undefined,
+    umrahGroupId: String(group._id),
+    serviceDetails: {
+      umrahPackage: group.packageName,
+      packageSubOption: input.packageSubOption || "",
+      groupName: group.groupName,
+      groupCode: group.groupCode,
+      travelDate: group.departureDate
+        ? new Date(group.departureDate).toISOString().slice(0, 10)
+        : "",
+    },
+    subtotal: price,
+    notes: `Auto-generated for Umrah group ${group.groupCode} (${group.groupName})`,
+    idempotencyKey,
+    actorId: input.actorId,
+    actorName: input.actorName,
+  });
+
+  const member = await UmrahGroupMember.create({
+    groupId: group._id,
+    passengerId: passenger._id,
+    packageSubOption: input.packageSubOption || "",
+    agreedPrice: price,
+    invoiceId: (invResult.invoice as { _id: mongoose.Types.ObjectId })._id,
+    notes: input.notes || "",
+    assignedBy: input.actorId,
+  });
+
+  const newOccupied = occupied + 1;
+  if (newOccupied >= group.paxLimit) {
+    await UmrahGroup.updateOne({ _id: group._id }, { $set: { status: "full" } });
+  }
+
+  await recordTravelAudit({
+    module: "umrah",
+    entityType: "UmrahGroupMember",
+    entityId: String(member._id),
+    action: "assign",
+    summary: `Assigned ${passenger.fullName} to ${group.groupCode} (Invoice linked)`,
+    meta: { groupId: String(group._id), passengerId: String(passenger._id), price },
+    actorId: input.actorId,
+    actorName: input.actorName,
+  });
+
+  return { member: member.toObject(), invoice: invResult.invoice };
+}

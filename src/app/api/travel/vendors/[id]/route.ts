@@ -1,0 +1,116 @@
+import { NextRequest, NextResponse } from "next/server";
+import { connectDB } from "@/lib/db";
+import { recordTravelAudit } from "@/lib/travel/defaults";
+import { roundMoney } from "@/lib/travel/money";
+import { requireTravelPermission } from "@/lib/travel/rbac";
+import { TravelVendor, VendorBill, VendorPayment } from "@/models/travel";
+
+type Ctx = { params: Promise<{ id: string }> };
+
+export async function GET(req: NextRequest, ctx: Ctx) {
+  const { error } = await requireTravelPermission("travel:vendors.view");
+  if (error) return error;
+  await connectDB();
+  const { id } = await ctx.params;
+
+  const vendor = await TravelVendor.findOne({ _id: id, isDeleted: false }).lean();
+  if (!vendor) return NextResponse.json({ error: "not_found" }, { status: 404 });
+
+  const sp = req.nextUrl.searchParams;
+  const from = sp.get("from");
+  const to = sp.get("to");
+
+  const billFilter: Record<string, unknown> = { vendorId: id, isVoided: false };
+  const payFilter: Record<string, unknown> = { vendorId: id, isReversed: false };
+  if (from || to) {
+    const range: Record<string, Date> = {};
+    if (from) range.$gte = new Date(`${from}T00:00:00.000Z`);
+    if (to) range.$lte = new Date(`${to}T23:59:59.999Z`);
+    billFilter.billDate = range;
+    payFilter.paymentDate = range;
+  }
+
+  const [bills, payments] = await Promise.all([
+    VendorBill.find(billFilter)
+      .populate("passengerId", "fullName passportNumber paxCode")
+      .populate("invoiceId", "invoiceNo purposeName")
+      .sort({ billDate: -1 })
+      .lean(),
+    VendorPayment.find(payFilter)
+      .populate("vendorBillId", "billNo serviceType")
+      .populate("passengerId", "fullName paxCode")
+      .sort({ paymentDate: -1 })
+      .lean(),
+  ]);
+
+  const totalBilled = roundMoney(bills.reduce((s, b) => s + roundMoney(b.totalCost), 0));
+  const totalPaid = roundMoney(bills.reduce((s, b) => s + roundMoney(b.paidAmount), 0));
+  const outstandingBalance = roundMoney(bills.reduce((s, b) => s + roundMoney(b.outstandingAmount), 0));
+
+  return NextResponse.json({
+    data: {
+      vendor,
+      summary: { totalBilled, totalPaid, outstandingBalance },
+      bills,
+      payments,
+    },
+  });
+}
+
+export async function PUT(req: NextRequest, ctx: Ctx) {
+  const { session, error } = await requireTravelPermission("travel:vendors.manage");
+  if (error || !session) return error!;
+  await connectDB();
+  const { id } = await ctx.params;
+  const body = await req.json();
+
+  const existing = await TravelVendor.findOne({ _id: id, isDeleted: false });
+  if (!existing) return NextResponse.json({ error: "not_found" }, { status: 404 });
+
+  if (!existing.isSystem && body.name !== undefined) existing.name = String(body.name).trim();
+  if (body.category !== undefined) existing.category = body.category;
+  if (body.contactPerson !== undefined) existing.contactPerson = String(body.contactPerson).trim();
+  if (body.phone !== undefined) existing.phone = String(body.phone).trim();
+  if (body.address !== undefined) existing.address = String(body.address).trim();
+  if (body.country !== undefined) existing.country = String(body.country).trim();
+  if (body.paymentTerms !== undefined) existing.paymentTerms = String(body.paymentTerms).trim();
+  if (body.status !== undefined) existing.status = body.status === "inactive" ? "inactive" : "active";
+  if (body.notes !== undefined) existing.notes = String(body.notes).trim();
+  existing.updatedBy = session.id as never;
+  await existing.save();
+
+  await recordTravelAudit({
+    module: "vendors",
+    entityType: "TravelVendor",
+    entityId: id,
+    action: "update",
+    summary: `Updated vendor ${existing.name}`,
+    actorId: session.id,
+    actorName: session.name,
+  });
+
+  return NextResponse.json({ data: existing });
+}
+
+export async function DELETE(_req: NextRequest, ctx: Ctx) {
+  const { session, error } = await requireTravelPermission("travel:vendors.manage");
+  if (error || !session) return error!;
+  await connectDB();
+  const { id } = await ctx.params;
+
+  const vendor = await TravelVendor.findOne({ _id: id, isDeleted: false });
+  if (!vendor) return NextResponse.json({ error: "not_found" }, { status: 404 });
+  if (vendor.isSystem) {
+    return NextResponse.json({ error: "system_vendor_protected", message: "System vendors cannot be deleted." }, { status: 409 });
+  }
+
+  const billCount = await VendorBill.countDocuments({ vendorId: id, isVoided: false });
+  if (billCount > 0) {
+    return NextResponse.json({ error: "in_use", message: "Cannot delete vendor with existing bills." }, { status: 409 });
+  }
+
+  vendor.isDeleted = true;
+  vendor.updatedBy = session.id as never;
+  await vendor.save();
+  return NextResponse.json({ ok: true });
+}

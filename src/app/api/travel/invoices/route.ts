@@ -1,0 +1,127 @@
+import { NextRequest, NextResponse } from "next/server";
+import { connectDB } from "@/lib/db";
+import { ensureTravelDefaults } from "@/lib/travel/defaults";
+import { createTravelInvoiceAtomic } from "@/lib/travel/invoice-service";
+import { requireTravelPermission } from "@/lib/travel/rbac";
+import { TravelInvoice } from "@/models/travel";
+
+export async function GET(req: NextRequest) {
+  const { error } = await requireTravelPermission("travel:invoices.view");
+  if (error) return error;
+  await connectDB();
+  await ensureTravelDefaults();
+
+  const sp = req.nextUrl.searchParams;
+  const q = (sp.get("q") || "").trim();
+  const purposeCode = sp.get("purposeCode") || "";
+  const paymentStatus = sp.get("paymentStatus") || "";
+  const overdueOnly = sp.get("overdueOnly") === "1";
+  const from = sp.get("from");
+  const to = sp.get("to");
+  const page = Math.max(1, Number(sp.get("page") || 1));
+  const limit = Math.min(100, Math.max(1, Number(sp.get("limit") || 25)));
+
+  const filter: Record<string, unknown> = { isVoided: false };
+  if (purposeCode) filter.purposeCode = purposeCode;
+  if (paymentStatus) filter.paymentStatus = paymentStatus;
+  if (from || to) {
+    const range: Record<string, Date> = {};
+    if (from) range.$gte = new Date(`${from}T00:00:00.000Z`);
+    if (to) range.$lte = new Date(`${to}T23:59:59.999Z`);
+    filter.invoiceDate = range;
+  }
+  const now = new Date();
+  if (overdueOnly) {
+    filter.outstandingAmount = { $gt: 0 };
+    filter.dueDate = { $lt: now };
+  }
+  if (q) {
+    filter.$or = [
+      { invoiceNo: { $regex: q, $options: "i" } },
+      { purposeName: { $regex: q, $options: "i" } },
+      { "serviceDetails.pnr": { $regex: q, $options: "i" } },
+      { "serviceDetails.airline": { $regex: q, $options: "i" } },
+    ];
+  }
+
+  const [total, rows] = await Promise.all([
+    TravelInvoice.countDocuments(filter),
+    TravelInvoice.find(filter)
+      .populate("passengerId", "fullName passportNumber paxCode mobile")
+      .populate("agentId", "name agentCode agentType")
+      .populate("purposeId", "code name nameBn")
+      .sort({ invoiceDate: -1, createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
+  ]);
+
+  const data = rows.map((row) => {
+    const due = row.dueDate ? new Date(row.dueDate as string | Date) : null;
+    const isOverdue = Boolean(
+      due && Number(row.outstandingAmount || 0) > 0 && due.getTime() < now.getTime(),
+    );
+    return { ...row, isOverdue };
+  });
+
+  return NextResponse.json({
+    data,
+    pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
+  });
+}
+
+export async function POST(req: NextRequest) {
+  const { session, error } = await requireTravelPermission("travel:invoices.create");
+  if (error || !session) return error!;
+  await connectDB();
+  await ensureTravelDefaults();
+
+  const body = await req.json();
+  try {
+    const res = await createTravelInvoiceAtomic({
+      purposeId: String(body.purposeId || ""),
+      passengerId: String(body.passengerId || ""),
+      clientType: body.clientType,
+      agentId: body.agentId ? String(body.agentId) : undefined,
+      umrahGroupId: body.umrahGroupId ? String(body.umrahGroupId) : undefined,
+      hajjRegistrationId: body.hajjRegistrationId ? String(body.hajjRegistrationId) : undefined,
+      serviceDetails: body.serviceDetails || {},
+      subtotal: Number(body.subtotal || 0),
+      discount: Number(body.discount || 0),
+      tax: Number(body.tax || 0),
+      invoiceDate: body.invoiceDate,
+      dueDate: body.dueDate,
+      notes: body.notes,
+      idempotencyKey: body.idempotencyKey,
+      initialPayment:
+        body.initialPayment && Number(body.initialPayment.amount || 0) > 0
+          ? {
+              amount: Number(body.initialPayment.amount),
+              method: body.initialPayment.method === "bank" ? "bank" : "cash",
+              bankName: body.initialPayment.bankName,
+              bankAccount: body.initialPayment.bankAccount,
+              transactionRef: body.initialPayment.transactionRef,
+              paymentDate: body.initialPayment.paymentDate,
+              note: body.initialPayment.note,
+            }
+          : undefined,
+      vendorCostEntry:
+        body.vendorCostEntry &&
+        body.vendorCostEntry.vendorId &&
+        Number(body.vendorCostEntry.totalCost || 0) > 0
+          ? {
+              vendorId: String(body.vendorCostEntry.vendorId),
+              totalCost: Number(body.vendorCostEntry.totalCost),
+              description: body.vendorCostEntry.description,
+              dueDate: body.vendorCostEntry.dueDate,
+            }
+          : undefined,
+      actorId: session.id,
+      actorName: session.name,
+    });
+    return NextResponse.json({ data: res.invoice, deduplicated: res.deduplicated }, { status: res.deduplicated ? 200 : 201 });
+  } catch (err) {
+    const code = err instanceof Error ? err.message : "error";
+    return NextResponse.json({ error: code, message: code }, { status: 400 });
+  }
+}
