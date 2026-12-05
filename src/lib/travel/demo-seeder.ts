@@ -220,11 +220,12 @@ export async function runShukranDemoSeed(opts: DemoSeedOptions = {}) {
   } catch (err) {
     if (process.env.SHUKRAN_DEMO_MODE === "1" && opts.confirmIsolatedDemo) {
       await connectDB();
-      const [uCount, pCount] = await Promise.all([
-        User.countDocuments(),
+      const [nonDemoUsers, pCount, invCount] = await Promise.all([
+        User.countDocuments({ email: { $ne: "sukranhajj@gmail.com" } }),
         Passenger.countDocuments(),
+        TravelInvoice.countDocuments(),
       ]);
-      if (uCount === 0 && pCount === 0) {
+      if (nonDemoUsers === 0 && pCount === 0 && invCount === 0) {
         env = { mode: "empty_db_bootstrap", safe: true };
       } else {
         throw err;
