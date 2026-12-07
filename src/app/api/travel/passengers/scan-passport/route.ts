@@ -11,9 +11,9 @@ const SCANNER_MAX_FILE_BYTES = Number(
   process.env.PASSPORT_SCAN_MAX_BYTES || 10 * 1024 * 1024,
 );
 
-// Simple sliding-window rate limiter per authenticated user (max 20 scans / 5 mins)
+// Simple sliding-window rate limiter per authenticated user (default 40 scans / 5 mins)
 const RATE_WINDOW_MS = 5 * 60 * 1000;
-const RATE_LIMIT_MAX = 20;
+const RATE_LIMIT_MAX = Number(process.env.PASSPORT_SCAN_RATE_LIMIT || 40);
 const scanTimestamps = new Map<string, number[]>();
 
 function checkScanRateLimit(userId: string): boolean {

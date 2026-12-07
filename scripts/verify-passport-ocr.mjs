@@ -298,6 +298,7 @@ async function run() {
     issueDisplay: "11 JUN 2023",
     expiryDisplay: "10 JUN 2033",
     gender: "M",
+    personalNo: "1989556677889",
     mrz: sampleMrz1,
   });
   const unauthRes = await postScan(samplePng1, "unauth.png", "image/png", "");

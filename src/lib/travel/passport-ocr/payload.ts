@@ -31,7 +31,7 @@ const VALID_ENTRY_STATUS = new Set([
 ]);
 
 function normalizeEntryStatus(raw: string): AdditionalPassportEntryPayload["status"] {
-  if (raw === "manual_edited" || raw === "verified") return "verified";
+  if (raw === "manual_edited" || raw === "verified" || raw === "validated") return "verified";
   if (raw === "not_detected" || raw === "needs_review") return "needs_review";
   if (raw === "conflicting") return "conflicting";
   return VALID_ENTRY_STATUS.has(raw) ? (raw as AdditionalPassportEntryPayload["status"]) : "extracted";

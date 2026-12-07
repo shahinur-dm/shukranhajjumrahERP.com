@@ -402,14 +402,21 @@ export default function TravelPassengersPage() {
     }
     if (meta.status === "needs_review") {
       return (
-        <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800" title={meta.note || "Please verify"}>
+        <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800" title={meta.note || "Please review"}>
           Review
         </span>
       );
     }
+    if (meta.status === "validated") {
+      return (
+        <span className="ml-1.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700" title="Validated against MRZ / check digits">
+          Validated
+        </span>
+      );
+    }
     return (
-      <span className="ml-1.5 rounded bg-[#E0F2FE] px-1.5 py-0.5 text-[10px] font-bold text-[#0284C7]" title={meta.source === "both" ? "OCR + MRZ matched" : `Extracted (${meta.source.toUpperCase()})`}>
-        {meta.source === "both" ? "MRZ✓" : meta.source.toUpperCase()}
+      <span className="ml-1.5 rounded bg-[#E0F2FE] px-1.5 py-0.5 text-[10px] font-bold text-[#0284C7]" title={meta.note || `Extracted (${meta.source.toUpperCase()})`}>
+        Extracted
       </span>
     );
   }

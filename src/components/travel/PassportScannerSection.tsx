@@ -11,15 +11,20 @@ import {
   Crop,
   FileText,
   Loader2,
+  Maximize2,
   RefreshCw,
+  RotateCw,
   ScanLine,
   ShieldAlert,
   Sparkles,
   Upload,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 
 export type FieldReviewStatus =
+  | "validated"
   | "extracted"
   | "needs_review"
   | "conflicting"
@@ -50,6 +55,12 @@ export type ScannedCandidate = {
     extractionStatus: "success" | "partial" | "failed";
     validationStatus: "mrz_validated" | "mrz_partial" | "ocr_only" | "failed";
     statusMessage: string;
+    summaryStats?: {
+      validatedCount: number;
+      extractedCount: number;
+      reviewCount: number;
+      conflictCount: number;
+    };
     mrz: {
       valid: boolean;
       compositeValid: boolean;
@@ -90,7 +101,11 @@ export type ScannedCandidate = {
     detectedEmergencyPhone?: string;
   };
   pagePreviewDataUrl: string;
+  bioPagePreviewDataUrl?: string;
+  personalPagePreviewDataUrl?: string;
+  layoutMode?: string;
   suggestedPortraitDataUrl: string;
+  portraitPlausible?: boolean;
   portraitBox: { xPct: number; yPct: number; wPct: number; hPct: number };
 };
 
@@ -288,6 +303,11 @@ export default function PassportScannerSection({
   const [cropBox, setCropBox] = useState({ xPct: 4, yPct: 22, wPct: 26, hPct: 50 });
   const [adjustedPortraitUrl, setAdjustedPortraitUrl] = useState("");
 
+  // Preview tab, zoom & rotation inspection state
+  const [previewTab, setPreviewTab] = useState<"bio" | "personal" | "full">("bio");
+  const [previewZoom, setPreviewZoom] = useState(1);
+  const [previewRotate, setPreviewRotate] = useState(0);
+
   async function processFile(file: File) {
     if (!ALLOWED_EXT_RE.test(file.name) && !file.type.match(/^image\/(jpeg|png|webp)$|^application\/pdf$/)) {
       setStage("error");
@@ -359,6 +379,9 @@ export default function PassportScannerSection({
       const candidate = payload.selected;
       setCropBox(candidate.portraitBox || { xPct: 4, yPct: 22, wPct: 26, hPct: 50 });
       setAdjustedPortraitUrl(candidate.suggestedPortraitDataUrl || "");
+      setPreviewTab(candidate.bioPagePreviewDataUrl ? "bio" : "full");
+      setPreviewZoom(1);
+      setPreviewRotate(0);
 
       if (hasExistingManualInputs()) {
         setPendingOverwriteCandidate({ candidate, payload });
@@ -629,30 +652,56 @@ export default function PassportScannerSection({
           {/* Status Header */}
           <div
             className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
-              activeCandidate.result.validationStatus === "mrz_validated"
+              activeCandidate.result.extractionStatus === "success"
                 ? "border-emerald-200 bg-emerald-50 text-emerald-900"
                 : activeCandidate.result.extractionStatus === "failed"
                   ? "border-rose-200 bg-rose-50 text-rose-900"
                   : "border-amber-200 bg-amber-50 text-amber-900"
             }`}
           >
-            <div className="flex items-center gap-2">
-              {activeCandidate.result.validationStatus === "mrz_validated" ? (
-                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+            <div className="flex items-start gap-2">
+              {activeCandidate.result.extractionStatus === "success" ? (
+                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
               ) : (
-                <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+                <AlertTriangle
+                  className={`h-4 w-4 shrink-0 mt-0.5 ${
+                    activeCandidate.result.extractionStatus === "failed" ? "text-rose-600" : "text-amber-600"
+                  }`}
+                />
               )}
               <div>
-                <span className="font-bold">
-                  {activeCandidate.result.validationStatus === "mrz_validated"
-                    ? t("scanCompleted")
-                    : activeCandidate.result.extractionStatus === "failed"
-                      ? t("scanFailed")
-                      : t("reviewRequired")}
-                </span>
-                <span className="ml-2 text-[11px] opacity-85">
-                  · {activeCandidate.result.statusMessage}
-                </span>
+                <div>
+                  <span className="font-bold">
+                    {activeCandidate.result.extractionStatus === "success"
+                      ? t("scanCompleted")
+                      : activeCandidate.result.extractionStatus === "failed"
+                        ? t("scanFailed")
+                        : t("reviewRequired")}
+                  </span>
+                  <span className="ml-2 text-[11px] opacity-85">
+                    · {activeCandidate.result.statusMessage}
+                  </span>
+                </div>
+                {activeCandidate.result.summaryStats ? (
+                  <div className="mt-1 flex flex-wrap gap-1.5 text-[10px] font-bold">
+                    <span className="rounded bg-white/80 px-1.5 py-0.5 text-emerald-700 border border-emerald-200">
+                      {activeCandidate.result.summaryStats.validatedCount} Validated
+                    </span>
+                    <span className="rounded bg-white/80 px-1.5 py-0.5 text-[#0284C7] border border-[#BAE6FD]">
+                      {activeCandidate.result.summaryStats.extractedCount} Extracted
+                    </span>
+                    {activeCandidate.result.summaryStats.reviewCount > 0 ? (
+                      <span className="rounded bg-white/80 px-1.5 py-0.5 text-amber-800 border border-amber-300">
+                        {activeCandidate.result.summaryStats.reviewCount} Review
+                      </span>
+                    ) : null}
+                    {activeCandidate.result.summaryStats.conflictCount > 0 ? (
+                      <span className="rounded bg-white/80 px-1.5 py-0.5 text-rose-700 border border-rose-300">
+                        {activeCandidate.result.summaryStats.conflictCount} Conflict
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             </div>
             <div className="flex items-center gap-2">
@@ -783,24 +832,102 @@ export default function PassportScannerSection({
           <div className="grid gap-3 sm:grid-cols-12 rounded-lg border border-[#E2E8F0] bg-white p-2.5">
             {activeCandidate.pagePreviewDataUrl ? (
               <div className="sm:col-span-7">
-                <p className="mb-1 text-[11px] font-bold uppercase tracking-wide text-[#475569]">
-                  {t("passportPreview")}
-                </p>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={activeCandidate.pagePreviewDataUrl}
-                  alt="Scanned passport preview"
-                  className="max-h-40 w-full rounded border border-[#E2E8F0] object-contain bg-[#F8FAFC]"
-                />
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1">
+                    {activeCandidate.bioPagePreviewDataUrl ? (
+                      <button
+                        type="button"
+                        onClick={() => setPreviewTab("bio")}
+                        className={`rounded px-2 py-0.5 text-[10px] font-bold cursor-pointer ${
+                          previewTab === "bio" ? "bg-[#0B0F19] text-white" : "bg-[#F1F5F9] text-[#475569] hover:text-[#0F172A]"
+                        }`}
+                      >
+                        Bio-Data Page
+                      </button>
+                    ) : null}
+                    {activeCandidate.personalPagePreviewDataUrl ? (
+                      <button
+                        type="button"
+                        onClick={() => setPreviewTab("personal")}
+                        className={`rounded px-2 py-0.5 text-[10px] font-bold cursor-pointer ${
+                          previewTab === "personal" ? "bg-[#0B0F19] text-white" : "bg-[#F1F5F9] text-[#475569] hover:text-[#0F172A]"
+                        }`}
+                      >
+                        Personal Data
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => setPreviewTab("full")}
+                      className={`rounded px-2 py-0.5 text-[10px] font-bold cursor-pointer ${
+                        previewTab === "full" ? "bg-[#0B0F19] text-white" : "bg-[#F1F5F9] text-[#475569] hover:text-[#0F172A]"
+                      }`}
+                    >
+                      Original View
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewZoom((z) => Math.max(1, Number((z - 0.35).toFixed(2))))}
+                      className="rounded border border-[#E2E8F0] bg-[#F8FAFC] p-1 text-[#475569] hover:border-[#0EA5E9] cursor-pointer"
+                      title="Zoom Out"
+                    >
+                      <ZoomOut className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setPreviewZoom(1); setPreviewRotate(0); }}
+                      className="rounded border border-[#E2E8F0] bg-[#F8FAFC] p-1 text-[#475569] hover:border-[#0EA5E9] cursor-pointer"
+                      title="Fit to View"
+                    >
+                      <Maximize2 className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewZoom((z) => Math.min(2.75, Number((z + 0.35).toFixed(2))))}
+                      className="rounded border border-[#E2E8F0] bg-[#F8FAFC] p-1 text-[#475569] hover:border-[#0EA5E9] cursor-pointer"
+                      title="Zoom In"
+                    >
+                      <ZoomIn className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewRotate((r) => (r + 90) % 360)}
+                      className="rounded border border-[#E2E8F0] bg-[#F8FAFC] p-1 text-[#475569] hover:border-[#0EA5E9] cursor-pointer"
+                      title="Rotate 90°"
+                    >
+                      <RotateCw className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+                <div className="max-h-52 w-full overflow-auto rounded border border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-center p-1">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={
+                      previewTab === "bio" && activeCandidate.bioPagePreviewDataUrl
+                        ? activeCandidate.bioPagePreviewDataUrl
+                        : previewTab === "personal" && activeCandidate.personalPagePreviewDataUrl
+                          ? activeCandidate.personalPagePreviewDataUrl
+                          : activeCandidate.pagePreviewDataUrl
+                    }
+                    alt="Scanned passport preview"
+                    className="max-h-48 object-contain transition-transform duration-150"
+                    style={{
+                      transform: `scale(${previewZoom}) rotate(${previewRotate}deg)`,
+                      transformOrigin: "center center",
+                    }}
+                  />
+                </div>
               </div>
             ) : null}
 
-            {(adjustedPortraitUrl || activeCandidate.suggestedPortraitDataUrl) ? (
-              <div className="sm:col-span-5 flex flex-col justify-between">
-                <div>
-                  <p className="mb-1 text-[11px] font-bold uppercase tracking-wide text-[#475569]">
-                    {t("detectedPortrait")}
-                  </p>
+            <div className="sm:col-span-5 flex flex-col justify-between">
+              <div>
+                <p className="mb-1 text-[11px] font-bold uppercase tracking-wide text-[#475569]">
+                  {t("detectedPortrait")}
+                </p>
+                {(adjustedPortraitUrl || activeCandidate.suggestedPortraitDataUrl) ? (
                   <div className="flex items-center gap-2.5">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
@@ -840,7 +967,25 @@ export default function PassportScannerSection({
                       </button>
                     </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="space-y-1.5 rounded border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-2.5 text-[11px] text-[#475569]">
+                    <p>Portrait photo could not be confidently detected. Use Adjust Crop or upload Passenger Photo manually.</p>
+                    {activeCandidate.pagePreviewDataUrl ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCropAdjustOpen((v) => !v);
+                          renderAdjustedCrop(cropBox);
+                        }}
+                        className="inline-flex items-center gap-1 rounded border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs font-semibold text-[#0F172A] hover:border-[#0EA5E9] cursor-pointer"
+                      >
+                        <Crop className="h-3 w-3" />
+                        {t("adjustCrop")}
+                      </button>
+                    ) : null}
+                  </div>
+                )}
+              </div>
 
                 {cropAdjustOpen ? (
                   <div className="mt-2 grid grid-cols-2 gap-1.5 rounded border border-[#E2E8F0] bg-[#F8FAFC] p-2 text-[10px]">
@@ -902,8 +1047,7 @@ export default function PassportScannerSection({
                     </label>
                   </div>
                 ) : null}
-              </div>
-            ) : null}
+            </div>
           </div>
         </div>
       ) : null}

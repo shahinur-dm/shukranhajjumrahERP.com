@@ -1,6 +1,8 @@
 /**
  * ICAO Doc 9303 TD3 (Passport) MRZ Parser & Check-Digit Validator.
- * Confirms internal MRZ check-digit consistency — NOT document authenticity.
+ * Strictly validates permitted characters, [7, 3, 1] check digits,
+ * and ICAO ISO-3166-1 alpha-3 country codes.
+ * NOTE: Internal check-digit validation does NOT certify physical authenticity.
  */
 
 const WEIGHTS = [7, 3, 1] as const;
@@ -20,60 +22,271 @@ export function computeMrzCheckDigit(field: string): number {
   return sum % 10;
 }
 
+const DIGIT_SUBSTITUTIONS: Record<string, string> = {
+  O: "0",
+  Q: "0",
+  D: "0",
+  I: "1",
+  L: "1",
+  Z: "2",
+  S: "5",
+  G: "6",
+  B: "8",
+};
+
+const LETTER_SUBSTITUTIONS: Record<string, string> = {
+  "0": "O",
+  "1": "I",
+  "2": "Z",
+  "5": "S",
+  "6": "G",
+  "8": "B",
+};
+
 function fixDigitsOnly(raw: string): string {
   return raw
-    .replace(/O/g, "0")
-    .replace(/[IL]/g, "1")
-    .replace(/Z/g, "2")
-    .replace(/S/g, "5")
-    .replace(/B/g, "8")
-    .replace(/G/g, "6");
+    .split("")
+    .map((c) => DIGIT_SUBSTITUTIONS[c] || c)
+    .join("");
 }
 
-function resolveDigitCheck(rawField: string, rawCheck: string, allowLetterSubstitution = false): {
+function fixAlphaOnly(raw: string): string {
+  return raw
+    .split("")
+    .map((c) => LETTER_SUBSTITUTIONS[c] || c)
+    .join("");
+}
+
+function resolveDigitCheck(
+  rawField: string,
+  rawCheck: string,
+  allowLetterSubstitution = false,
+): {
   field: string;
   valid: boolean;
+  corrected: boolean;
 } {
   const chkChar = fixDigitsOnly(rawCheck).slice(0, 1);
   if (!/^\d$/.test(chkChar)) {
-    return { field: rawField, valid: false };
+    return { field: rawField, valid: false, corrected: false };
   }
   const expected = Number(chkChar);
   if (computeMrzCheckDigit(rawField) === expected) {
-    return { field: rawField, valid: true };
+    return { field: rawField, valid: true, corrected: false };
   }
   if (allowLetterSubstitution) {
     const fixed = fixDigitsOnly(rawField);
     if (computeMrzCheckDigit(fixed) === expected) {
-      return { field: fixed, valid: true };
+      return { field: fixed, valid: true, corrected: true };
     }
   }
-  return { field: rawField, valid: false };
+  return { field: rawField, valid: false, corrected: false };
 }
 
+// Issuing countries whose passports strictly start with [A-Z]{1,2} followed by digits
+const ALPHA_PREFIX_PASSPORT_COUNTRIES = new Set(["BGD", "IND", "PAK"]);
+
+function resolvePassportNumberCheck(
+  rawPp: string,
+  rawCheck: string,
+  issuingCountryCode: string,
+): {
+  field: string;
+  valid: boolean;
+  corrected: boolean;
+} {
+  const base = resolveDigitCheck(rawPp, rawCheck, false);
+  if (base.valid) return base;
+
+  const chkChar = fixDigitsOnly(rawCheck).slice(0, 1);
+  if (!/^\d$/.test(chkChar)) return base;
+  const expected = Number(chkChar);
+
+  // Repair OCR digit->letter confusion at leading prefix (e.g. '2' -> 'Z') ONLY for strictly alpha-prefixed passports
+  if (ALPHA_PREFIX_PASSPORT_COUNTRIES.has(issuingCountryCode) && /^[0-9]/.test(rawPp)) {
+    const leadSub = LETTER_SUBSTITUTIONS[rawPp[0]!];
+    if (leadSub) {
+      const candidate = leadSub + rawPp.slice(1);
+      if (computeMrzCheckDigit(candidate) === expected) {
+        return { field: candidate, valid: true, corrected: true };
+      }
+    }
+  }
+  return base;
+}
+
+/**
+ * ICAO / ISO 3166-1 alpha-3 + standard ICAO 9303 travel document issuing codes.
+ */
 const COUNTRY_ALPHA3: Record<string, { country: string; nationality: string }> = {
-  BGD: { country: "Bangladesh", nationality: "Bangladeshi" },
-  SAU: { country: "Saudi Arabia", nationality: "Saudi" },
-  ARE: { country: "United Arab Emirates", nationality: "Emirati" },
-  IND: { country: "India", nationality: "Indian" },
-  PAK: { country: "Pakistan", nationality: "Pakistani" },
-  GBR: { country: "United Kingdom", nationality: "British" },
-  USA: { country: "United States", nationality: "American" },
-  CAN: { country: "Canada", nationality: "Canadian" },
-  MYS: { country: "Malaysia", nationality: "Malaysian" },
-  SGP: { country: "Singapore", nationality: "Singaporean" },
-  QAT: { country: "Qatar", nationality: "Qatari" },
-  KWT: { country: "Kuwait", nationality: "Kuwaiti" },
-  OMN: { country: "Oman", nationality: "Omani" },
-  BHR: { country: "Bahrain", nationality: "Bahraini" },
-  IDN: { country: "Indonesia", nationality: "Indonesian" },
-  TUR: { country: "Turkey", nationality: "Turkish" },
+  AFG: { country: "Afghanistan", nationality: "Afghan" },
+  ALB: { country: "Albania", nationality: "Albanian" },
+  DZA: { country: "Algeria", nationality: "Algerian" },
+  AND: { country: "Andorra", nationality: "Andorran" },
+  AGO: { country: "Angola", nationality: "Angolan" },
+  ARG: { country: "Argentina", nationality: "Argentine" },
+  ARM: { country: "Armenia", nationality: "Armenian" },
   AUS: { country: "Australia", nationality: "Australian" },
+  AUT: { country: "Austria", nationality: "Austrian" },
+  AZE: { country: "Azerbaijan", nationality: "Azerbaijani" },
+  BHR: { country: "Bahrain", nationality: "Bahraini" },
+  BGD: { country: "Bangladesh", nationality: "Bangladeshi" },
+  BLR: { country: "Belarus", nationality: "Belarusian" },
+  BEL: { country: "Belgium", nationality: "Belgian" },
+  BTN: { country: "Bhutan", nationality: "Bhutanese" },
+  BOL: { country: "Bolivia", nationality: "Bolivian" },
+  BIH: { country: "Bosnia and Herzegovina", nationality: "Bosnian" },
+  BRA: { country: "Brazil", nationality: "Brazilian" },
+  BRN: { country: "Brunei", nationality: "Bruneian" },
+  BGR: { country: "Bulgaria", nationality: "Bulgarian" },
+  KHM: { country: "Cambodia", nationality: "Cambodian" },
+  CMR: { country: "Cameroon", nationality: "Cameroonian" },
+  CAN: { country: "Canada", nationality: "Canadian" },
+  CHL: { country: "Chile", nationality: "Chilean" },
+  CHN: { country: "China", nationality: "Chinese" },
+  COL: { country: "Colombia", nationality: "Colombian" },
+  HRV: { country: "Croatia", nationality: "Croatian" },
+  CUB: { country: "Cuba", nationality: "Cuban" },
+  CYP: { country: "Cyprus", nationality: "Cypriot" },
+  CZE: { country: "Czechia", nationality: "Czech" },
+  DNK: { country: "Denmark", nationality: "Danish" },
+  DJI: { country: "Djibouti", nationality: "Djiboutian" },
+  EGY: { country: "Egypt", nationality: "Egyptian" },
+  EST: { country: "Estonia", nationality: "Estonian" },
+  ETH: { country: "Ethiopia", nationality: "Ethiopian" },
+  FIN: { country: "Finland", nationality: "Finnish" },
+  FRA: { country: "France", nationality: "French" },
+  GEO: { country: "Georgia", nationality: "Georgian" },
+  DEU: { country: "Germany", nationality: "German" },
+  "D<<": { country: "Germany", nationality: "German" },
+  GHA: { country: "Ghana", nationality: "Ghanaian" },
+  GRC: { country: "Greece", nationality: "Greek" },
+  HKG: { country: "Hong Kong", nationality: "Hong Kong" },
+  HUN: { country: "Hungary", nationality: "Hungarian" },
+  ISL: { country: "Iceland", nationality: "Icelandic" },
+  IND: { country: "India", nationality: "Indian" },
+  IDN: { country: "Indonesia", nationality: "Indonesian" },
+  IRN: { country: "Iran", nationality: "Iranian" },
+  IRQ: { country: "Iraq", nationality: "Iraqi" },
+  IRL: { country: "Ireland", nationality: "Irish" },
+  ISR: { country: "Israel", nationality: "Israeli" },
+  ITA: { country: "Italy", nationality: "Italian" },
+  JPN: { country: "Japan", nationality: "Japanese" },
+  JOR: { country: "Jordan", nationality: "Jordanian" },
+  KAZ: { country: "Kazakhstan", nationality: "Kazakhstani" },
+  KEN: { country: "Kenya", nationality: "Kenyan" },
+  KOR: { country: "South Korea", nationality: "South Korean" },
+  PRK: { country: "North Korea", nationality: "North Korean" },
+  KWT: { country: "Kuwait", nationality: "Kuwaiti" },
+  KGZ: { country: "Kyrgyzstan", nationality: "Kyrgyz" },
+  LAO: { country: "Laos", nationality: "Lao" },
+  LVA: { country: "Latvia", nationality: "Latvian" },
+  LBN: { country: "Lebanon", nationality: "Lebanese" },
+  LBY: { country: "Libya", nationality: "Libyan" },
+  LTU: { country: "Lithuania", nationality: "Lithuanian" },
+  LUX: { country: "Luxembourg", nationality: "Luxembourgish" },
+  MYS: { country: "Malaysia", nationality: "Malaysian" },
+  MDV: { country: "Maldives", nationality: "Maldivian" },
+  MLT: { country: "Malta", nationality: "Maltese" },
+  MEX: { country: "Mexico", nationality: "Mexican" },
+  MDA: { country: "Moldova", nationality: "Moldovan" },
+  MNG: { country: "Mongolia", nationality: "Mongolian" },
+  MAR: { country: "Morocco", nationality: "Moroccan" },
+  MMR: { country: "Myanmar", nationality: "Burmese" },
+  NPL: { country: "Nepal", nationality: "Nepali" },
+  NLD: { country: "Netherlands", nationality: "Dutch" },
+  NZL: { country: "New Zealand", nationality: "New Zealander" },
+  NGA: { country: "Nigeria", nationality: "Nigerian" },
+  NOR: { country: "Norway", nationality: "Norwegian" },
+  OMN: { country: "Oman", nationality: "Omani" },
+  PAK: { country: "Pakistan", nationality: "Pakistani" },
+  PSE: { country: "Palestine", nationality: "Palestinian" },
+  PAN: { country: "Panama", nationality: "Panamanian" },
+  PER: { country: "Peru", nationality: "Peruvian" },
+  PHL: { country: "Philippines", nationality: "Filipino" },
+  POL: { country: "Poland", nationality: "Polish" },
+  PRT: { country: "Portugal", nationality: "Portuguese" },
+  QAT: { country: "Qatar", nationality: "Qatari" },
+  ROU: { country: "Romania", nationality: "Romanian" },
+  RUS: { country: "Russia", nationality: "Russian" },
+  SAU: { country: "Saudi Arabia", nationality: "Saudi" },
+  SEN: { country: "Senegal", nationality: "Senegalese" },
+  SRB: { country: "Serbia", nationality: "Serbian" },
+  SGP: { country: "Singapore", nationality: "Singaporean" },
+  SVK: { country: "Slovakia", nationality: "Slovak" },
+  SVN: { country: "Slovenia", nationality: "Slovenian" },
+  SOM: { country: "Somalia", nationality: "Somali" },
+  ZAF: { country: "South Africa", nationality: "South African" },
+  ESP: { country: "Spain", nationality: "Spanish" },
+  LKA: { country: "Sri Lanka", nationality: "Sri Lankan" },
+  SDN: { country: "Sudan", nationality: "Sudanese" },
+  SWE: { country: "Sweden", nationality: "Swedish" },
+  CHE: { country: "Switzerland", nationality: "Swiss" },
+  SYR: { country: "Syria", nationality: "Syrian" },
+  TWN: { country: "Taiwan", nationality: "Taiwanese" },
+  TJK: { country: "Tajikistan", nationality: "Tajik" },
+  TZA: { country: "Tanzania", nationality: "Tanzanian" },
+  THA: { country: "Thailand", nationality: "Thai" },
+  TUN: { country: "Tunisia", nationality: "Tunisian" },
+  TUR: { country: "Turkey", nationality: "Turkish" },
+  TKM: { country: "Turkmenistan", nationality: "Turkmen" },
+  UGA: { country: "Uganda", nationality: "Ugandan" },
+  UKR: { country: "Ukraine", nationality: "Ukrainian" },
+  ARE: { country: "United Arab Emirates", nationality: "Emirati" },
+  GBR: { country: "United Kingdom", nationality: "British" },
+  GBD: { country: "United Kingdom", nationality: "British" },
+  GBN: { country: "United Kingdom", nationality: "British" },
+  GBO: { country: "United Kingdom", nationality: "British" },
+  GBP: { country: "United Kingdom", nationality: "British" },
+  USA: { country: "United States", nationality: "American" },
+  UZB: { country: "Uzbekistan", nationality: "Uzbek" },
+  VEN: { country: "Venezuela", nationality: "Venezuelan" },
+  VNM: { country: "Vietnam", nationality: "Vietnamese" },
+  YEM: { country: "Yemen", nationality: "Yemeni" },
+  ZMB: { country: "Zambia", nationality: "Zambian" },
+  ZWE: { country: "Zimbabwe", nationality: "Zimbabwean" },
 };
 
-export function mapIsoCountryCode(code: string) {
-  const c = String(code || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3);
-  return COUNTRY_ALPHA3[c] || { country: c || "", nationality: c || "" };
+export function isValidIsoCountryCode(code: string): boolean {
+  const c = String(code || "").toUpperCase().replace(/[^A-Z<]/g, "").slice(0, 3);
+  return Boolean(COUNTRY_ALPHA3[c]);
+}
+
+export function mapIsoCountryCode(code: string): {
+  valid: boolean;
+  code: string;
+  country: string;
+  nationality: string;
+} {
+  const c = String(code || "").toUpperCase().replace(/[^A-Z<]/g, "").slice(0, 3);
+  const found = COUNTRY_ALPHA3[c];
+  if (found) {
+    return { valid: true, code: c, country: found.country, nationality: found.nationality };
+  }
+  return { valid: false, code: "", country: "", nationality: "" };
+}
+
+export function lookupCountryFromNationalityText(text: string): {
+  valid: boolean;
+  code: string;
+  country: string;
+  nationality: string;
+} {
+  const norm = String(text || "").toUpperCase().replace(/[^A-Z ]/g, " ").replace(/\s+/g, " ").trim();
+  if (!norm || norm.length < 3) return { valid: false, code: "", country: "", nationality: "" };
+  for (const [code, info] of Object.entries(COUNTRY_ALPHA3)) {
+    if (
+      norm === info.nationality.toUpperCase() ||
+      norm === info.country.toUpperCase() ||
+      (info.nationality.length >= 5 && norm.includes(info.nationality.toUpperCase()))
+    ) {
+      return { valid: true, code, country: info.country, nationality: info.nationality };
+    }
+  }
+  if (/BRITISH\s+CITIZEN/.test(norm)) {
+    return { valid: true, code: "GBR", country: "United Kingdom", nationality: "British" };
+  }
+  return { valid: false, code: "", country: "", nationality: "" };
 }
 
 function parseMrzDate(yymmdd: string, kind: "dob" | "expiry"): string | null {
@@ -122,12 +335,16 @@ export type ParsedMrz = {
   gender: "male" | "female" | "other" | null;
   passportExpiryDate: string | null;
   personalNumber: string;
+  nameHasNoise: boolean;
   checks: {
     passportNumberValid: boolean;
     dobValid: boolean;
     expiryValid: boolean;
     personalNumberValid: boolean;
     compositeValid: boolean;
+    issuingCountryValid: boolean;
+    nationalityValid: boolean;
+    nameClean: boolean;
     allValid: boolean;
   };
 };
@@ -135,6 +352,7 @@ export type ParsedMrz = {
 function cleanMrzLine(line: string): string {
   return line
     .toUpperCase()
+    .replace(/[«‹]/g, "<")
     .replace(/\s+/g, "")
     .replace(/[^A-Z0-9<]/g, "");
 }
@@ -145,27 +363,54 @@ function padOrTrim44(line: string): string {
 }
 
 function normalizeFillerTail(line1: string): string {
-  // Common OCR noise in trailing '<' padding: K/L sequences after <<
-  return line1.replace(/<<[KL<]{4,}$/, (m) => "<".repeat(m.length));
+  // Common OCR noise in trailing '<' padding: K/L/C runs after <<, <, or attached to final letter
+  return line1
+    .replace(/<<[KLCE<]{3,}$/, (m) => "<".repeat(m.length))
+    .replace(/<[KLC<]*(?:KK|LL|<K|<L)[KLC<]*$/, (m) => "<".repeat(m.length))
+    .replace(/(?:K{5,}|L{5,}|[KL]{6,})[<KL]*$/, (m) => "<".repeat(m.length));
+}
+
+function normalizeMrzNameRaw(raw: string): string {
+  return raw
+    .replace(/<+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 export function extractMrzCandidates(rawText: string): Array<[string, string]> {
   const lines = rawText
     .split(/\r?\n/)
     .map(cleanMrzLine)
-    .filter((l) => l.length >= 28);
+    .filter((l) => l.length >= 30);
 
   const pairs: Array<[string, string]> = [];
   for (let i = 0; i < lines.length - 1; i++) {
-    const l1 = lines[i]!;
-    const l2 = lines[i + 1]!;
-    // TD3 line 1 starts with P< / PA / PB / PD / PE / PO / PM / PR / PT / etc. and contains <<
+    const raw1 = lines[i]!;
+    const raw2 = lines[i + 1]!;
+
+    // Align Line 1 if leading hologram/perforation glyph leaked before 'P<'
+    const pIdx = raw1.search(/P[<A-Z][A-Z0-9]{3}[A-Z<]{3,}/);
+    const l1Aligned = pIdx > 0 && pIdx <= 6 ? raw1.slice(pIdx) : raw1;
+
+    // Align Line 2 if leading perforation glyphs pushed pos 0 rightwards (locate YYMMDD+chk+MFX<+YYMMDD+chk)
+    const dobAnchorMatch = raw2.match(/[0-9OILSBZG]{6}[0-9OILSBZG][MFX<][0-9OILSBZG]{6}[0-9OILSBZG]/);
+    let l2Aligned = raw2;
+    if (
+      dobAnchorMatch &&
+      typeof dobAnchorMatch.index === "number" &&
+      dobAnchorMatch.index > 13 &&
+      dobAnchorMatch.index <= 20
+    ) {
+      l2Aligned = raw2.slice(dobAnchorMatch.index - 13);
+    }
+
     const looksLikeLine1 =
-      /^P[<A-Z][A-Z]{3}[A-Z<]{4,}/.test(l1) && (l1.includes("<<") || l1.length >= 36);
-    const looksLikeLine2 =
-      l2.length >= 34 && /\d{6}[0-9OILSBZG][MFX<]\d{6}[0-9OILSBZG]/.test(l2);
+      /^P[<A-Z][A-Z0-9]{3}[A-Z0-9<]{5,}/.test(l1Aligned) &&
+      (l1Aligned.includes("<<") || l1Aligned.length >= 34);
+    const looksLikeLine2 = l2Aligned.length >= 34 && Boolean(dobAnchorMatch);
+
     if (looksLikeLine1 && looksLikeLine2) {
-      pairs.push([padOrTrim44(normalizeFillerTail(l1)), padOrTrim44(l2)]);
+      pairs.push([padOrTrim44(normalizeFillerTail(l1Aligned)), padOrTrim44(l2Aligned)]);
     }
   }
   return pairs;
@@ -175,25 +420,43 @@ export function parseTd3Mrz(line1Input: string, line2Input: string): ParsedMrz {
   const l1 = padOrTrim44(normalizeFillerTail(cleanMrzLine(line1Input)));
   const l2 = padOrTrim44(cleanMrzLine(line2Input));
 
-  const passportType = l1.slice(0, 2).replace(/<+$/g, "") || "P";
-  const issuingCountryCode = l1.slice(2, 5).replace(/[^A-Z]/g, "");
+  const passportTypeRaw = l1.slice(0, 2).replace(/<+$/g, "");
+  const passportType = /^[A-Z]{1,2}$/.test(passportTypeRaw) ? passportTypeRaw : "P";
+
+  // Position 2..5: Issuing country code (only accept valid ISO-3166 alpha-3 codes)
+  const rawIssuingCode = fixAlphaOnly(l1.slice(2, 5)).replace(/[^A-Z<]/g, "");
+  const issuingInfo = mapIsoCountryCode(rawIssuingCode);
+
   const nameSection = l1.slice(5, 44);
-  const nameParts = nameSection.split("<<");
-  const surname = (nameParts[0] || "").replace(/</g, " ").replace(/\s+/g, " ").trim();
-  const givenName = nameParts
-    .slice(1)
-    .join(" ")
-    .replace(/</g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  const trimmedNameSection = nameSection.replace(/<+$/, "");
+  // Require internal '<<' separator (before trailing padding) if separating surname & givenName
+  const normalizedNameSection = trimmedNameSection.includes("<<")
+    ? trimmedNameSection
+    : trimmedNameSection.replace(/<[KL]<[KL]?/g, "<<");
+  const nameParts = normalizedNameSection.split("<<");
+  const rawSurname = normalizeMrzNameRaw(nameParts[0] || "");
+  const rawGiven = normalizeMrzNameRaw(nameParts.slice(1).join(" "));
+
+  // Reject digit-polluted names instead of marking garbled OCR strings as verified
+  const nameHasNoise =
+    /\d/.test(rawSurname) ||
+    /\d/.test(rawGiven) ||
+    /^[KL]{4,}$/.test(rawGiven.replace(/\s+/g, "")) ||
+    (!rawSurname && !rawGiven);
+
+  const surname = nameHasNoise ? "" : rawSurname;
+  const givenName = nameHasNoise ? "" : rawGiven;
   const fullName = [givenName, surname].filter(Boolean).join(" ").trim();
 
+  // Line 2 parsing
   const rawPp = l2.slice(0, 9);
   const ppCheck = l2.slice(9, 10);
-  const ppResolved = resolveDigitCheck(rawPp, ppCheck, false);
+  const ppResolved = resolvePassportNumberCheck(rawPp, ppCheck, issuingInfo.code);
   const passportNumber = ppResolved.field.replace(/</g, "").trim();
 
-  const nationalityCode = l2.slice(10, 13).replace(/[^A-Z]/g, "");
+  const rawNatCode = fixAlphaOnly(l2.slice(10, 13)).replace(/[^A-Z<]/g, "");
+  const natInfo = mapIsoCountryCode(rawNatCode);
+
   const rawDob = l2.slice(13, 19);
   const dobCheck = l2.slice(19, 20);
   const dobResolved = resolveDigitCheck(rawDob, dobCheck, true);
@@ -210,12 +473,11 @@ export function parseTd3Mrz(line1Input: string, line2Input: string): ParsedMrz {
 
   const rawPersonal = l2.slice(28, 42);
   const personalCheck = l2.slice(42, 43);
-  // Check digit on optional field: if entirely '<', check digit '<' or '0' is valid
   const personalAllEmpty = /^<+$/.test(rawPersonal);
   const personalResolved =
     personalAllEmpty && (personalCheck === "<" || personalCheck === "0")
-      ? { field: rawPersonal, valid: true }
-      : resolveDigitCheck(rawPersonal, personalCheck, false);
+      ? { field: rawPersonal, valid: true, corrected: false }
+      : resolveDigitCheck(rawPersonal, personalCheck, true);
   const personalNumber = personalResolved.field.replace(/</g, "").trim();
 
   const compositeStr =
@@ -231,17 +493,24 @@ export function parseTd3Mrz(line1Input: string, line2Input: string): ParsedMrz {
   const compositeValid =
     /^\d$/.test(compositeChk) && computeMrzCheckDigit(compositeStr) === Number(compositeChk);
 
-  const countryInfo = mapIsoCountryCode(issuingCountryCode);
-  const natInfo = mapIsoCountryCode(nationalityCode);
-
   const checks = {
-    passportNumberValid: ppResolved.valid,
+    passportNumberValid: ppResolved.valid && /^[A-Z0-9]{6,9}$/.test(passportNumber),
     dobValid: dobResolved.valid && Boolean(dateOfBirth),
     expiryValid: expResolved.valid && Boolean(passportExpiryDate),
     personalNumberValid: personalResolved.valid,
     compositeValid,
-    allValid: ppResolved.valid && dobResolved.valid && Boolean(dateOfBirth) && expResolved.valid && Boolean(passportExpiryDate),
+    issuingCountryValid: issuingInfo.valid,
+    nationalityValid: natInfo.valid,
+    nameClean: !nameHasNoise && Boolean(fullName) && normalizedNameSection.includes("<<"),
+    allValid: false,
   };
+  checks.allValid =
+    checks.passportNumberValid &&
+    checks.dobValid &&
+    checks.expiryValid &&
+    checks.issuingCountryValid &&
+    checks.nationalityValid &&
+    checks.nameClean;
 
   return {
     detected: true,
@@ -249,18 +518,19 @@ export function parseTd3Mrz(line1Input: string, line2Input: string): ParsedMrz {
     rawLine1: l1,
     rawLine2: l2,
     passportType,
-    issuingCountryCode,
-    issuingCountry: countryInfo.country,
+    issuingCountryCode: issuingInfo.code,
+    issuingCountry: issuingInfo.country,
     surname,
     givenName,
     fullName,
     passportNumber,
-    nationalityCode,
-    nationality: natInfo.nationality || nationalityCode,
+    nationalityCode: natInfo.code,
+    nationality: natInfo.nationality,
     dateOfBirth,
     gender,
     passportExpiryDate,
     personalNumber,
+    nameHasNoise,
     checks,
   };
 }
