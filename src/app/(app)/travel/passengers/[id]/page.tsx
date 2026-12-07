@@ -55,6 +55,7 @@ type PaxDetail = {
     taskType: string;
     status: string;
     assignedStaffName?: string;
+    medicalCenterName?: string;
     processingDate?: string;
     completionDate?: string;
     notes?: string;
@@ -220,7 +221,11 @@ export default function PassengerDetailPage() {
                   <b className="uppercase text-xs tracking-wider text-[#0F172A]">{t.taskType}</b>
                   <TravelStatusBadge status={t.status} />
                 </div>
-                <p className="mt-1.5 text-xs text-[#475569]">Staff: {t.assignedStaffName || "Unassigned"}</p>
+                <p className="mt-1.5 text-xs text-[#475569]">
+                  {t.taskType === "medical" && t.medicalCenterName
+                    ? `Medical: ${t.medicalCenterName}`
+                    : `Staff: ${t.assignedStaffName || "Unassigned"}`}
+                </p>
                 <p className="text-xs text-[#475569]">Date: {fmtDate(t.processingDate || t.completionDate)}</p>
                 {t.notes ? <p className="mt-1 text-xs text-[#0F172A]">{t.notes}</p> : null}
                 {t.history?.length ? (

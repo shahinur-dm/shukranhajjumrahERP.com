@@ -175,6 +175,8 @@ const PassengerTaskSchema = new Schema(
     },
     assignedStaffId: { type: Schema.Types.ObjectId, ref: "User" },
     assignedStaffName: { type: String, default: "" },
+    medicalCenterId: { type: Schema.Types.ObjectId, ref: "MedicalCenter", default: null },
+    medicalCenterName: { type: String, default: "" },
     processingDate: { type: Date },
     completionDate: { type: Date },
     dueDate: { type: Date },
@@ -552,6 +554,18 @@ const AgentDocumentSchema = new Schema(
 AgentDocumentSchema.index({ agentId: 1, documentType: 1, documentSide: 1 });
 AgentDocumentSchema.index({ agentId: 1, createdAt: -1 });
 
+const MedicalCenterSchema = new Schema(
+  {
+    name: { type: String, required: true, trim: true },
+    normalizedName: { type: String, required: true, unique: true, index: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+    createdByName: { type: String, default: "" },
+    updatedBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true, collection: "medical_centers" },
+);
+MedicalCenterSchema.index({ name: 1 });
+
 export const TravelCounter = models.TravelCounter || model("TravelCounter", TravelCounterSchema);
 export const TravelPackage = models.TravelPackage || model("TravelPackage", TravelPackageSchema);
 export const TravelSettings = models.TravelSettings || model("TravelSettings", TravelSettingsSchema);
@@ -559,6 +573,7 @@ export const TravelAgent = models.TravelAgent || model("TravelAgent", TravelAgen
 export const AgentDocument = models.AgentDocument || model("AgentDocument", AgentDocumentSchema);
 export const Passenger = models.Passenger || model("Passenger", PassengerSchema);
 export const PassengerTask = models.PassengerTask || model("PassengerTask", PassengerTaskSchema);
+export const MedicalCenter = models.MedicalCenter || model("MedicalCenter", MedicalCenterSchema);
 export const TravelVendor = models.TravelVendor || model("TravelVendor", TravelVendorSchema);
 export const WorkPurpose = models.WorkPurpose || model("WorkPurpose", WorkPurposeSchema);
 export const UmrahGroup = models.UmrahGroup || model("UmrahGroup", UmrahGroupSchema);

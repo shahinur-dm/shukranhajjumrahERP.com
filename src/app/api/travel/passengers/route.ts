@@ -73,6 +73,8 @@ export async function GET(req: NextRequest) {
       taskType: t.taskType,
       status: t.status,
       assignedStaffName: t.assignedStaffName || "",
+      medicalCenterId: t.medicalCenterId ? String(t.medicalCenterId) : null,
+      medicalCenterName: t.medicalCenterName || "",
       processingDate: t.processingDate,
       completionDate: t.completionDate,
       notes: t.notes || "",

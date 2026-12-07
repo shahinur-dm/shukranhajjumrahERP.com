@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { recordTravelAudit } from "@/lib/travel/defaults";
+import {
+  sanitizeMedicalCenterDisplayName,
+  upsertMedicalCenter,
+} from "@/lib/travel/medical-centers";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { PassengerTask } from "@/models/travel";
 
@@ -37,8 +41,35 @@ export async function PUT(
   if (body.assignedStaffId) {
     task.assignedStaffId = body.assignedStaffId;
   }
-  if (body.processingDate) {
-    task.processingDate = new Date(body.processingDate);
+
+  let savedMedicalCenter = null;
+  if (taskType === "medical" && body.medicalCenterName !== undefined) {
+    const cleanedName = sanitizeMedicalCenterDisplayName(body.medicalCenterName);
+    if (cleanedName) {
+      const upserted = await upsertMedicalCenter({
+        name: cleanedName,
+        userId: session.id,
+        userName: session.name,
+      });
+      if (upserted) {
+        savedMedicalCenter = upserted.record;
+        task.medicalCenterId = upserted.record._id;
+        task.medicalCenterName = upserted.record.name;
+      }
+    } else {
+      task.medicalCenterId = null;
+      task.medicalCenterName = "";
+    }
+  }
+
+  if (body.processingDate === null || body.processingDate === "") {
+    task.processingDate = undefined;
+  } else if (body.processingDate) {
+    const parsedProc = new Date(body.processingDate);
+    if (Number.isNaN(parsedProc.getTime())) {
+      return NextResponse.json({ error: "invalid_processing_date" }, { status: 400 });
+    }
+    task.processingDate = parsedProc;
   }
   if (body.completionDate) {
     task.completionDate = new Date(body.completionDate);
@@ -72,10 +103,16 @@ export async function PUT(
     entityId: String(task._id),
     action: "status_update",
     summary: `Updated ${taskType.toUpperCase()} status (${prevStatus} → ${status})`,
-    meta: { passengerId: id, taskType, prevStatus, status },
+    meta: {
+      passengerId: id,
+      taskType,
+      prevStatus,
+      status,
+      ...(savedMedicalCenter ? { medicalCenterId: savedMedicalCenter._id, medicalCenterName: savedMedicalCenter.name } : {}),
+    },
     actorId: session.id,
     actorName: session.name,
   });
 
-  return NextResponse.json({ data: task });
+  return NextResponse.json({ data: task, medicalCenter: savedMedicalCenter });
 }

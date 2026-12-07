@@ -26,10 +26,15 @@ import PassportScannerSection, {
   type ScannedCandidate,
   type ScanPassportPayload,
 } from "@/components/travel/PassportScannerSection";
+import MedicalNameCombobox, {
+  type MedicalCenterOption,
+} from "@/components/travel/MedicalNameCombobox";
 
 type TaskInfo = {
   status: string;
   assignedStaffName?: string;
+  medicalCenterId?: string | null;
+  medicalCenterName?: string;
   notes?: string;
   processingDate?: string;
   completionDate?: string;
@@ -176,10 +181,28 @@ export default function TravelPassengersPage() {
     taskType: (typeof TASK_KEYS)[number];
     status: string;
     assignedStaffName: string;
+    medicalCenterName: string;
     processingDate: string;
     notes: string;
   } | null>(null);
   const [taskBusy, setTaskBusy] = useState(false);
+  const [medicalCenters, setMedicalCenters] = useState<MedicalCenterOption[]>([]);
+  const [medicalCentersLoading, setMedicalCentersLoading] = useState(false);
+
+  const loadMedicalCenters = useCallback(async () => {
+    setMedicalCentersLoading(true);
+    try {
+      const res = await fetch("/api/travel/medical-centers");
+      if (res.ok) {
+        const json = await res.json();
+        setMedicalCenters(json.data || []);
+      }
+    } catch {
+      // Keep existing loaded list on transient failure
+    } finally {
+      setMedicalCentersLoading(false);
+    }
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -483,16 +506,27 @@ export default function TravelPassengersPage() {
     if (!taskModal) return;
     setTaskBusy(true);
     try {
+      const isMedical = taskModal.taskType === "medical";
       const res = await fetch(`/api/travel/passengers/${taskModal.pax._id}/tasks`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          taskType: taskModal.taskType,
-          status: taskModal.status,
-          assignedStaffName: taskModal.assignedStaffName,
-          processingDate: taskModal.processingDate || undefined,
-          notes: taskModal.notes,
-        }),
+        body: JSON.stringify(
+          isMedical
+            ? {
+                taskType: "medical",
+                status: "pending",
+                medicalCenterName: taskModal.medicalCenterName,
+                processingDate: taskModal.processingDate || null,
+                notes: taskModal.notes,
+              }
+            : {
+                taskType: taskModal.taskType,
+                status: taskModal.status,
+                assignedStaffName: taskModal.assignedStaffName,
+                processingDate: taskModal.processingDate || undefined,
+                notes: taskModal.notes,
+              },
+        ),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Update failed");
@@ -501,7 +535,7 @@ export default function TravelPassengersPage() {
         tone: "success",
         message: `${TASK_LABELS[taskModal.taskType].en} status updated for ${taskModal.pax.fullName}`,
       });
-      await load();
+      await Promise.all([load(), ...(isMedical ? [loadMedicalCenters()] : [])]);
     } catch (err) {
       setBanner({ tone: "error", message: err instanceof Error ? err.message : "Failed" });
     } finally {
@@ -713,16 +747,20 @@ export default function TravelPassengersPage() {
                           <button
                             key={key}
                             type="button"
-                            onClick={() =>
+                            onClick={() => {
+                              if (key === "medical") {
+                                void loadMedicalCenters();
+                              }
                               setTaskModal({
                                 pax: row,
                                 taskType: key,
-                                status: t.status || "pending",
+                                status: key === "medical" ? "pending" : t.status || "pending",
                                 assignedStaffName: t.assignedStaffName || "",
+                                medicalCenterName: key === "medical" ? t.medicalCenterName || "" : "",
                                 processingDate: t.processingDate ? t.processingDate.slice(0, 10) : "",
                                 notes: t.notes || "",
-                              })
-                            }
+                              });
+                            }}
                             className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 text-[0.68rem] font-bold hover:border-[#0EA5E9] cursor-pointer"
                             title={`Update ${TASK_LABELS[key].en}`}
                           >
@@ -1147,26 +1185,48 @@ export default function TravelPassengersPage() {
               Updating <b>{TASK_LABELS[taskModal.taskType].en}</b> status independently. Other stages remain untouched.
             </p>
             <Field label="Status">
-              <select
-                className="gp-input"
-                value={taskModal.status}
-                onChange={(e) => setTaskModal({ ...taskModal, status: e.target.value })}
-              >
-                <option value="pending">Pending</option>
-                <option value="in_progress">In Progress</option>
-                <option value="completed">Completed</option>
-                <option value="rejected">Rejected / Failed</option>
-              </select>
+              {taskModal.taskType === "medical" ? (
+                <select
+                  className="gp-input"
+                  value="pending"
+                  onChange={(e) => setTaskModal({ ...taskModal, status: e.target.value })}
+                >
+                  <option value="pending">Pending</option>
+                </select>
+              ) : (
+                <select
+                  className="gp-input"
+                  value={taskModal.status}
+                  onChange={(e) => setTaskModal({ ...taskModal, status: e.target.value })}
+                >
+                  <option value="pending">Pending</option>
+                  <option value="in_progress">In Progress</option>
+                  <option value="completed">Completed</option>
+                  <option value="rejected">Rejected / Failed</option>
+                </select>
+              )}
             </Field>
-            <Field label="Assigned Staff">
-              <input
-                className="gp-input"
-                value={taskModal.assignedStaffName}
-                onChange={(e) => setTaskModal({ ...taskModal, assignedStaffName: e.target.value })}
-                placeholder="Staff name"
-              />
-            </Field>
-            <Field label="Processing Date">
+            {taskModal.taskType === "medical" ? (
+              <Field label="Medical Name">
+                <MedicalNameCombobox
+                  value={taskModal.medicalCenterName}
+                  onChange={(val) => setTaskModal({ ...taskModal, medicalCenterName: val })}
+                  options={medicalCenters}
+                  loading={medicalCentersLoading}
+                  placeholder="Type or select medical name..."
+                />
+              </Field>
+            ) : (
+              <Field label="Assigned Staff">
+                <input
+                  className="gp-input"
+                  value={taskModal.assignedStaffName}
+                  onChange={(e) => setTaskModal({ ...taskModal, assignedStaffName: e.target.value })}
+                  placeholder="Staff name"
+                />
+              </Field>
+            )}
+            <Field label={taskModal.taskType === "medical" ? "Medical Date" : "Processing Date"}>
               <input
                 type="date"
                 className="gp-input"
