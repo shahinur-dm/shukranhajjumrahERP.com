@@ -3,8 +3,9 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useLocale } from "next-intl";
-import { Eye, Pencil, Plus, Printer, Search, Users } from "lucide-react";
+import { Eye, FileCheck2, Pencil, Plus, Printer, Search, Users } from "lucide-react";
 import { AlertBanner, EmptyState, Field, Modal, PageHeader, TableSkeleton } from "@/components/ui";
+import AgentDocumentFields, { type StagedAgentDocument } from "@/components/travel/AgentDocumentFields";
 import { moneyTk, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
 
 type AgentRow = {
@@ -26,6 +27,12 @@ type AgentRow = {
   totalCollected: number;
   outstandingBalance: number;
   advanceBalance: number;
+  documentSummary?: {
+    totalCount: number;
+    hasPhoto: boolean;
+    hasIdCard: boolean;
+    hasPassport: boolean;
+  };
 };
 
 type BuiltInSummary = {
@@ -63,6 +70,8 @@ export default function TravelAgentsPage() {
   const [banner, setBanner] = useState<{ tone: "success" | "error"; message: string } | null>(null);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(EMPTY_AGENT);
+  const [documents, setDocuments] = useState<StagedAgentDocument[]>([]);
+  const [docError, setDocError] = useState("");
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -92,17 +101,32 @@ export default function TravelAgentsPage() {
 
   async function saveAgent(e: FormEvent) {
     e.preventDefault();
+    const isEdit = Boolean(form._id);
+    if (!isEdit && documents.length === 0) {
+      setDocError("Please upload at least one agent photo, ID card, or passport copy.");
+      return;
+    }
+    setDocError("");
     setSaving(true);
     try {
-      const isEdit = Boolean(form._id);
+      const payload = isEdit
+        ? { ...form, openingBalance: Number(form.openingBalance || 0) }
+        : { ...form, openingBalance: Number(form.openingBalance || 0), documents };
       const res = await fetch(isEdit ? `/api/travel/agents/${form._id}` : "/api/travel/agents", {
         method: isEdit ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...form, openingBalance: Number(form.openingBalance || 0) }),
+        body: JSON.stringify(payload),
       });
       const json = await res.json();
-      if (!res.ok) throw new Error(json.message || json.error || "Save failed");
+      if (!res.ok) {
+        if (json.error === "identification_document_required" || json.error === "invalid_document") {
+          setDocError(json.message || "Please upload at least one agent photo, ID card, or passport copy.");
+        }
+        throw new Error(json.message || json.error || "Save failed");
+      }
       setOpen(false);
+      setDocuments([]);
+      setDocError("");
       setBanner({ tone: "success", message: isEdit ? "Agent updated" : "Agent created" });
       await load();
     } catch (err) {
@@ -141,7 +165,12 @@ export default function TravelAgentsPage() {
               <button
                 type="button"
                 className="gp-btn gp-btn-primary"
-                onClick={() => { setForm(EMPTY_AGENT); setOpen(true); }}
+                onClick={() => {
+                  setForm(EMPTY_AGENT);
+                  setDocuments([]);
+                  setDocError("");
+                  setOpen(true);
+                }}
               >
                 <Plus className="h-4 w-4" />
                 Add Agent
@@ -252,7 +281,15 @@ export default function TravelAgentsPage() {
                       <span className="text-[#64748B]">Settled</span>
                     )}
                   </td>
-                  <td><TravelStatusBadge status={r.status} /></td>
+                  <td>
+                    <TravelStatusBadge status={r.status} />
+                    {r.documentSummary && r.documentSummary.totalCount > 0 ? (
+                      <p className="mt-1 inline-flex items-center gap-1 rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-bold text-[#0284C7]">
+                        <FileCheck2 className="h-3 w-3" />
+                        {r.documentSummary.totalCount} ID Doc{r.documentSummary.totalCount > 1 ? "s" : ""}
+                      </p>
+                    ) : null}
+                  </td>
                   <td className="no-print">
                     <div className="flex items-center gap-1">
                       <Link href={`/travel/agents/${r._id}`} className="gp-btn gp-btn-ghost" title="Statement">
@@ -290,7 +327,16 @@ export default function TravelAgentsPage() {
         </div>
       )}
 
-      <Modal open={open} title={form._id ? "Edit Agent" : "Add Local / Foreign Agent"} onClose={() => setOpen(false)} wide>
+      <Modal
+        open={open}
+        title={form._id ? "Edit Agent" : "Add Local / Foreign Agent"}
+        onClose={() => {
+          setOpen(false);
+          setDocError("");
+        }}
+        wide
+        scrollBody
+      >
         <form onSubmit={saveAgent} className="gp-form-grid">
           <Field label="Agent Name *">
             <input className="gp-input" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
@@ -335,8 +381,29 @@ export default function TravelAgentsPage() {
           <Field label="Notes">
             <input className="gp-input" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
           </Field>
+          {!form._id ? (
+            <AgentDocumentFields
+              documents={documents}
+              onChange={(next) => {
+                setDocuments(next);
+                if (next.length > 0) setDocError("");
+              }}
+              validationError={docError}
+              onClearValidationError={() => setDocError("")}
+            />
+          ) : null}
           <div className="sm:col-span-2 flex justify-end gap-2 pt-2">
-            <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setOpen(false)}>Cancel</button>
+            <button
+              type="button"
+              className="gp-btn gp-btn-ghost"
+              onClick={() => {
+                setOpen(false);
+                setDocuments([]);
+                setDocError("");
+              }}
+            >
+              Cancel
+            </button>
             <button type="submit" disabled={saving} className="gp-btn gp-btn-primary">
               {saving ? "Saving..." : "Save Agent"}
             </button>

@@ -559,7 +559,10 @@ export function parseTd3Mrz(line1Input: string, line2Input: string): ParsedMrz {
     personalAllEmpty && (personalCheck === "<" || personalCheck === "0")
       ? { field: rawPersonal, valid: true, corrected: false }
       : resolveDigitCheck(rawPersonal, personalCheck, true);
-  const personalNumber = personalResolved.field.replace(/</g, "").trim();
+  const rawPersonalNumber = personalResolved.field.replace(/</g, "").trim();
+  // Discard single/double chevron misreads ('L', 'K', 'I') in otherwise empty optional data filler
+  const personalNumber =
+    rawPersonalNumber.length < 5 && !/\d/.test(rawPersonalNumber) ? "" : rawPersonalNumber;
 
   const compositeStr =
     ppResolved.field +

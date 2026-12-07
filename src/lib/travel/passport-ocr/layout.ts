@@ -438,13 +438,13 @@ export function segmentPassportLayout(opts: {
       height,
     );
 
-    // Tighter face portrait inside BD/ICAO bio page (excludes left booklet cover edge & bottom watermark/label)
+    // Bio portrait zone inside stacked BD/ICAO bio page (captures full chin & collar, stays below header)
     const portraitRect = clampRect(
       {
-        left: bioPageRect.left + Math.round(bioPageRect.width * 0.055),
-        top: bioPageRect.top + Math.round(bioPageRect.height * 0.22),
-        width: Math.round(bioPageRect.width * 0.245),
-        height: Math.round(bioPageRect.height * 0.46),
+        left: bioPageRect.left + Math.round(bioPageRect.width * 0.045),
+        top: bioPageRect.top + Math.round(bioPageRect.height * 0.23),
+        width: Math.round(bioPageRect.width * 0.265),
+        height: Math.round(bioPageRect.height * 0.51),
       },
       width,
       height,
@@ -618,6 +618,178 @@ export function assessPortraitCandidatePlausibility(
   const plausible = stdDev >= 18 && (featureRatio >= 0.06 || avgColorSpread >= 10);
   const score = Math.round(stdDev * 0.6 + avgColorSpread * 1.2 + featureRatio * 100);
   return { plausible, score };
+}
+
+/**
+ * Refine passport portrait crop using OCR word anchors (stay below header "PASSPORT",
+ * left of right-column bio labels, above MRZ) plus local face/hair/shoulder pixel bounds.
+ */
+export function refinePortraitCropRegion(opts: {
+  width: number;
+  height: number;
+  rgba: Uint8Array | Uint8ClampedArray;
+  bioPageRect: PixelRect;
+  mrzRect: PixelRect;
+  bioWords: OcrWordBox[];
+  initialRect: PixelRect;
+}): PixelRect {
+  const { width, height, rgba, bioPageRect, mrzRect, bioWords, initialRect } = opts;
+  if (bioPageRect.width < 120 || bioPageRect.height < 100) return initialRect;
+
+  // 1. OCR Header Floor: stay strictly below header words ("PASSPORT", "REPUBLIC", "TYPE", etc.)
+  const headerAnchorRe = /^(?:PASSPORT|PASSEPORT|REPUBLIC|BANGLADESH|PEOPLE|GOVERNMENT|TYPE|COUNTRY)$/i;
+  let headerMaxY = bioPageRect.top + Math.round(bioPageRect.height * 0.20);
+  for (const w of bioWords) {
+    const clean = w.text.replace(/[^A-Za-z]/g, "");
+    const wcy = (w.y0 + w.y1) / 2;
+    if (
+      wcy > bioPageRect.top &&
+      wcy < bioPageRect.top + bioPageRect.height * 0.38 &&
+      w.x0 < bioPageRect.left + bioPageRect.width * 0.55 &&
+      (headerAnchorRe.test(clean) ||
+        (wcy < bioPageRect.top + bioPageRect.height * 0.28 &&
+          w.x0 < bioPageRect.left + bioPageRect.width * 0.35 &&
+          clean.length >= 4))
+    ) {
+      if (w.y1 > headerMaxY) headerMaxY = w.y1;
+    }
+  }
+
+  // 2. Right Label Ceiling: stay left of bio field labels ("Surname", "Given", "Nationality", "Date", "Sex")
+  const labelAnchorRe = /^(?:SURNAME|GIVEN|NATIONALITY|PERSONAL|DATE|PLACE|SEX|GENDER|ISSUING|NAME)$/i;
+  let rightLimit = bioPageRect.left + Math.round(bioPageRect.width * 0.335);
+  for (const w of bioWords) {
+    const clean = w.text.replace(/[^A-Za-z]/g, "");
+    const wcy = (w.y0 + w.y1) / 2;
+    if (
+      wcy > headerMaxY &&
+      wcy < mrzRect.top - 8 &&
+      w.x0 >= bioPageRect.left + bioPageRect.width * 0.25 &&
+      w.x0 <= bioPageRect.left + bioPageRect.width * 0.45 &&
+      labelAnchorRe.test(clean)
+    ) {
+      rightLimit = Math.min(rightLimit, w.x0 - 4);
+    }
+  }
+
+  const safeLeft = Math.max(bioPageRect.left + Math.round(bioPageRect.width * 0.03), 0);
+  const safeTop = Math.max(
+    headerMaxY + Math.max(4, Math.round(bioPageRect.height * 0.015)),
+    bioPageRect.top + Math.round(bioPageRect.height * 0.22),
+  );
+  const safeBottom = Math.min(
+    mrzRect.top - Math.max(6, Math.round(bioPageRect.height * 0.025)),
+    bioPageRect.top + Math.round(bioPageRect.height * 0.77),
+  );
+  const safeRight = Math.max(safeLeft + Math.round(bioPageRect.width * 0.20), rightLimit);
+
+  const searchRect = clampRect(
+    {
+      left: safeLeft,
+      top: safeTop,
+      width: safeRight - safeLeft,
+      height: Math.max(60, safeBottom - safeTop),
+    },
+    width,
+    height,
+  );
+  if (searchRect.width < 36 || searchRect.height < 48) return initialRect;
+
+  // 3. Pixel-level head/face/collar localization inside safe corridor
+  const rowScores = new Float64Array(searchRect.height);
+  const colScores = new Float64Array(searchRect.width);
+  for (let ry = 0; ry < searchRect.height; ry++) {
+    const y = searchRect.top + ry;
+    let faceOrHair = 0;
+    for (let cx = 0; cx < searchRect.width; cx++) {
+      const x = searchRect.left + cx;
+      const idx = (y * width + x) * 4;
+      const r = rgba[idx] || 0;
+      const g = rgba[idx + 1] || 0;
+      const b = rgba[idx + 2] || 0;
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      const spread = Math.max(r, g, b) - Math.min(r, g, b);
+      const isSkin = r > 70 && g > 45 && b > 30 && r >= g && g >= b * 0.78 && spread >= 10;
+      const isHairOrCollar = lum < 128 && lum > 14;
+      if (isSkin || isHairOrCollar) {
+        faceOrHair += isSkin ? 1.5 : 1.0;
+        colScores[cx] += isSkin ? 1.5 : 1.0;
+      }
+    }
+    rowScores[ry] = faceOrHair / Math.max(1, searchRect.width);
+  }
+
+  let faceTopRel = 0;
+  let faceBottomRel = searchRect.height - 1;
+  for (let ry = 0; ry < searchRect.height; ry++) {
+    if (rowScores[ry]! > 0.14) {
+      faceTopRel = ry;
+      break;
+    }
+  }
+  for (let ry = searchRect.height - 1; ry >= 0; ry--) {
+    if (rowScores[ry]! > 0.14) {
+      faceBottomRel = ry;
+      break;
+    }
+  }
+
+  let faceLeftRel = 0;
+  let faceRightRel = searchRect.width - 1;
+  for (let cx = 0; cx < searchRect.width; cx++) {
+    if (colScores[cx]! / Math.max(1, searchRect.height) > 0.12) {
+      faceLeftRel = cx;
+      break;
+    }
+  }
+  for (let cx = searchRect.width - 1; cx >= 0; cx--) {
+    if (colScores[cx]! / Math.max(1, searchRect.height) > 0.12) {
+      faceRightRel = cx;
+      break;
+    }
+  }
+
+  // Fallback safely if head pixels are too sparse (black & white faint photocopy)
+  if (faceBottomRel - faceTopRel < searchRect.height * 0.35 || faceRightRel - faceLeftRel < searchRect.width * 0.32) {
+    return clampRect(
+      {
+        left: searchRect.left + Math.round(searchRect.width * 0.04),
+        top: searchRect.top,
+        width: Math.round(searchRect.width * 0.90),
+        height: Math.round(searchRect.height * 0.94),
+      },
+      width,
+      height,
+    );
+  }
+
+  const padTop = Math.round(searchRect.height * 0.05);
+  const padBottom = Math.round(searchRect.height * 0.06);
+  const padX = Math.round(searchRect.width * 0.06);
+
+  const outTop = Math.max(searchRect.top, searchRect.top + faceTopRel - padTop);
+  const outBottom = Math.min(searchRect.top + searchRect.height, searchRect.top + faceBottomRel + padBottom);
+  let outLeft = Math.max(searchRect.left, searchRect.left + faceLeftRel - padX);
+  let outRight = Math.min(searchRect.left + searchRect.width, searchRect.left + faceRightRel + padX);
+
+  const outH = Math.max(Math.round(searchRect.height * 0.72), outBottom - outTop);
+  const targetW = Math.round(outH * 0.78);
+  if (outRight - outLeft < targetW) {
+    const midX = Math.round((outLeft + outRight) / 2);
+    outLeft = Math.max(bioPageRect.left + Math.round(bioPageRect.width * 0.025), midX - Math.round(targetW / 2));
+    outRight = Math.min(safeRight, outLeft + targetW);
+  }
+
+  return clampRect(
+    {
+      left: outLeft,
+      top: outTop,
+      width: outRight - outLeft,
+      height: outH,
+    },
+    width,
+    height,
+  );
 }
 
 /**

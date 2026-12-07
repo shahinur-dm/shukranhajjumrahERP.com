@@ -6,6 +6,7 @@ import {
   assessPortraitCandidatePlausibility,
   detectBrightPaperBounds,
   extractWordsAndLines,
+  refinePortraitCropRegion,
   segmentPassportLayout,
   trimPortraitBorders,
   type OcrWordBox,
@@ -15,6 +16,7 @@ import {
 import { extractMrzCandidates, parseTd3Mrz, type ParsedMrz } from "./mrz";
 import {
   extractBioFieldsFromBoxes,
+  extractNameStripFields,
   extractPersonalFieldsFromBoxes,
   extractVisualFallbackFields,
   mergeAndCrossValidate,
@@ -164,48 +166,72 @@ async function createLocalTesseractWorker() {
   const { createWorker } = await import("tesseract.js");
   const langPath = resolveLangPath();
   const workerPath = resolveTesseractWorkerPath();
-  return createWorker("eng", 1, {
+  const worker = await createWorker("eng", 1, {
     ...(langPath ? { langPath } : {}),
     ...(workerPath ? { workerPath } : {}),
     cacheMethod: "none",
   });
+  await worker.setParameters({
+    tessedit_do_invert: "0" as never,
+  });
+  return worker;
 }
 
 type WorkerType = Awaited<ReturnType<typeof createLocalTesseractWorker>>;
 
-// Warm singleton OCR worker + mutex queue (eliminates per-scan WASM/model reload overhead)
-let sharedWorkerPromise: Promise<WorkerType> | null = null;
-let workerQueue: Promise<unknown> = Promise.resolve();
+// Bounded 2-worker pre-warmed OCR pool so MRZ, Bio, and Personal OCR run concurrently within <=5s
+const WORKER_POOL_SIZE = 2;
+type WorkerSlot = {
+  workerPromise: Promise<WorkerType> | null;
+  busy: boolean;
+  queue: Promise<unknown>;
+};
 
-async function getOrInitSharedWorker(): Promise<WorkerType> {
-  if (!sharedWorkerPromise) {
-    sharedWorkerPromise = createLocalTesseractWorker().catch((err) => {
-      sharedWorkerPromise = null;
+const workerSlots: WorkerSlot[] = Array.from({ length: WORKER_POOL_SIZE }, () => ({
+  workerPromise: null,
+  busy: false,
+  queue: Promise.resolve(),
+}));
+
+async function getSlotWorker(slot: WorkerSlot): Promise<WorkerType> {
+  if (!slot.workerPromise) {
+    slot.workerPromise = createLocalTesseractWorker().catch((err) => {
+      slot.workerPromise = null;
       throw err;
     });
   }
-  return sharedWorkerPromise;
+  return slot.workerPromise;
 }
 
-async function withSharedOcrWorker<T>(fn: (worker: WorkerType) => Promise<T>): Promise<T> {
-  const prev = workerQueue;
+export async function warmUpOcrWorkers(): Promise<void> {
+  await Promise.allSettled(workerSlots.map((slot) => getSlotWorker(slot)));
+}
+
+async function runOnOcrPool<T>(fn: (worker: WorkerType) => Promise<T>): Promise<T> {
+  // Prefer an immediately idle worker slot cleanly and reserve busy synchronously before awaiting queue
+  let slot = workerSlots.find((s) => !s.busy);
+  if (!slot) {
+    slot = workerSlots[0]!;
+  }
+  const prev = slot.queue;
   let release!: () => void;
-  workerQueue = new Promise<void>((r) => {
+  slot.queue = new Promise<void>((r) => {
     release = r;
   });
+  slot.busy = true;
   await prev;
   try {
-    const worker = await getOrInitSharedWorker();
+    const worker = await getSlotWorker(slot);
     return await fn(worker);
   } catch (err) {
-    // Reset corrupted worker instance so subsequent scans self-heal
-    const broken = sharedWorkerPromise;
-    sharedWorkerPromise = null;
+    const broken = slot.workerPromise;
+    slot.workerPromise = null;
     if (broken) {
       broken.then((w) => w.terminate().catch(() => undefined)).catch(() => undefined);
     }
     throw err;
   } finally {
+    slot.busy = false;
     release();
   }
 }
@@ -236,7 +262,7 @@ async function loadOrientedRaster(inputBuf: Buffer, rotateDeg = 0): Promise<{
   rgba: Uint8Array;
   cropOcrVariants: (
     rect: PixelRect,
-    opts: { targetWidth: number; gammaContrast?: boolean; redSharpen?: boolean },
+    opts: { targetWidth: number; gammaContrast?: boolean; redSharpen?: boolean; skipGentle?: boolean },
   ) => Promise<{ kind: string; buf: Buffer; w: number; h: number }[]>;
   cropJpeg: (
     rect: PixelRect,
@@ -250,10 +276,10 @@ async function loadOrientedRaster(inputBuf: Buffer, rotateDeg = 0): Promise<{
   if (sharpFn) {
     let base = sharpFn(inputBuf, { failOn: "error" }).rotate();
     if (rotateDeg !== 0) base = base.rotate(rotateDeg);
-    const orientedPng = await base.png().toBuffer();
-    const meta = await sharpFn(orientedPng).metadata();
-    const width = meta.width || 0;
-    const height = meta.height || 0;
+    // Decode directly to raw RGBA buffer once (skips repeated full-image PNG encode/decode overhead)
+    const { data: rgba, info } = await base.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const width = info.width || 0;
+    const height = info.height || 0;
 
     if (Math.max(width, height) < MIN_IMAGE_WIDTH || Math.min(width, height) < MIN_IMAGE_HEIGHT) {
       throw new Error("image_too_small");
@@ -262,56 +288,66 @@ async function loadOrientedRaster(inputBuf: Buffer, rotateDeg = 0): Promise<{
       throw new Error("image_too_large_dimensions");
     }
 
-    const { data: rgba } = await sharpFn(orientedPng)
-      .ensureAlpha()
-      .raw()
-      .toBuffer({ resolveWithObject: true });
+    const rawOpts = { raw: { width, height, channels: 4 as const } };
 
     const cropOcrVariants = async (
       rect: PixelRect,
-      opts: { targetWidth: number; gammaContrast?: boolean; redSharpen?: boolean },
+      opts: { targetWidth: number; gammaContrast?: boolean; redSharpen?: boolean; skipGentle?: boolean },
     ) => {
       const variants: { kind: string; buf: Buffer; w: number; h: number }[] = [];
       const w = Math.max(10, Math.min(width - rect.left, Math.round(rect.width)));
       const h = Math.max(10, Math.min(height - rect.top, Math.round(rect.height)));
-      const scaleW = Math.min(2400, Math.max(w, opts.targetWidth));
+      const scaleW = Math.min(2100, Math.max(w, opts.targetWidth));
       const outH = Math.max(10, Math.round((h * scaleW) / w));
 
-      // Variant 1: Gentle Lanczos grayscale + normalize (keeps clean letter shapes without halo noise)
-      const gentle = await sharpFn(orientedPng)
-        .extract({ left: rect.left, top: rect.top, width: w, height: h })
-        .resize({ width: scaleW, kernel: "lanczos3", withoutEnlargement: false })
-        .grayscale()
-        .normalize()
-        .png()
-        .toBuffer();
-      variants.push({ kind: "gentle", buf: gentle, w: scaleW, h: outH });
+      const tasks: Promise<{ kind: string; buf: Buffer; w: number; h: number }>[] = [];
 
-      // Variant 2: Cubic gamma-contrast enhancement (proven on blurry/low-res MRZ strips without destructive binary threshold)
+      // Variant 1: Gentle Lanczos grayscale + normalize (keeps clean letter shapes without halo noise)
+      if (!opts.skipGentle) {
+        tasks.push(
+          sharpFn(rgba, rawOpts)
+            .extract({ left: rect.left, top: rect.top, width: w, height: h })
+            .resize({ width: scaleW, kernel: "lanczos3", withoutEnlargement: false })
+            .grayscale()
+            .normalize()
+            .png({ compressionLevel: 1 })
+            .toBuffer()
+            .then((buf) => ({ kind: "gentle", buf, w: scaleW, h: outH })),
+        );
+      }
+
+      // Variant 2: Cubic gamma-contrast enhancement (proven on blurry/low-res MRZ strips)
       if (opts.gammaContrast) {
-        const gammaBuf = await sharpFn(orientedPng)
-          .extract({ left: rect.left, top: rect.top, width: w, height: h })
-          .resize({ width: scaleW, kernel: "cubic", withoutEnlargement: false })
-          .grayscale()
-          .gamma(1.38)
-          .linear(1.55, -50)
-          .png()
-          .toBuffer();
-        variants.push({ kind: "gamma", buf: gammaBuf, w: scaleW, h: outH });
+        tasks.push(
+          sharpFn(rgba, rawOpts)
+            .extract({ left: rect.left, top: rect.top, width: w, height: h })
+            .resize({ width: scaleW, kernel: "cubic", withoutEnlargement: false })
+            .grayscale()
+            .gamma(1.38)
+            .linear(1.55, -50)
+            .png({ compressionLevel: 1 })
+            .toBuffer()
+            .then((buf) => ({ kind: "gamma", buf, w: scaleW, h: outH })),
+        );
       }
 
       // Variant 3: Red channel + mild sharpen (cuts through cyan/blue/green security inks & holograms)
       if (opts.redSharpen) {
-        const redBuf = await sharpFn(orientedPng)
-          .extract({ left: rect.left, top: rect.top, width: w, height: h })
-          .extractChannel("red")
-          .resize({ width: scaleW, kernel: "lanczos3", withoutEnlargement: false })
-          .normalize()
-          .sharpen({ sigma: 0.9 })
-          .png()
-          .toBuffer();
-        variants.push({ kind: "red_sharpen", buf: redBuf, w: scaleW, h: outH });
+        tasks.push(
+          sharpFn(rgba, rawOpts)
+            .extract({ left: rect.left, top: rect.top, width: w, height: h })
+            .extractChannel("red")
+            .resize({ width: scaleW, kernel: "lanczos3", withoutEnlargement: false })
+            .normalize()
+            .sharpen({ sigma: 0.9 })
+            .png({ compressionLevel: 1 })
+            .toBuffer()
+            .then((buf) => ({ kind: "red_sharpen", buf, w: scaleW, h: outH })),
+        );
       }
+
+      const resolved = await Promise.all(tasks);
+      variants.push(...resolved);
       return variants;
     };
 
@@ -319,35 +355,31 @@ async function loadOrientedRaster(inputBuf: Buffer, rotateDeg = 0): Promise<{
       const w = Math.max(10, Math.min(width - rect.left, Math.round(rect.width)));
       const h = Math.max(10, Math.min(height - rect.top, Math.round(rect.height)));
       const outW = Math.min(maxW, w);
-      const { data: rawData, info } = await sharpFn(orientedPng)
+      const region = sharpFn(rgba, rawOpts)
         .extract({ left: rect.left, top: rect.top, width: w, height: h })
-        .resize({ width: outW, withoutEnlargement: true })
-        .ensureAlpha()
-        .raw()
-        .toBuffer({ resolveWithObject: true });
-      const buf = await sharpFn(orientedPng)
-        .extract({ left: rect.left, top: rect.top, width: w, height: h })
-        .resize({ width: outW, withoutEnlargement: true })
-        .jpeg({ quality, mozjpeg: true })
-        .toBuffer();
-      return { buf, rgba: rawData, w: info.width, h: info.height };
+        .resize({ width: outW, withoutEnlargement: true });
+      const [{ data: rawData, info: outInfo }, buf] = await Promise.all([
+        region.clone().ensureAlpha().raw().toBuffer({ resolveWithObject: true }),
+        region.clone().jpeg({ quality }).toBuffer(),
+      ]);
+      return { buf, rgba: rawData, w: outInfo.width, h: outInfo.height };
     };
 
-    const makePreviewJpeg = async (maxW = 1800) => {
-      let buf = await sharpFn(orientedPng)
+    const makePreviewJpeg = async (maxW = 1600) => {
+      let buf = await sharpFn(rgba, rawOpts)
         .resize({ width: Math.min(maxW, width), withoutEnlargement: true })
-        .jpeg({ quality: 86, mozjpeg: true })
+        .jpeg({ quality: 84 })
         .toBuffer();
       if (buf.length > 1_350_000) {
-        buf = await sharpFn(orientedPng)
-          .resize({ width: 1300, withoutEnlargement: true })
-          .jpeg({ quality: 74 })
+        buf = await sharpFn(rgba, rawOpts)
+          .resize({ width: 1200, withoutEnlargement: true })
+          .jpeg({ quality: 72 })
           .toBuffer();
       }
       return buf;
     };
 
-    return { width, height, orientedPng, rgba, cropOcrVariants, cropJpeg, makePreviewJpeg };
+    return { width, height, orientedPng: Buffer.alloc(0), rgba, cropOcrVariants, cropJpeg, makePreviewJpeg };
   }
 
   // Fallback: pure @napi-rs/canvas (Skia) pipeline
@@ -377,7 +409,7 @@ async function loadOrientedRaster(inputBuf: Buffer, rotateDeg = 0): Promise<{
 
   const cropOcrVariants = async (
     rect: PixelRect,
-    opts: { targetWidth: number; gammaContrast?: boolean; redSharpen?: boolean },
+    opts: { targetWidth: number; gammaContrast?: boolean; redSharpen?: boolean; skipGentle?: boolean },
   ) => {
     const w = Math.max(10, Math.min(width - rect.left, Math.round(rect.width)));
     const h = Math.max(10, Math.min(height - rect.top, Math.round(rect.height)));
@@ -533,7 +565,7 @@ function rescaleWords(
   }));
 }
 
-const SCAN_SOFT_BUDGET_MS = 22_000;
+const SCAN_SOFT_BUDGET_MS = 18_000;
 
 async function analyzeImagePage(
   imgBuf: Buffer,
@@ -546,247 +578,378 @@ async function analyzeImagePage(
   confidence: number;
   diag: OcrStageDiagnostics;
 }> {
-  return withSharedOcrWorker(async (worker) => {
-    const tStart = performance.now();
-    const workerInitMs = 0; // Amortized via shared singleton worker
-    let preprocessMs = 0;
-    let coarseOcrMs = 0;
-    let orientationProbes = 0;
-    let bioOcrMs = 0;
-    let mrzOcrMs = 0;
-    let personalOcrMs = 0;
-    let ocrPasses = 0;
-    let bioWordsCount = 0;
-    let personalWordsCount = 0;
-    let mrzCandidatePairs = 0;
-    const rejectionReasons: string[] = [];
+  const tStart = performance.now();
+  const workerInitMs = 0; // Amortized via pre-warmed 2-worker pool
+  let preprocessMs = 0;
+  let coarseOcrMs = 0;
+  let orientationProbes = 0;
+  let bioOcrMs = 0;
+  let mrzOcrMs = 0;
+  let personalOcrMs = 0;
+  let ocrPasses = 0;
+  let bioWordsCount = 0;
+  let personalWordsCount = 0;
+  let mrzCandidatePairs = 0;
+  const rejectionReasons: string[] = [];
 
-    // Stage 1: Fast Upright-First Coarse Pass (~1150px) — probe rotations ONLY if document does not read horizontally
-    const tPre0 = performance.now();
-    let raster = await loadOrientedRaster(imgBuf, 0);
-    let paperRect = detectBrightPaperBounds(raster.rgba, raster.width, raster.height);
+  // Pre-warm both pool workers early if not yet ready
+  void warmUpOcrWorkers();
 
-    const coarseVariants0 = await raster.cropOcrVariants(paperRect, {
-      targetWidth: Math.min(1450, Math.max(900, paperRect.width)),
-    });
-    preprocessMs += Math.round(performance.now() - tPre0);
+  // Stage 1: Fast Upright-First Coarse Pass (~1050px) — probe rotations in parallel ONLY if unreadable horizontally
+  const tPre0 = performance.now();
+  let raster = await loadOrientedRaster(imgBuf, 0);
+  let paperRect = detectBrightPaperBounds(raster.rgba, raster.width, raster.height);
 
-    const tC0 = performance.now();
-    const coarseRes0 = await recognizeWithBoxes(worker, coarseVariants0[0]!.buf, { psm: "3", whitelist: "" });
-    coarseOcrMs += Math.round(performance.now() - tC0);
-    ocrPasses += 1;
-    let bestCoarseWords = rescaleWords(
-      coarseRes0.words,
-      coarseVariants0[0]!.w,
-      coarseVariants0[0]!.h,
-      paperRect.width,
-      paperRect.height,
-    ).map((w) => ({
-      ...w,
-      x0: w.x0 + paperRect.left,
-      x1: w.x1 + paperRect.left,
-      y0: w.y0 + paperRect.top,
-      y1: w.y1 + paperRect.top,
+  const coarseVariants0 = await raster.cropOcrVariants(paperRect, {
+    targetWidth: paperRect.width < 750 ? 760 : Math.min(1080, Math.max(820, paperRect.width)),
+  });
+  preprocessMs += Math.round(performance.now() - tPre0);
+
+  const tC0 = performance.now();
+  const coarseRes0 = await runOnOcrPool((worker) =>
+    recognizeWithBoxes(worker, coarseVariants0[0]!.buf, { psm: "3", whitelist: "" }),
+  );
+  coarseOcrMs += Math.round(performance.now() - tC0);
+  ocrPasses += 1;
+
+  let bestCoarseWords = rescaleWords(
+    coarseRes0.words,
+    coarseVariants0[0]!.w,
+    coarseVariants0[0]!.h,
+    paperRect.width,
+    paperRect.height,
+  ).map((w) => ({
+    ...w,
+    x0: w.x0 + paperRect.left,
+    x1: w.x1 + paperRect.left,
+    y0: w.y0 + paperRect.top,
+    y1: w.y1 + paperRect.top,
+  }));
+  let bestCoarseText = coarseRes0.text;
+  let bestCoarseConf = coarseRes0.confidence;
+  let bestLayoutScore = scoreLayoutPassText([embeddedPdfText, coarseRes0.text].filter(Boolean).join("\n"));
+
+  const buildLines = (ws: OcrWordBox[], conf: number) => {
+    const m = new Map<number, OcrWordBox[]>();
+    for (const w of ws) {
+      const arr = m.get(w.lineIdx) || [];
+      arr.push(w);
+      m.set(w.lineIdx, arr);
+    }
+    return Array.from(m.values()).map((items) => ({
+      text: items.map((w) => w.text).join(" "),
+      x0: Math.min(...items.map((w) => w.x0)),
+      x1: Math.max(...items.map((w) => w.x1)),
+      y0: Math.min(...items.map((w) => w.y0)),
+      y1: Math.max(...items.map((w) => w.y1)),
+      confidence: conf,
+      words: items,
     }));
-    let bestCoarseText = coarseRes0.text;
-    let bestCoarseConf = coarseRes0.confidence;
-    let bestLayoutScore = scoreLayoutPassText([embeddedPdfText, coarseRes0.text].filter(Boolean).join("\n"));
+  };
 
-    const buildLines = (ws: OcrWordBox[], conf: number) => {
-      const m = new Map<number, OcrWordBox[]>();
-      for (const w of ws) {
-        const arr = m.get(w.lineIdx) || [];
-        arr.push(w);
-        m.set(w.lineIdx, arr);
-      }
-      return Array.from(m.values()).map((items) => ({
-        text: items.map((w) => w.text).join(" "),
-        x0: Math.min(...items.map((w) => w.x0)),
-        x1: Math.max(...items.map((w) => w.x1)),
-        y0: Math.min(...items.map((w) => w.y0)),
-        y1: Math.max(...items.map((w) => w.y1)),
-        confidence: conf,
-        words: items,
-      }));
+  const coarseLines0 = buildLines(bestCoarseWords, bestCoarseConf);
+  const horizLines0 = coarseLines0.filter((l) => l.x1 - l.x0 > (l.y1 - l.y0) * 1.4).length;
+  const isAlreadyUpright =
+    bestLayoutScore >= 40 ||
+    (horizLines0 >= 5 && bestCoarseWords.length >= 16);
+
+  if (!isAlreadyUpright) {
+    // Test 90 & 270 concurrently on the 2-worker pool, then 180 if still needed
+    const runProbe = async (deg: number) => {
+      orientationProbes += 1;
+      const tp = performance.now();
+      const rotRaster = await loadOrientedRaster(imgBuf, deg);
+      const rotPaper = detectBrightPaperBounds(rotRaster.rgba, rotRaster.width, rotRaster.height);
+      const rotVar = await rotRaster.cropOcrVariants(rotPaper, {
+        targetWidth: Math.min(820, Math.max(580, rotPaper.width)),
+      });
+      preprocessMs += Math.round(performance.now() - tp);
+      const tc = performance.now();
+      const rotRes = await runOnOcrPool((worker) =>
+        recognizeWithBoxes(worker, rotVar[0]!.buf, { psm: "3", whitelist: "" }),
+      );
+      coarseOcrMs += Math.round(performance.now() - tc);
+      ocrPasses += 1;
+      const sc = scoreLayoutPassText([embeddedPdfText, rotRes.text].filter(Boolean).join("\n"));
+      return { rotRaster, rotPaper, rotVar, rotRes, sc };
     };
 
-    const coarseLines0 = buildLines(bestCoarseWords, bestCoarseConf);
-    const horizLines0 = coarseLines0.filter((l) => (l.x1 - l.x0) > (l.y1 - l.y0) * 1.4).length;
-    const isAlreadyUpright =
-      bestLayoutScore >= 40 ||
-      (horizLines0 >= 5 && bestCoarseWords.length >= 16);
-
-    if (!isAlreadyUpright) {
-      for (const deg of [90, 270, 180]) {
-        if (performance.now() - tStart > 10_000) break;
-        orientationProbes += 1;
-        try {
-          const tp = performance.now();
-          const rotRaster = await loadOrientedRaster(imgBuf, deg);
-          const rotPaper = detectBrightPaperBounds(rotRaster.rgba, rotRaster.width, rotRaster.height);
-          const rotVar = await rotRaster.cropOcrVariants(rotPaper, {
-            targetWidth: Math.min(950, Math.max(600, rotPaper.width)),
-          });
-          preprocessMs += Math.round(performance.now() - tp);
-          const tc = performance.now();
-          const rotRes = await recognizeWithBoxes(worker, rotVar[0]!.buf, { psm: "3", whitelist: "" });
-          coarseOcrMs += Math.round(performance.now() - tc);
-          ocrPasses += 1;
-          const sc = scoreLayoutPassText([embeddedPdfText, rotRes.text].filter(Boolean).join("\n"));
-          if (sc > bestLayoutScore) {
-            raster = rotRaster;
-            paperRect = rotPaper;
-            bestLayoutScore = sc;
-            bestCoarseText = rotRes.text;
-            bestCoarseConf = rotRes.confidence;
-            bestCoarseWords = rescaleWords(
-              rotRes.words,
-              rotVar[0]!.w,
-              rotVar[0]!.h,
-              rotPaper.width,
-              rotPaper.height,
-            ).map((w) => ({
-              ...w,
-              x0: w.x0 + rotPaper.left,
-              x1: w.x1 + rotPaper.left,
-              y0: w.y0 + rotPaper.top,
-              y1: w.y1 + rotPaper.top,
-            }));
-            if (sc >= 65) break; // Stop orientation search early once upright passport found
-          }
-        } catch {
-          // skip rotation if aspect fails
-        }
+    const probeResults = await Promise.allSettled([runProbe(90), runProbe(270)]);
+    for (const pr of probeResults) {
+      if (pr.status !== "fulfilled") continue;
+      const { rotRaster, rotPaper, rotVar, rotRes, sc } = pr.value;
+      if (sc > bestLayoutScore) {
+        raster = rotRaster;
+        paperRect = rotPaper;
+        bestLayoutScore = sc;
+        bestCoarseText = rotRes.text;
+        bestCoarseConf = rotRes.confidence;
+        bestCoarseWords = rescaleWords(
+          rotRes.words,
+          rotVar[0]!.w,
+          rotVar[0]!.h,
+          rotPaper.width,
+          rotPaper.height,
+        ).map((w) => ({
+          ...w,
+          x0: w.x0 + rotPaper.left,
+          x1: w.x1 + rotPaper.left,
+          y0: w.y0 + rotPaper.top,
+          y1: w.y1 + rotPaper.top,
+        }));
       }
     }
 
-    const coarseLines = buildLines(bestCoarseWords, bestCoarseConf);
-
-    // Stage 2: Page Segmentation (Single Bio vs Dual Vertical / Dual Horizontal Open Passport)
-    const tSeg0 = performance.now();
-    const layout = segmentPassportLayout({
-      width: raster.width,
-      height: raster.height,
-      paperRect,
-      lines: coarseLines,
-      words: bestCoarseWords,
-    });
-    const pageSegmentMs = Math.round(performance.now() - tSeg0);
-
-    // Stage 3: FAST MRZ-FIRST RECOGNITION on zoomed high-res MRZ crop (max 3-4 passes, stops immediately on valid checks)
-    let bestMrz: ParsedMrz | null = pickBestMrzFromText([embeddedPdfText, bestCoarseText].join("\n"));
-
-    {
-      const tightTop = layout.bioPageRect.top + Math.round(layout.bioPageRect.height * 0.78);
-      const mrzMainBand: PixelRect = {
-        left: layout.bioPageRect.left,
-        top: Math.max(tightTop, layout.mrzRect.top),
-        width: layout.bioPageRect.width,
-        height: Math.min(
-          raster.height - Math.max(tightTop, layout.mrzRect.top),
-          layout.bioPageRect.top + layout.bioPageRect.height - Math.max(tightTop, layout.mrzRect.top),
-        ),
-      };
-      const tpM = performance.now();
-      const mrzVars = await raster.cropOcrVariants(mrzMainBand, {
-        targetWidth: 2300,
-        gammaContrast: true,
-        redSharpen: false,
-      });
-      preprocessMs += Math.round(performance.now() - tpM);
-
-      // For low-res scans (<750px), try gamma contrast first; for normal/high-res, try gentle zoomed strip first
-      const gammaVar = mrzVars.find((v) => v.kind === "gamma") || mrzVars[0]!;
-      const gentleVar = mrzVars.find((v) => v.kind === "gentle") || mrzVars[0]!;
-      const mrzAttempts: Array<{ buf: Buffer; wl: string }> =
-        raster.width < 750
-          ? [
-              { buf: gammaVar.buf, wl: "" },
-              { buf: gammaVar.buf, wl: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<" },
-              { buf: gentleVar.buf, wl: "" },
-            ]
-          : [
-              { buf: gentleVar.buf, wl: "" },
-              { buf: gammaVar.buf, wl: "" },
-              { buf: gammaVar.buf, wl: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<" },
-            ];
-
-      for (const att of mrzAttempts) {
-        const tM0 = performance.now();
-        const res = await recognizeWithBoxes(worker, att.buf, { psm: "6", whitelist: att.wl });
-        mrzOcrMs += Math.round(performance.now() - tM0);
-        ocrPasses += 1;
-        mrzCandidatePairs += extractMrzCandidates(res.text).length;
-        const cand = pickBestMrzFromText(res.text);
-        if (cand && (!bestMrz || scoreMrzCandidate(cand) > scoreMrzCandidate(bestMrz))) {
-          bestMrz = cand;
+    if (bestLayoutScore < 55 && performance.now() - tStart < 8_000) {
+      try {
+        const pr180 = await runProbe(180);
+        if (pr180.sc > bestLayoutScore) {
+          raster = pr180.rotRaster;
+          paperRect = pr180.rotPaper;
+          bestLayoutScore = pr180.sc;
+          bestCoarseText = pr180.rotRes.text;
+          bestCoarseConf = pr180.rotRes.confidence;
+          bestCoarseWords = rescaleWords(
+            pr180.rotRes.words,
+            pr180.rotVar[0]!.w,
+            pr180.rotVar[0]!.h,
+            pr180.rotPaper.width,
+            pr180.rotPaper.height,
+          ).map((w) => ({
+            ...w,
+            x0: w.x0 + pr180.rotPaper.left,
+            x1: w.x1 + pr180.rotPaper.left,
+            y0: w.y0 + pr180.rotPaper.top,
+            y1: w.y1 + pr180.rotPaper.top,
+          }));
         }
-        const cleanedSep = bestMrz?.rawLine1.slice(5).replace(/<[KL]<[KL]?/g, "<<") || "";
-        const hasChevronKNoise = Boolean(cleanedSep.match(/<[KL][A-Z]/));
-        if (
-          bestMrz?.checks.passportNumberValid &&
-          bestMrz.checks.dobValid &&
-          bestMrz.checks.expiryValid &&
-          bestMrz.checks.nameClean &&
-          !hasChevronKNoise
-        ) {
-          break;
-        }
-      }
-
-      // Red-channel hologram-removal fallback only if core MRZ checks still incomplete & within budget
-      if (
-        !(bestMrz?.checks.passportNumberValid && bestMrz.checks.dobValid && bestMrz.checks.expiryValid) &&
-        performance.now() - tStart < SCAN_SOFT_BUDGET_MS - 6_000
-      ) {
-        const tightBand: PixelRect = {
-          left: layout.bioPageRect.left,
-          top: layout.bioPageRect.top + Math.round(layout.bioPageRect.height * 0.77),
-          width: layout.bioPageRect.width,
-          height: Math.min(raster.height - (layout.bioPageRect.top + Math.round(layout.bioPageRect.height * 0.77)), Math.round(layout.bioPageRect.height * 0.22)),
-        };
-        const tpR = performance.now();
-        const redVars = await raster.cropOcrVariants(tightBand, {
-          targetWidth: 1650,
-          redSharpen: true,
-        });
-        preprocessMs += Math.round(performance.now() - tpR);
-        const redV = redVars.find((v) => v.kind === "red_sharpen") || redVars[0]!;
-        const tM1 = performance.now();
-        const resRed = await recognizeWithBoxes(worker, redV.buf, { psm: "6", whitelist: "" });
-        mrzOcrMs += Math.round(performance.now() - tM1);
-        ocrPasses += 1;
-        mrzCandidatePairs += extractMrzCandidates(resRed.text).length;
-        const candRed = pickBestMrzFromText(resRed.text);
-        if (candRed && (!bestMrz || scoreMrzCandidate(candRed) > scoreMrzCandidate(bestMrz))) {
-          bestMrz = candRed;
-        }
+      } catch {
+        // ignore 180 fallback failure
       }
     }
+  }
 
-    // Stage 4: Bio-Data Page Visual OCR (adaptive resolution + targeted red-sharpen fallback)
-    const isLowResScan = raster.width < 750;
-    const tpBio = performance.now();
-    const bioVariants = await raster.cropOcrVariants(layout.bioPageRect, {
-      targetWidth: isLowResScan ? 1280 : 1500,
+  const coarseLines = buildLines(bestCoarseWords, bestCoarseConf);
+
+  // Stage 2: Page Segmentation (Single Bio vs Dual Vertical / Dual Horizontal Open Passport)
+  const tSeg0 = performance.now();
+  const layout = segmentPassportLayout({
+    width: raster.width,
+    height: raster.height,
+    paperRect,
+    lines: coarseLines,
+    words: bestCoarseWords,
+  });
+  const pageSegmentMs = Math.round(performance.now() - tSeg0);
+
+  // Pre-extract whatever visual bio/personal fields already exist in Pass 1 coarse words
+  const isLowResScan = raster.width < 750;
+  const bioWordsFromCoarse = bestCoarseWords
+    .filter(
+      (w) =>
+        w.x0 >= layout.bioPageRect.left - 8 &&
+        w.x1 <= layout.bioPageRect.left + layout.bioPageRect.width + 8 &&
+        w.y0 >= layout.bioPageRect.top - 8 &&
+        w.y1 <= layout.bioPageRect.top + layout.bioPageRect.height + 8,
+    )
+    .map((w) => ({
+      ...w,
+      x0: w.x0 - layout.bioPageRect.left,
+      x1: w.x1 - layout.bioPageRect.left,
+      y0: w.y0 - layout.bioPageRect.top,
+      y1: w.y1 - layout.bioPageRect.top,
+    }));
+  const bioCoarseInit = extractBioFieldsFromBoxes(
+    bioWordsFromCoarse,
+    layout.bioPageRect.width,
+    layout.bioPageRect.height,
+  );
+
+  let personalFieldsBox: Partial<OcrExtractedFields> = {};
+  let personalText = "";
+  if (layout.personalPageRect) {
+    const pWordsFromCoarse = bestCoarseWords
+      .filter(
+        (w) =>
+          w.x0 >= layout.personalPageRect!.left - 8 &&
+          w.x1 <= layout.personalPageRect!.left + layout.personalPageRect!.width + 8 &&
+          w.y0 >= layout.personalPageRect!.top - 8 &&
+          w.y1 <= layout.personalPageRect!.top + layout.personalPageRect!.height + 8,
+      )
+      .map((w) => ({
+        ...w,
+        x0: w.x0 - layout.personalPageRect!.left,
+        x1: w.x1 - layout.personalPageRect!.left,
+        y0: w.y0 - layout.personalPageRect!.top,
+        y1: w.y1 - layout.personalPageRect!.top,
+      }));
+    personalFieldsBox = extractPersonalFieldsFromBoxes(pWordsFromCoarse, layout.personalPageRect.width);
+  }
+
+  let bestMrz: ParsedMrz | null = pickBestMrzFromText([embeddedPdfText, bestCoarseText].join("\n"));
+
+  // Stage 3 & 4 & 5 CONCURRENTLY across the 2-Worker Pool!
+  // Worker Stream A: High-res MRZ strip -> immediately followed by Personal Data crop if needed
+  // Worker Stream B: Bio-Data page red-channel sharpen pass (eliminates hologram colors & glare)
+  const bandFloorTop = layout.bioPageRect.top + Math.round(layout.bioPageRect.height * 0.72);
+  const tightTop = layout.bioPageRect.top + Math.round(layout.bioPageRect.height * 0.75);
+  const bandTop = Math.max(bandFloorTop, Math.min(tightTop, layout.mrzRect.top));
+  const mrzMainBand: PixelRect = {
+    left: layout.bioPageRect.left,
+    top: bandTop,
+    width: layout.bioPageRect.width,
+    height: Math.max(
+      28,
+      Math.min(
+        raster.height - bandTop,
+        layout.bioPageRect.top + layout.bioPageRect.height - bandTop,
+      ),
+    ),
+  };
+
+  const tpParallel0 = performance.now();
+  const [mrzVars, bioVariants, personalVars] = await Promise.all([
+    raster.cropOcrVariants(mrzMainBand, {
+      targetWidth: isLowResScan ? 1750 : 1850,
+      gammaContrast: true,
+      redSharpen: isLowResScan,
+      skipGentle: isLowResScan,
+    }),
+    raster.cropOcrVariants(layout.bioPageRect, {
+      targetWidth: isLowResScan ? 1240 : 1340,
       redSharpen: true,
-    });
-    preprocessMs += Math.round(performance.now() - tpBio);
-    let bioFieldsBox: Partial<OcrExtractedFields> = {};
-    let bioText = "";
-    let bioConf = bestCoarseConf;
+      skipGentle: isLowResScan,
+    }),
+    layout.personalPageRect
+      ? raster.cropOcrVariants(layout.personalPageRect, {
+          targetWidth: isLowResScan ? 980 : 1140,
+          gammaContrast: false,
+        })
+      : Promise.resolve([]),
+  ]);
+  preprocessMs += Math.round(performance.now() - tpParallel0);
 
-    // On low-res scans where MRZ already validated, run red_sharpen ONCE for dates/authority (saves ~4s)
-    const bioRunList =
-      isLowResScan && bestMrz?.checks.allValid
-        ? [bioVariants.find((v) => v.kind === "red_sharpen") || bioVariants[0]!]
-        : bioVariants;
+  // Worker Stream A: Fast MRZ recognition, then Personal Page (if personal fields still incomplete)
+  const runStreamA = async () => {
+    const gammaVar = mrzVars.find((v) => v.kind === "gamma") || mrzVars[0]!;
+    const gentleVar = mrzVars.find((v) => v.kind === "gentle") || mrzVars[0]!;
+    const mrzRedVar = mrzVars.find((v) => v.kind === "red_sharpen") || gammaVar;
+    const mrzAttempts: Array<{ buf: Buffer; wl: string }> = isLowResScan
+      ? [
+          { buf: gammaVar.buf, wl: "" },
+          { buf: mrzRedVar.buf, wl: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<" },
+        ]
+      : [
+          { buf: gentleVar.buf, wl: "" },
+          { buf: gammaVar.buf, wl: "" },
+          { buf: gammaVar.buf, wl: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<" },
+        ];
+
+    for (let attemptIdx = 0; attemptIdx < mrzAttempts.length; attemptIdx += 1) {
+      const att = mrzAttempts[attemptIdx]!;
+      const tM0 = performance.now();
+      const res = await runOnOcrPool((worker) =>
+        recognizeWithBoxes(worker, att.buf, { psm: "6", whitelist: att.wl }),
+      );
+      mrzOcrMs += Math.round(performance.now() - tM0);
+      ocrPasses += 1;
+      mrzCandidatePairs += extractMrzCandidates(res.text).length;
+      const cand = pickBestMrzFromText(res.text);
+      if (cand && (!bestMrz || scoreMrzCandidate(cand) > scoreMrzCandidate(bestMrz))) {
+        bestMrz = cand;
+      }
+      const cleanedSep = bestMrz?.rawLine1.slice(5).replace(/<[KL]<[KL]?/g, "<<") || "";
+      const hasChevronKNoise = Boolean(cleanedSep.match(/<[KL][A-Z]/));
+      if (
+        bestMrz?.checks.passportNumberValid &&
+        bestMrz.checks.dobValid &&
+        bestMrz.checks.expiryValid &&
+        bestMrz.checks.nameClean &&
+        (!hasChevronKNoise || attemptIdx >= 1)
+      ) {
+        break;
+      }
+    }
+
+    // Hologram red-channel fallback on MRZ only for high-res scans if core checks still incomplete
+    if (
+      !isLowResScan &&
+      !(bestMrz?.checks.passportNumberValid && bestMrz.checks.dobValid && bestMrz.checks.expiryValid) &&
+      performance.now() - tStart < SCAN_SOFT_BUDGET_MS - 5_000
+    ) {
+      const tpR = performance.now();
+      const redVars = await raster.cropOcrVariants(mrzMainBand, {
+        targetWidth: 1650,
+        redSharpen: true,
+      });
+      preprocessMs += Math.round(performance.now() - tpR);
+      const redV = redVars.find((v) => v.kind === "red_sharpen") || redVars[0]!;
+      const tM1 = performance.now();
+      const resRed = await runOnOcrPool((worker) =>
+        recognizeWithBoxes(worker, redV.buf, { psm: "6", whitelist: "" }),
+      );
+      mrzOcrMs += Math.round(performance.now() - tM1);
+      ocrPasses += 1;
+      mrzCandidatePairs += extractMrzCandidates(resRed.text).length;
+      const candRed = pickBestMrzFromText(resRed.text);
+      if (candRed && (!bestMrz || scoreMrzCandidate(candRed) > scoreMrzCandidate(bestMrz))) {
+        bestMrz = candRed;
+      }
+    }
+
+    // Personal Page pass runs immediately after MRZ on the same worker stream if still needed
+    const needPersonalPass =
+      Boolean(layout.personalPageRect) &&
+      (!personalFieldsBox.personalFullNameRaw ||
+        !personalFieldsBox.fatherName ||
+        !personalFieldsBox.motherName ||
+        !personalFieldsBox.permanentAddress);
+
+    if (
+      needPersonalPass &&
+      layout.personalPageRect &&
+      personalVars.length > 0 &&
+      performance.now() - tStart < SCAN_SOFT_BUDGET_MS - 2_000
+    ) {
+      const pv = personalVars[0]!;
+      const tP0 = performance.now();
+      const res = await runOnOcrPool((worker) =>
+        recognizeWithBoxes(worker, pv.buf, { psm: "6", whitelist: "" }),
+      );
+      personalOcrMs += Math.round(performance.now() - tP0);
+      ocrPasses += 1;
+      personalWordsCount = Math.max(personalWordsCount, res.words.length);
+      const rescaled = rescaleWords(
+        res.words,
+        pv.w,
+        pv.h,
+        layout.personalPageRect.width,
+        layout.personalPageRect.height,
+      );
+      const extracted = extractPersonalFieldsFromBoxes(rescaled, layout.personalPageRect.width);
+      personalFieldsBox = mergeExtractedFields(extracted, personalFieldsBox);
+      personalText = res.text;
+    }
+  };
+
+  // Worker Stream B: High-contrast Bio-Data page OCR (runs red_sharpen first for clearest hologram suppression!)
+  let bioFieldsBox: Partial<OcrExtractedFields> = { ...bioCoarseInit };
+  let bioText = "";
+  let bioConf = bestCoarseConf;
+  const collectedBioWords: OcrWordBox[] = [...bestCoarseWords];
+
+  const runStreamB = async () => {
+    const redVar = bioVariants.find((v) => v.kind === "red_sharpen") || bioVariants[0]!;
+    const gentleVar = bioVariants.find((v) => v.kind === "gentle") || bioVariants[0]!;
+    const bioRunList = isLowResScan ? [redVar] : [redVar, gentleVar];
 
     for (let i = 0; i < bioRunList.length; i++) {
       if (i > 0 && performance.now() - tStart > SCAN_SOFT_BUDGET_MS - 4_500) break;
       const bv = bioRunList[i]!;
       const tB0 = performance.now();
-      const res = await recognizeWithBoxes(worker, bv.buf, { psm: "6", whitelist: "" });
+      const res = await runOnOcrPool((worker) =>
+        recognizeWithBoxes(worker, bv.buf, { psm: "6", whitelist: "" }),
+      );
       bioOcrMs += Math.round(performance.now() - tB0);
       ocrPasses += 1;
       bioWordsCount = Math.max(bioWordsCount, res.words.length);
@@ -797,234 +960,274 @@ async function analyzeImagePage(
         layout.bioPageRect.width,
         layout.bioPageRect.height,
       );
+      for (const rw of rescaled) {
+        collectedBioWords.push({
+          ...rw,
+          x0: rw.x0 + layout.bioPageRect.left,
+          x1: rw.x1 + layout.bioPageRect.left,
+          y0: rw.y0 + layout.bioPageRect.top,
+          y1: rw.y1 + layout.bioPageRect.top,
+        });
+      }
       const boxExtracted = extractBioFieldsFromBoxes(
         rescaled,
         layout.bioPageRect.width,
         layout.bioPageRect.height,
       );
-      bioFieldsBox = mergeExtractedFields(bioFieldsBox, boxExtracted);
+      bioFieldsBox = mergeExtractedFields(boxExtracted, bioFieldsBox);
       bioText = bioText ? `${bioText}\n${res.text}` : res.text;
       if (res.confidence > bioConf) bioConf = res.confidence;
 
-      const hasAllBioBasics =
-        (bestMrz?.checks.passportNumberValid || bioFieldsBox.passportNumber) &&
-        (bestMrz?.checks.nameClean || (bioFieldsBox.surname && bioFieldsBox.givenName)) &&
+      const hasCoreVisual =
+        bioFieldsBox.surname &&
+        bioFieldsBox.givenName &&
         bioFieldsBox.issueDate &&
         bioFieldsBox.issuingAuthority;
-      if (hasAllBioBasics) break;
+      if (hasCoreVisual) break;
     }
+  };
 
-    // Also inspect bioText for MRZ in case Stage 3 band shifted slightly
-    if (!(bestMrz?.checks.allValid)) {
-      const mrzFromBio = pickBestMrzFromText(bioText);
-      if (mrzFromBio && (!bestMrz || scoreMrzCandidate(mrzFromBio) > scoreMrzCandidate(bestMrz))) {
-        bestMrz = mrzFromBio;
-      }
+  await Promise.all([runStreamA(), runStreamB()]);
+
+  // Recover MRZ from bioText if Stage 3 band missed
+  if (!bestMrz?.checks.allValid) {
+    const mrzFromBio = pickBestMrzFromText(bioText);
+    if (mrzFromBio && (!bestMrz || scoreMrzCandidate(mrzFromBio) > scoreMrzCandidate(bestMrz))) {
+      bestMrz = mrzFromBio;
     }
+  }
 
-    // Stage 5: Personal Data & Emergency Contact Page OCR (fast psm 6, bounded budget)
-    let personalFieldsBox: Partial<OcrExtractedFields> = {};
-    let personalText = "";
-    let personalPreviewUrl: string | undefined;
+  // Targeted Bio Name-Band Re-OCR (~220ms) ONLY if MRZ name is clean AND bio printed Given/Surname is missing/mismatched
+  // and Personal Data hasn't already confirmed MRZ cleanly!
+  const personalMatchesMrz = Boolean(
+    bestMrz?.checks.nameClean &&
+      personalFieldsBox.personalFullNameRaw &&
+      personalFieldsBox.personalFullNameRaw.toUpperCase().replace(/[^A-Z]/g, "") ===
+        bestMrz.fullName.toUpperCase().replace(/[^A-Z]/g, ""),
+  );
+  const bioNameDiffers = Boolean(
+    bestMrz?.checks.nameClean &&
+      (!bioFieldsBox.givenName ||
+        bioFieldsBox.givenName.toUpperCase().replace(/[^A-Z]/g, "") !==
+          bestMrz.givenName.toUpperCase().replace(/[^A-Z]/g, "") ||
+        !bioFieldsBox.surname ||
+        bioFieldsBox.surname.toUpperCase().replace(/[^A-Z]/g, "") !==
+          bestMrz.surname.toUpperCase().replace(/[^A-Z]/g, "")),
+  );
 
-    if (layout.personalPageRect) {
-      if (performance.now() - tStart < SCAN_SOFT_BUDGET_MS - 2_000) {
-        const tpPer = performance.now();
-        const personalVars = await raster.cropOcrVariants(layout.personalPageRect, {
-          targetWidth: 1300,
-          gammaContrast: !isLowResScan,
-        });
-        preprocessMs += Math.round(performance.now() - tpPer);
-        for (let i = 0; i < personalVars.length; i++) {
-          if (i > 0 && performance.now() - tStart > SCAN_SOFT_BUDGET_MS - 3_000) break;
-          const pv = personalVars[i]!;
-          const tP0 = performance.now();
-          const res = await recognizeWithBoxes(worker, pv.buf, { psm: "6", whitelist: "" });
-          personalOcrMs += Math.round(performance.now() - tP0);
-          ocrPasses += 1;
-          personalWordsCount = Math.max(personalWordsCount, res.words.length);
-          const rescaled = rescaleWords(
-            res.words,
-            pv.w,
-            pv.h,
-            layout.personalPageRect.width,
-            layout.personalPageRect.height,
-          );
-          const extracted = extractPersonalFieldsFromBoxes(rescaled, layout.personalPageRect.width);
-          personalFieldsBox = mergeExtractedFields(personalFieldsBox, extracted);
-          personalText = personalText ? `${personalText}\n${res.text}` : res.text;
-          if (
-            personalFieldsBox.fatherName &&
-            personalFieldsBox.motherName &&
-            personalFieldsBox.permanentAddress
-          ) {
-            break;
-          }
-        }
-      }
-      const pPrev = await raster.cropJpeg(layout.personalPageRect, 1400, 82);
-      personalPreviewUrl = `data:image/jpeg;base64,${pPrev.buf.toString("base64")}`;
-    }
-
-    // Stage 6: Merge Spatial Bio + Spatial Personal + Fallback Text + Label-less Visual Recovery + Cross-Validate
-    const tVal0 = performance.now();
-    const fallbackTextFields = parseOcrLabeledFields(
-      [embeddedPdfText, bioText, personalText, bestCoarseText].filter(Boolean).join("\n"),
+  if (
+    !personalMatchesMrz &&
+    bioNameDiffers &&
+    !(isLowResScan && bioFieldsBox.givenName && bioFieldsBox.surname) &&
+    performance.now() - tStart < SCAN_SOFT_BUDGET_MS - 3_500
+  ) {
+    const nameStripRect: PixelRect = {
+      left: layout.bioPageRect.left + Math.round(layout.bioPageRect.width * 0.29),
+      top: layout.bioPageRect.top + Math.round(layout.bioPageRect.height * 0.16),
+      width: Math.round(layout.bioPageRect.width * 0.56),
+      height: Math.round(layout.bioPageRect.height * 0.29),
+    };
+    const tpName = performance.now();
+    const nameVars = await raster.cropOcrVariants(nameStripRect, {
+      targetWidth: 1350,
+      gammaContrast: true,
+      redSharpen: false,
+    });
+    preprocessMs += Math.round(performance.now() - tpName);
+    const nv = nameVars.find((v) => v.kind === "gamma") || nameVars[0]!;
+    const tN0 = performance.now();
+    const nRes = await runOnOcrPool((worker) =>
+      recognizeWithBoxes(worker, nv.buf, { psm: "6", whitelist: "" }),
     );
-    const mergedSpatial = mergeExtractedFields(bioFieldsBox, personalFieldsBox);
-    const mergedOcr = mergeExtractedFields(mergedSpatial, fallbackTextFields);
-    const finalOcrFields = extractVisualFallbackFields({
-      bioText: [bioText, bestCoarseText, embeddedPdfText].filter(Boolean).join("\n"),
-      personalText,
-      mrz: bestMrz,
-      current: mergedOcr,
-    });
+    bioOcrMs += Math.round(performance.now() - tN0);
+    ocrPasses += 1;
+    const stripExtracted = extractNameStripFields(nRes.words);
+    if (stripExtracted.surname && (!bioFieldsBox.surname || stripExtracted.surname.length >= bioFieldsBox.surname.length)) {
+      bioFieldsBox.surname = stripExtracted.surname;
+    }
+    if (
+      stripExtracted.givenName &&
+      (!bioFieldsBox.givenName ||
+        (bestMrz &&
+          stripExtracted.givenName.toUpperCase().replace(/[^A-Z]/g, "") ===
+            bestMrz.givenName.toUpperCase().replace(/[^A-Z]/g, "")))
+    ) {
+      bioFieldsBox.givenName = stripExtracted.givenName;
+    }
+  }
 
-    const avgConf = Math.max(bioConf, bestCoarseConf);
-    const result = mergeAndCrossValidate({
-      mrz: bestMrz,
-      ocr: finalOcrFields,
-      ocrConfidence: avgConf,
-      pageCount: 1,
-    });
-    const validationMs = Math.round(performance.now() - tVal0);
+  let personalPreviewUrl: string | undefined;
+  if (layout.personalPageRect) {
+    const pPrev = await raster.cropJpeg(layout.personalPageRect, 1400, 82);
+    personalPreviewUrl = `data:image/jpeg;base64,${pPrev.buf.toString("base64")}`;
+  }
 
-    // Stage 7: Bio-Page-Relative Portrait Extraction + Verification + Clean Border Trimming
-    const tPort0 = performance.now();
-    const bioPrev = await raster.cropJpeg(layout.bioPageRect, 1400, 84);
-    const fullPreviewBuf = await raster.makePreviewJpeg(1700);
+  // Stage 6: Merge Spatial Bio + Spatial Personal + Fallback Text + Visual Fallback + 3-Source Quorum Cross-Validate
+  const tVal0 = performance.now();
+  const fallbackTextFields = parseOcrLabeledFields(
+    [embeddedPdfText, bioText, personalText, bestCoarseText].filter(Boolean).join("\n"),
+  );
+  const mergedSpatial = mergeExtractedFields(bioFieldsBox, personalFieldsBox);
+  const mergedOcr = mergeExtractedFields(mergedSpatial, fallbackTextFields);
+  const finalOcrFields = extractVisualFallbackFields({
+    bioText: [bioText, bestCoarseText, embeddedPdfText].filter(Boolean).join("\n"),
+    personalText,
+    mrz: bestMrz,
+    current: mergedOcr,
+  });
 
-    let bestPortraitRect = layout.portraitRect;
-    let bestPortrait = await raster.cropJpeg(bestPortraitRect, 360, 88);
-    let portraitAssess = assessPortraitCandidatePlausibility(
+  const avgConf = Math.max(bioConf, bestCoarseConf);
+  const result = mergeAndCrossValidate({
+    mrz: bestMrz,
+    ocr: finalOcrFields,
+    ocrConfidence: avgConf,
+    pageCount: 1,
+  });
+  const validationMs = Math.round(performance.now() - tVal0);
+
+  // Stage 7: Bio-Page OCR-Anchored + Pixel-Refined Portrait Extraction (keeps full chin, excludes "PASSPORT" header)
+  const tPort0 = performance.now();
+  const bioPrev = await raster.cropJpeg(layout.bioPageRect, 1400, 84);
+  const fullPreviewBuf = await raster.makePreviewJpeg(1600);
+
+  let bestPortraitRect = refinePortraitCropRegion({
+    width: raster.width,
+    height: raster.height,
+    rgba: raster.rgba,
+    bioPageRect: layout.bioPageRect,
+    mrzRect: layout.mrzRect,
+    bioWords: collectedBioWords,
+    initialRect: layout.portraitRect,
+  });
+  let bestPortrait = await raster.cropJpeg(bestPortraitRect, 360, 88);
+  let portraitAssess = assessPortraitCandidatePlausibility(
+    bestPortrait.rgba,
+    bestPortrait.w,
+    bestPortrait.h,
+  );
+
+  if (!portraitAssess.plausible) {
+    const shifts = [
+      { dx: 0.02, dy: 0.04 },
+      { dx: 0.04, dy: -0.02 },
+      { dx: -0.02, dy: 0.05 },
+    ];
+    for (const sh of shifts) {
+      const probeRect: PixelRect = {
+        left: Math.max(0, Math.round(bestPortraitRect.left + layout.bioPageRect.width * sh.dx)),
+        top: Math.max(0, Math.round(bestPortraitRect.top + layout.bioPageRect.height * sh.dy)),
+        width: bestPortraitRect.width,
+        height: bestPortraitRect.height,
+      };
+      const probeCrop = await raster.cropJpeg(probeRect, 360, 88);
+      const probeAssess = assessPortraitCandidatePlausibility(
+        probeCrop.rgba,
+        probeCrop.w,
+        probeCrop.h,
+      );
+      if (probeAssess.score > portraitAssess.score) {
+        portraitAssess = probeAssess;
+        bestPortrait = probeCrop;
+        bestPortraitRect = probeRect;
+      }
+    }
+  }
+
+  if (portraitAssess.plausible) {
+    const trimmedRect = trimPortraitBorders(
+      bestPortraitRect,
       bestPortrait.rgba,
       bestPortrait.w,
       bestPortrait.h,
     );
-
-    if (!portraitAssess.plausible) {
-      const shifts = [
-        { dx: 0.02, dy: 0.04 },
-        { dx: 0.04, dy: -0.03 },
-        { dx: -0.02, dy: 0.05 },
-      ];
-      for (const sh of shifts) {
-        const probeRect: PixelRect = {
-          left: Math.max(0, Math.round(bestPortraitRect.left + layout.bioPageRect.width * sh.dx)),
-          top: Math.max(0, Math.round(bestPortraitRect.top + layout.bioPageRect.height * sh.dy)),
-          width: bestPortraitRect.width,
-          height: bestPortraitRect.height,
-        };
-        const probeCrop = await raster.cropJpeg(probeRect, 360, 88);
-        const probeAssess = assessPortraitCandidatePlausibility(
-          probeCrop.rgba,
-          probeCrop.w,
-          probeCrop.h,
-        );
-        if (probeAssess.score > portraitAssess.score) {
-          portraitAssess = probeAssess;
-          bestPortrait = probeCrop;
-          bestPortraitRect = probeRect;
-        }
-      }
+    if (
+      trimmedRect.width !== bestPortraitRect.width ||
+      trimmedRect.height !== bestPortraitRect.height
+    ) {
+      bestPortraitRect = trimmedRect;
+      bestPortrait = await raster.cropJpeg(bestPortraitRect, 360, 88);
     }
+  }
+  const portraitMs = Math.round(performance.now() - tPort0);
 
-    if (portraitAssess.plausible) {
-      const trimmedRect = trimPortraitBorders(
-        bestPortraitRect,
-        bestPortrait.rgba,
-        bestPortrait.w,
-        bestPortrait.h,
-      );
-      if (
-        trimmedRect.width !== bestPortraitRect.width ||
-        trimmedRect.height !== bestPortraitRect.height
-      ) {
-        bestPortraitRect = trimmedRect;
-        bestPortrait = await raster.cropJpeg(bestPortraitRect, 360, 88);
-      }
+  const metas = Object.entries(result.reviewMetadata);
+  const acceptedFieldCount = metas.filter(
+    ([, m]) => m.status === "validated" || m.status === "extracted",
+  ).length;
+  const rejectedFieldCount = metas.filter(
+    ([, m]) => m.status === "needs_review" || m.status === "conflicting",
+  ).length;
+  for (const [k, m] of metas) {
+    if (m.status === "needs_review" || m.status === "conflicting") {
+      rejectionReasons.push(`${k}:${m.status}`);
     }
-    const portraitMs = Math.round(performance.now() - tPort0);
+  }
+  if (!bestMrz) rejectionReasons.push("mrz:not_detected");
 
-    const metas = Object.entries(result.reviewMetadata);
-    const acceptedFieldCount = metas.filter(
-      ([, m]) => m.status === "validated" || m.status === "extracted",
-    ).length;
-    const rejectedFieldCount = metas.filter(
-      ([, m]) => m.status === "needs_review" || m.status === "conflicting",
-    ).length;
-    for (const [k, m] of metas) {
-      if (m.status === "needs_review" || m.status === "conflicting") {
-        rejectionReasons.push(`${k}:${m.status}`);
-      }
-    }
-    if (!bestMrz) rejectionReasons.push("mrz:not_detected");
+  const diag: OcrStageDiagnostics = {
+    totalMs: Math.round(performance.now() - tStart),
+    pdfDecodeMs: 0,
+    pdfRenderMs: 0,
+    workerInitMs,
+    preprocessMs,
+    coarseOcrMs,
+    orientationProbes,
+    pageSegmentMs,
+    bioOcrMs,
+    mrzOcrMs,
+    personalOcrMs,
+    portraitMs,
+    validationMs,
+    ocrPasses,
+    pagesProcessed: 1,
+    imageWidth: raster.width,
+    imageHeight: raster.height,
+    paperRect,
+    bioRect: layout.bioPageRect,
+    mrzRect: layout.mrzRect,
+    coarseWords: bestCoarseWords.length,
+    bioWords: bioWordsCount,
+    personalWords: personalWordsCount,
+    mrzCandidatePairs,
+    coarseConfidence: bestCoarseConf,
+    bioConfidence: bioConf,
+    detectedFieldCount: Object.values(finalOcrFields).filter(Boolean).length,
+    acceptedFieldCount,
+    rejectedFieldCount,
+    rejectionReasons,
+    failureStage: result.extractionStatus === "failed" ? "extraction_empty" : undefined,
+  };
 
-    const diag: OcrStageDiagnostics = {
-      totalMs: Math.round(performance.now() - tStart),
-      pdfDecodeMs: 0,
-      pdfRenderMs: 0,
-      workerInitMs,
-      preprocessMs,
-      coarseOcrMs,
-      orientationProbes,
-      pageSegmentMs,
-      bioOcrMs,
-      mrzOcrMs,
-      personalOcrMs,
-      portraitMs,
-      validationMs,
-      ocrPasses,
-      pagesProcessed: 1,
-      imageWidth: raster.width,
-      imageHeight: raster.height,
-      paperRect,
-      bioRect: layout.bioPageRect,
-      mrzRect: layout.mrzRect,
-      coarseWords: bestCoarseWords.length,
-      bioWords: bioWordsCount,
-      personalWords: personalWordsCount,
-      mrzCandidatePairs,
-      coarseConfidence: bestCoarseConf,
-      bioConfidence: bioConf,
-      detectedFieldCount: Object.values(finalOcrFields).filter(Boolean).length,
-      acceptedFieldCount,
-      rejectedFieldCount,
-      rejectionReasons,
-      failureStage: result.extractionStatus === "failed" ? "extraction_empty" : undefined,
-    };
+  const portraitBox = {
+    xPct: Math.round((bestPortraitRect.left / Math.max(1, raster.width)) * 100),
+    yPct: Math.round((bestPortraitRect.top / Math.max(1, raster.height)) * 100),
+    wPct: Math.max(12, Math.round((bestPortraitRect.width / Math.max(1, raster.width)) * 100)),
+    hPct: Math.max(16, Math.round((bestPortraitRect.height / Math.max(1, raster.height)) * 100)),
+  };
 
-    const portraitBox = {
-      xPct: Math.round((bestPortraitRect.left / Math.max(1, raster.width)) * 100),
-      yPct: Math.round((bestPortraitRect.top / Math.max(1, raster.height)) * 100),
-      wPct: Math.max(12, Math.round((bestPortraitRect.width / Math.max(1, raster.width)) * 100)),
-      hPct: Math.max(16, Math.round((bestPortraitRect.height / Math.max(1, raster.height)) * 100)),
-    };
+  const candidate: ScannedPassportPageCandidate = {
+    pageNumber,
+    passportNumber: result.fields.passportNumber,
+    fullName: result.fields.fullName,
+    result,
+    pagePreviewDataUrl: `data:image/jpeg;base64,${fullPreviewBuf.toString("base64")}`,
+    bioPagePreviewDataUrl: `data:image/jpeg;base64,${bioPrev.buf.toString("base64")}`,
+    personalPagePreviewDataUrl: personalPreviewUrl,
+    layoutMode: layout.mode,
+    suggestedPortraitDataUrl: portraitAssess.plausible
+      ? `data:image/jpeg;base64,${bestPortrait.buf.toString("base64")}`
+      : "",
+    portraitPlausible: portraitAssess.plausible,
+    portraitBox,
+  };
 
-    const candidate: ScannedPassportPageCandidate = {
-      pageNumber,
-      passportNumber: result.fields.passportNumber,
-      fullName: result.fields.fullName,
-      result,
-      pagePreviewDataUrl: `data:image/jpeg;base64,${fullPreviewBuf.toString("base64")}`,
-      bioPagePreviewDataUrl: `data:image/jpeg;base64,${bioPrev.buf.toString("base64")}`,
-      personalPagePreviewDataUrl: personalPreviewUrl,
-      layoutMode: layout.mode,
-      suggestedPortraitDataUrl: portraitAssess.plausible
-        ? `data:image/jpeg;base64,${bestPortrait.buf.toString("base64")}`
-        : "",
-      portraitPlausible: portraitAssess.plausible,
-      portraitBox,
-    };
-
-    return {
-      candidate,
-      rawExtractedFields: finalOcrFields,
-      mrz: bestMrz,
-      confidence: avgConf,
-      diag,
-    };
-  });
+  return {
+    candidate,
+    rawExtractedFields: finalOcrFields,
+    mrz: bestMrz,
+    confidence: avgConf,
+    diag,
+  };
 }
 
 export function extractFromCombinedText(

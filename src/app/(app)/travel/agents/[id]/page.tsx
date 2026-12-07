@@ -3,9 +3,34 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, Printer } from "lucide-react";
-import { AlertBanner, Field, PageHeader } from "@/components/ui";
+import {
+  ArrowLeft,
+  Camera,
+  CreditCard,
+  Download,
+  Eye,
+  FileText,
+  Loader2,
+  Printer,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import { AlertBanner, Field, Modal, PageHeader } from "@/components/ui";
 import { fmtDate, moneyTk, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
+
+type AgentDocMeta = {
+  _id: string;
+  documentType: "PHOTO" | "ID_CARD" | "PASSPORT";
+  documentSide: "FRONT" | "BACK" | "COMBINED";
+  originalFileName: string;
+  mimeType: string;
+  fileSize: number;
+  uploadedByName?: string;
+  createdAt?: string;
+  updatedAt?: string;
+};
 
 type AgentStatementData = {
   agent: {
@@ -49,7 +74,15 @@ type AgentStatementData = {
     paymentStatus: string;
     passengerId?: { fullName: string };
   }[];
+  documents?: AgentDocMeta[];
+  canManageDocuments?: boolean;
 };
+
+function fmtDocBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 export default function AgentStatementPage() {
   const params = useParams<{ id: string }>();
@@ -58,6 +91,19 @@ export default function AgentStatementPage() {
   const [to, setTo] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [docNotice, setDocNotice] = useState("");
+  const [docError, setDocError] = useState("");
+  const [docBusy, setDocBusy] = useState(false);
+  const [addDocType, setAddDocType] = useState<"PHOTO" | "ID_CARD" | "PASSPORT">("PHOTO");
+  const [addDocSide, setAddDocSide] = useState<"FRONT" | "BACK" | "COMBINED">("COMBINED");
+  const [previewDoc, setPreviewDoc] = useState<{
+    originalFileName: string;
+    mimeType: string;
+    dataUrl: string;
+    documentType: string;
+    documentSide: string;
+    _id: string;
+  } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -83,8 +129,80 @@ export default function AgentStatementPage() {
     return () => clearTimeout(timer);
   }, [load]);
 
+  async function uploadOrReplaceDocument(
+    docType: "PHOTO" | "ID_CARD" | "PASSPORT",
+    side: "FRONT" | "BACK" | "COMBINED",
+    file: File | null,
+    replaceDocId?: string,
+  ) {
+    if (!file) return;
+    setDocError("");
+    setDocNotice("");
+    setDocBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append("documentType", docType);
+      fd.append("documentSide", side);
+      if (replaceDocId) fd.append("replaceDocId", replaceDocId);
+      fd.append("file", file);
+
+      const res = await fetch(`/api/travel/agents/${params.id}/documents`, {
+        method: "POST",
+        body: fd,
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || json.error || "Failed to upload document.");
+      setDocNotice("Identification document updated.");
+      await load();
+    } catch (err) {
+      setDocError(err instanceof Error ? err.message : "Upload failed.");
+    } finally {
+      setDocBusy(false);
+    }
+  }
+
+  async function openDocumentPreview(docId: string) {
+    setDocError("");
+    setDocBusy(true);
+    try {
+      const res = await fetch(`/api/travel/agents/${params.id}/documents?docId=${docId}`);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.data) throw new Error("Failed to load document preview.");
+      setPreviewDoc(json.data);
+    } catch (err) {
+      setDocError(err instanceof Error ? err.message : "Could not preview document.");
+    } finally {
+      setDocBusy(false);
+    }
+  }
+
+  async function deleteDocument(docId: string) {
+    setDocError("");
+    setDocNotice("");
+    setDocBusy(true);
+    try {
+      const res = await fetch(`/api/travel/agents/${params.id}/documents?docId=${docId}`, {
+        method: "DELETE",
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || "Could not remove document.");
+      setDocNotice("Identification document removed.");
+      await load();
+    } catch (err) {
+      setDocError(err instanceof Error ? err.message : "Failed to remove document.");
+    } finally {
+      setDocBusy(false);
+    }
+  }
+
   if (loading) return <div className="gp-desk p-6 text-sm text-[#64748B]">Loading agent ledger...</div>;
   if (!data) return <AlertBanner tone="error" message={error || "Agent not found"} />;
+
+  const docs = data.documents || [];
+  const hasPhoto = docs.some((d) => d.documentType === "PHOTO");
+  const hasIdCard = docs.some((d) => d.documentType === "ID_CARD");
+  const hasPassport = docs.some((d) => d.documentType === "PASSPORT");
+  const canManageDocs = Boolean(data.canManageDocuments);
 
   return (
     <div className="gp-desk">
@@ -133,6 +251,225 @@ export default function AgentStatementPage() {
           <button type="button" className="gp-btn gp-btn-ghost" onClick={() => { setFrom(""); setTo(""); }}>Reset</button>
         </div>
       </div>
+
+      {/* Private Identification Documents Management */}
+      <div className="dash-panel space-y-3 no-print">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="flex items-center gap-1.5 font-bold text-[#0F172A]">
+              <ShieldCheck className="h-4 w-4 text-[#0284C7]" />
+              Identification Documents
+            </h2>
+            <div className="mt-1 flex flex-wrap gap-1.5 text-[11px] font-bold">
+              {hasPhoto ? (
+                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-emerald-700">
+                  Photo Attached
+                </span>
+              ) : null}
+              {hasIdCard ? (
+                <span className="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[#0284C7]">
+                  ID Card Attached
+                </span>
+              ) : null}
+              {hasPassport ? (
+                <span className="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[#0284C7]">
+                  Passport Attached
+                </span>
+              ) : null}
+              {docs.length === 0 ? (
+                <span className="rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-slate-600">
+                  No Documents — Existing Agent
+                </span>
+              ) : null}
+            </div>
+          </div>
+
+          {canManageDocs ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                className="gp-input w-auto text-xs"
+                value={addDocType}
+                onChange={(e) => {
+                  const t = e.target.value as "PHOTO" | "ID_CARD" | "PASSPORT";
+                  setAddDocType(t);
+                  setAddDocSide(t === "ID_CARD" ? "FRONT" : "COMBINED");
+                }}
+              >
+                <option value="PHOTO">Agent Photo</option>
+                <option value="ID_CARD">ID Card</option>
+                <option value="PASSPORT">Passport Copy</option>
+              </select>
+              {addDocType === "ID_CARD" ? (
+                <select
+                  className="gp-input w-auto text-xs"
+                  value={addDocSide}
+                  onChange={(e) => setAddDocSide(e.target.value as "FRONT" | "BACK" | "COMBINED")}
+                >
+                  <option value="FRONT">Front Side</option>
+                  <option value="BACK">Back Side</option>
+                  <option value="COMBINED">Combined PDF</option>
+                </select>
+              ) : null}
+              <label className="gp-btn gp-btn-primary cursor-pointer text-xs">
+                {docBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+                Add / Attach Document
+                <input
+                  type="file"
+                  className="hidden"
+                  accept={
+                    addDocType === "PHOTO"
+                      ? ".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                      : ".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf"
+                  }
+                  disabled={docBusy}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] || null;
+                    e.target.value = "";
+                    void uploadOrReplaceDocument(addDocType, addDocSide, f);
+                  }}
+                />
+              </label>
+            </div>
+          ) : null}
+        </div>
+
+        {docError ? <AlertBanner tone="error" message={docError} onClose={() => setDocError("")} /> : null}
+        {docNotice ? <AlertBanner tone="success" message={docNotice} onClose={() => setDocNotice("")} /> : null}
+
+        {docs.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-3 text-xs text-[#64748B]">
+            No identification documents attached yet. Use the upload selector above to attach a photo, ID card, or passport copy.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {docs.map((doc) => {
+              const Icon =
+                doc.documentType === "PHOTO"
+                  ? Camera
+                  : doc.documentType === "ID_CARD"
+                    ? CreditCard
+                    : FileText;
+              const typeLabel =
+                doc.documentType === "PHOTO"
+                  ? "Agent Photo"
+                  : doc.documentType === "ID_CARD"
+                    ? `ID Card (${doc.documentSide})`
+                    : "Passport Copy";
+              return (
+                <div key={doc._id} className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#0B0F19] text-[#38BDF8]">
+                        <Icon className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-extrabold text-[#0F172A]">{typeLabel}</p>
+                        <p className="truncate text-[11px] text-[#475569]" title={doc.originalFileName}>
+                          {doc.originalFileName}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="shrink-0 text-[10px] font-semibold text-[#64748B]">
+                      {fmtDocBytes(doc.fileSize)}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <button
+                      type="button"
+                      className="gp-btn gp-btn-ghost px-2 py-1 text-xs"
+                      onClick={() => void openDocumentPreview(doc._id)}
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      Preview
+                    </button>
+                    <a
+                      href={`/api/travel/agents/${params.id}/documents?docId=${doc._id}&download=1`}
+                      className="gp-btn gp-btn-ghost px-2 py-1 text-xs"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Download
+                    </a>
+                    {canManageDocs ? (
+                      <>
+                        <label className="gp-btn gp-btn-ghost cursor-pointer px-2 py-1 text-xs">
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          Replace
+                          <input
+                            type="file"
+                            className="hidden"
+                            accept={
+                              doc.documentType === "PHOTO"
+                                ? ".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                                : ".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf"
+                            }
+                            onChange={(e) => {
+                              const f = e.target.files?.[0] || null;
+                              e.target.value = "";
+                              void uploadOrReplaceDocument(
+                                doc.documentType,
+                                doc.documentSide,
+                                f,
+                                doc._id,
+                              );
+                            }}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          className="gp-btn gp-btn-ghost px-2 py-1 text-xs text-rose-700 hover:bg-rose-50"
+                          onClick={() => void deleteDocument(doc._id)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Remove
+                        </button>
+                      </>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      <Modal
+        open={Boolean(previewDoc)}
+        onClose={() => setPreviewDoc(null)}
+        title={previewDoc ? `${previewDoc.documentType} — ${previewDoc.originalFileName}` : "Preview"}
+        wide
+      >
+        {previewDoc ? (
+          <div className="space-y-3">
+            {previewDoc.mimeType === "application/pdf" ? (
+              <iframe
+                src={previewDoc.dataUrl}
+                title={previewDoc.originalFileName}
+                className="h-[65vh] w-full rounded-lg border border-[#E2E8F0]"
+              />
+            ) : (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={previewDoc.dataUrl}
+                alt={previewDoc.originalFileName}
+                className="mx-auto max-h-[65vh] w-auto rounded-lg border border-[#E2E8F0] object-contain"
+              />
+            )}
+            <div className="flex justify-end gap-2">
+              <a
+                href={`/api/travel/agents/${params.id}/documents?docId=${previewDoc._id}&download=1`}
+                className="gp-btn gp-btn-primary"
+              >
+                <Download className="h-4 w-4" />
+                Download File
+              </a>
+              <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setPreviewDoc(null)}>
+                Close
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
 
       <div className="dash-panel space-y-2">
         <h2 className="font-bold text-[#0F172A]">Transaction Ledger Statement</h2>

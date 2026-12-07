@@ -28,6 +28,14 @@ function checkScanRateLimit(userId: string): boolean {
   return true;
 }
 
+export async function GET() {
+  const { error } = await requireTravelPermission("travel:passengers.create");
+  if (error) return error;
+  const { warmUpOcrWorkers } = await import("@/lib/travel/passport-ocr/processor");
+  void warmUpOcrWorkers();
+  return NextResponse.json({ ok: true, warmed: true });
+}
+
 export async function POST(req: NextRequest) {
   const { session, error } = await requireTravelPermission("travel:passengers.create");
   if (error || !session) return error!;
@@ -94,7 +102,8 @@ export async function POST(req: NextRequest) {
       rawBuf = Buffer.from(m[2], "base64");
     }
 
-    const { processUploadedPassport } = await import("@/lib/travel/passport-ocr/processor");
+    const { processUploadedPassport, warmUpOcrWorkers } = await import("@/lib/travel/passport-ocr/processor");
+    void warmUpOcrWorkers();
     const scan = await processUploadedPassport(rawBuf, fileName, claimedMime);
 
     await connectDB();

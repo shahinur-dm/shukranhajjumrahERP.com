@@ -526,10 +526,37 @@ const TravelCounterSchema = new Schema(
   { timestamps: false },
 );
 
+const AgentDocumentSchema = new Schema(
+  {
+    agentId: { type: Schema.Types.ObjectId, ref: "TravelAgent", required: true, index: true },
+    documentType: {
+      type: String,
+      enum: ["PHOTO", "ID_CARD", "PASSPORT"],
+      required: true,
+    },
+    documentSide: {
+      type: String,
+      enum: ["FRONT", "BACK", "COMBINED"],
+      default: "COMBINED",
+    },
+    originalFileName: { type: String, required: true, trim: true },
+    privateStorageKey: { type: String, default: "" },
+    dataUrl: { type: String, required: true },
+    mimeType: { type: String, required: true },
+    fileSize: { type: Number, required: true, min: 1 },
+    uploadedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    uploadedByName: { type: String, default: "" },
+  },
+  { timestamps: true },
+);
+AgentDocumentSchema.index({ agentId: 1, documentType: 1, documentSide: 1 });
+AgentDocumentSchema.index({ agentId: 1, createdAt: -1 });
+
 export const TravelCounter = models.TravelCounter || model("TravelCounter", TravelCounterSchema);
 export const TravelPackage = models.TravelPackage || model("TravelPackage", TravelPackageSchema);
 export const TravelSettings = models.TravelSettings || model("TravelSettings", TravelSettingsSchema);
 export const TravelAgent = models.TravelAgent || model("TravelAgent", TravelAgentSchema);
+export const AgentDocument = models.AgentDocument || model("AgentDocument", AgentDocumentSchema);
 export const Passenger = models.Passenger || model("Passenger", PassengerSchema);
 export const PassengerTask = models.PassengerTask || model("PassengerTask", PassengerTaskSchema);
 export const TravelVendor = models.TravelVendor || model("TravelVendor", TravelVendorSchema);

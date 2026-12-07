@@ -308,6 +308,13 @@ export default function PassportScannerSection({
   const [previewZoom, setPreviewZoom] = useState(1);
   const [previewRotate, setPreviewRotate] = useState(0);
 
+  // Non-blocking worker pool pre-warm when scanner modal opens so first scan hits warm latency
+  useEffect(() => {
+    const ac = new AbortController();
+    fetch("/api/travel/passengers/scan-passport", { method: "GET", signal: ac.signal }).catch(() => {});
+    return () => ac.abort();
+  }, []);
+
   async function processFile(file: File) {
     if (!ALLOWED_EXT_RE.test(file.name) && !file.type.match(/^image\/(jpeg|png|webp)$|^application\/pdf$/)) {
       setStage("error");

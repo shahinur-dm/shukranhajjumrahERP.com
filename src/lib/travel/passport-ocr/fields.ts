@@ -33,6 +33,7 @@ export type AdditionalPassportItem = {
 
 export type OcrExtractedFields = {
   fullNameRaw: string;
+  personalFullNameRaw: string;
   surname: string;
   givenName: string;
   passportType: string;
@@ -193,15 +194,19 @@ function cleanLabelValue(v: string): string {
 
 function cleanHumanName(v: string): string {
   // Remove obvious leading/trailing OCR noise, keep only letters, spaces, dots, hyphens, apostrophes
-  const cleaned = v
+  let cleaned = v
     .replace(/[^A-Za-z.\-'\s]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  // Drop isolated single consonant punctuation artifacts at boundaries
-  return cleaned.replace(/^(?:[A-Z]\s+)+(?=[A-Z]{2,})/, (m) =>
-    // Preserve valid initials like "M " or "A " only if rare? Actually names like "MD" are 2 letters; single isolated letters before 2+ words are almost always OCR artifacts except maybe "A"
-    m.trim() === "A" ? m : "",
-  ).trim();
+  // Strip leading isolated single-letter lowercase OCR artifacts (e.g. "i Sa" -> "Sa", "l MD" -> "MD")
+  cleaned = cleaned.replace(/^(?:[a-z]\s+)+(?=[A-Za-z]{2,})/g, "").trim();
+  // Strip trailing isolated single-letter noise after full words (e.g. "HOSSAIN l" -> "HOSSAIN")
+  cleaned = cleaned.replace(/\s+[a-z]$/g, "").trim();
+  // Drop isolated single uppercase consonant artifacts at boundaries (preserve rare "A ")
+  return cleaned
+    .replace(/^(?:[A-Z]\s+)+(?=[A-Z]{2,})/, (m) => (m.trim() === "A" ? m : ""))
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function isPlausibleHumanName(v: string): boolean {
@@ -604,7 +609,10 @@ export function extractPersonalFieldsFromBoxes(
   const pName = extractRowPair(upperRows, /^name\b/i).value;
   if (pName) {
     const cn = cleanHumanName(pName);
-    if (isPlausibleHumanName(cn)) out.fullNameRaw = cn;
+    if (isPlausibleHumanName(cn)) {
+      out.fullNameRaw = cn;
+      out.personalFullNameRaw = cn;
+    }
   }
 
   const father = extractRowPair(upperRows, /father'?s?\s*name/i).value;
@@ -844,6 +852,7 @@ export function parseOcrLabeledFields(rawText: string): OcrExtractedFields {
 
   return {
     fullNameRaw: isPlausibleHumanName(fullNameRaw) ? fullNameRaw : "",
+    personalFullNameRaw: "",
     surname: isPlausibleHumanName(surname) ? surname : "",
     givenName: isPlausibleHumanName(givenName) ? givenName : "",
     passportType,
@@ -953,6 +962,7 @@ export function mergeExtractedFields(
   const pickStr = (a?: string, b?: string) => (a && a.trim() ? a.trim() : b?.trim() || "");
   return {
     fullNameRaw: pickStr(primary.fullNameRaw, secondary.fullNameRaw),
+    personalFullNameRaw: pickStr(primary.personalFullNameRaw, secondary.personalFullNameRaw),
     surname: pickStr(primary.surname, secondary.surname),
     givenName: pickStr(primary.givenName, secondary.givenName),
     passportType: pickStr(primary.passportType, secondary.passportType),
@@ -982,6 +992,67 @@ export function mergeExtractedFields(
 
 function normStr(s: string) {
   return s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+/**
+ * Detect whether a printed OCR name read is clearly a glare/truncation fragment relative to a clean MRZ name
+ * (e.g. printed "i Sa" / "Sa" when MRZ reads "MD SAZZAD", or mixed lowercase fragments in uppercase names).
+ * Returns false for genuine clean spelling disagreements like "JONATHAN" vs "JOHNATAN".
+ */
+function isDegradedNameVsMrz(ocrVal: string, mrzVal: string): boolean {
+  const oTrim = ocrVal.trim();
+  const mTrim = mrzVal.trim();
+  if (!oTrim || !mTrim) return false;
+  const oCleanAlpha = oTrim.replace(/[^A-Za-z]/g, "");
+  const mCleanAlpha = mTrim.replace(/[^A-Za-z]/g, "");
+  if (!oCleanAlpha || !mCleanAlpha) return true;
+
+  const hasMixedLowerNoise = /[A-Z][a-z]+/.test(oTrim) && !/^(?:Md|Mr|Ms|Dr)\.?$/i.test(oTrim);
+  const oWords = oTrim.toUpperCase().replace(/[^A-Z\s]/g, " ").trim().split(/\s+/).filter(Boolean);
+  const mWords = mTrim.toUpperCase().replace(/[^A-Z\s]/g, " ").trim().split(/\s+/).filter(Boolean);
+
+  // If printed OCR is strictly shorter (< 62% of MRZ) and either fewer words or fragmented lowercase noise
+  if (oCleanAlpha.length < mCleanAlpha.length * 0.62) {
+    if (hasMixedLowerNoise) return true;
+    const allTokensPartialMatchMrz = oWords.every((ow) =>
+      ow.length >= 2 ? mWords.some((mw) => mw.includes(ow)) : true,
+    );
+    if (allTokensPartialMatchMrz) return true;
+  }
+  return false;
+}
+
+/**
+ * Dedicated fast printed Surname + Given Name extractor for small cropped name-band re-OCR.
+ */
+export function extractNameStripFields(
+  rawWords: OcrWordBox[],
+): { surname: string; givenName: string } {
+  const rows = clusterWordsIntoRows(rawWords);
+  let surname = "";
+  let givenName = "";
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i]!;
+    if (!surname && /\bsurname\b/i.test(r.text)) {
+      const inline = cleanHumanName(r.text.replace(/.*\bsurname(?:\/nom)?\b[:\s]*/i, ""));
+      if (isPlausibleHumanName(inline)) {
+        surname = inline;
+      } else if (i + 1 < rows.length && !/\bgiven\b/i.test(rows[i + 1]!.text)) {
+        const nextVal = cleanHumanName(rows[i + 1]!.text);
+        if (isPlausibleHumanName(nextVal)) surname = nextVal;
+      }
+    }
+    if (!givenName && /\bgiven\s*names?\b/i.test(r.text)) {
+      const inline = cleanHumanName(r.text.replace(/.*\bgiven\s*names?(?:\/prenoms)?\b[:\s]*/i, ""));
+      if (isPlausibleHumanName(inline)) {
+        givenName = inline;
+      } else if (i + 1 < rows.length && !/\bnationality|personal|birth\b/i.test(rows[i + 1]!.text)) {
+        const nextVal = cleanHumanName(rows[i + 1]!.text);
+        if (isPlausibleHumanName(nextVal)) givenName = nextVal;
+      }
+    }
+  }
+  return { surname, givenName };
 }
 
 /**
@@ -1086,26 +1157,72 @@ export function mergeAndCrossValidate(opts: {
     Boolean(mrz?.checks.passportNumberValid),
   ).toUpperCase();
 
-  // MRZ names have NO check digit, so prefer clean visual spelling when printed & MRZ differ slightly
-  const givenName = resolveText(
-    "givenName",
-    mrz?.givenName,
-    ocr.givenName,
-    Boolean(mrz?.checks.nameClean),
-    true,
+  const personalFullClean = (ocr.personalFullNameRaw || "").trim();
+  const mrzFullClean = mrz?.checks.nameClean ? mrz.fullName : "";
+  const personalMatchesMrz = Boolean(
+    personalFullClean &&
+      mrzFullClean &&
+      (normStr(personalFullClean) === normStr(mrzFullClean) ||
+        namesAgreeModuloChevronArtifact(mrzFullClean, personalFullClean)),
   );
-  const surname = resolveText(
-    "surname",
-    mrz?.surname,
-    ocr.surname,
-    Boolean(mrz?.checks.nameClean),
-    true,
-  );
+
+  // MRZ names have NO check digit, so prefer clean visual spelling when printed & MRZ differ slightly;
+  // however NEVER replace clean multi-word MRZ with a hologram-degraded OCR fragment (like "i Sa" vs "MD SAZZAD"),
+  // and auto-resolve via Personal Data + MRZ 2-of-3 quorum when Personal Data page confirms MRZ!
+  function resolveNamePart(key: "givenName" | "surname", mrzPart?: string, ocrPart?: string): string {
+    const m = (mrzPart || "").trim();
+    let o = (ocrPart || "").trim();
+    if (mrz?.issuingCountryCode) {
+      const ccRe = new RegExp(`(?:^|\\s)${mrz.issuingCountryCode}(?=\\s|$)`, "i");
+      const stripped = o.replace(ccRe, " ").replace(/\s+/g, " ").trim();
+      if (stripped && normStr(stripped) === normStr(m)) {
+        o = stripped;
+      }
+    }
+    // Strip leaked 3-letter ISO country code suffix when OCR spans into the Country Code column
+    o = o.replace(/\s+(?:BGD|SAU|PAK|IND|GBR|USA|ARE|MYS|QAT|KWT|OMN)$/i, "").trim();
+    const cleanMrz = Boolean(mrz?.checks.nameClean && m);
+    if (m && o) {
+      if (normStr(m) === normStr(o) || namesAgreeModuloChevronArtifact(m, o)) {
+        reviewMetadata[key] = {
+          status: cleanMrz ? "validated" : "extracted",
+          source: "both",
+          confidence: cleanMrz ? 0.98 : 0.88,
+        };
+        return o;
+      }
+      if (personalMatchesMrz && cleanMrz) {
+        reviewMetadata[key] = {
+          status: "validated",
+          source: "both",
+          confidence: 0.96,
+        };
+        return m;
+      }
+      if (cleanMrz && isDegradedNameVsMrz(o, m)) {
+        reviewMetadata[key] = {
+          status: "needs_review",
+          source: "mrz",
+          confidence: 0.78,
+          note: `Printed ${key === "givenName" ? "given name" : "surname"} partially obscured ("${o}"); populated from MRZ ("${m}") for confirmation.`,
+          candidates: [m, o],
+        };
+        return m;
+      }
+      return resolveText(key, m, o, cleanMrz, true);
+    }
+    return resolveText(key, m, o, cleanMrz, true);
+  }
+
+  const givenName = resolveNamePart("givenName", mrz?.givenName, ocr.givenName);
+  const surname = resolveNamePart("surname", mrz?.surname, ocr.surname);
 
   // Full name cross-check across Personal Data Name, Bio Given+Surname, and clean MRZ Name
   const bioCombinedName = [givenName, surname].filter(Boolean).join(" ").trim();
-  const ocrFull = ocr.fullNameRaw || bioCombinedName;
-  const mrzFull = mrz?.checks.nameClean ? mrz.fullName : "";
+  const ocrFull = personalMatchesMrz
+    ? personalFullClean
+    : ocr.fullNameRaw || bioCombinedName;
+  const mrzFull = mrzFullClean;
 
   let fullName = "";
   if (mrzFull && ocrFull) {
@@ -1115,6 +1232,15 @@ export function mergeAndCrossValidate(opts: {
         status: "validated",
         source: "both",
         confidence: 0.98,
+      };
+    } else if (isDegradedNameVsMrz(ocrFull, mrzFull)) {
+      fullName = mrzFull;
+      reviewMetadata.fullName = {
+        status: "needs_review",
+        source: "mrz",
+        confidence: 0.78,
+        note: `Printed name partially obscured ("${ocrFull}"); populated from MRZ ("${mrzFull}") for confirmation.`,
+        candidates: [mrzFull, ocrFull],
       };
     } else if (normStr(mrzFull).includes(normStr(ocrFull)) || normStr(ocrFull).includes(normStr(mrzFull))) {
       fullName = ocrFull.length >= mrzFull.length ? ocrFull : mrzFull;
@@ -1126,7 +1252,7 @@ export function mergeAndCrossValidate(opts: {
         candidates: [ocrFull, mrzFull],
       };
     } else {
-      // Conflict! Prefer clean visual printed name if bio parts look cleaner than MRZ
+      // Real disagreement between two clean full spellings -> flag genuine conflict
       fullName = ocrFull;
       reviewMetadata.fullName = {
         status: "conflicting",
@@ -1165,6 +1291,14 @@ export function mergeAndCrossValidate(opts: {
         status: mrz.checks.dobValid ? "validated" : "extracted",
         source: "both",
         confidence: mrz.checks.dobValid ? 0.99 : 0.85,
+      };
+    } else if (mrz.checks.dobValid && mrz.checks.compositeValid && ocrConfidence < 68) {
+      dateOfBirth = mrz.dateOfBirth;
+      reviewMetadata.dateOfBirth = {
+        status: "extracted",
+        source: "mrz",
+        confidence: 0.9,
+        note: "Confirmed via DOB & composite MRZ check digits over low-confidence visual text.",
       };
     } else {
       dateOfBirth = mrz.checks.dobValid ? mrz.dateOfBirth : ocr.dob.iso;
@@ -1217,6 +1351,14 @@ export function mergeAndCrossValidate(opts: {
         status: mrz.checks.expiryValid ? "validated" : "extracted",
         source: "both",
         confidence: mrz.checks.expiryValid ? 0.99 : 0.85,
+      };
+    } else if (mrz.checks.expiryValid && mrz.checks.compositeValid && ocrConfidence < 68) {
+      passportExpiryDate = mrz.passportExpiryDate;
+      reviewMetadata.passportExpiryDate = {
+        status: "extracted",
+        source: "mrz",
+        confidence: 0.9,
+        note: "Confirmed via Expiry & composite MRZ check digits over low-confidence visual text.",
       };
     } else {
       passportExpiryDate = mrz.checks.expiryValid ? mrz.passportExpiryDate : ocr.expiryDate.iso;

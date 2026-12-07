@@ -167,10 +167,29 @@ async function main() {
     customVendor = vRes.body.data;
   });
 
-  // 5. Agent & Client Type management (local + foreign agents)
+  // 5. Agent & Client Type management (local + foreign agents + mandatory ID document validation)
   let localAgent;
   let foreignAgent;
-  await test("5. Agent creation supports Local & Foreign agents with opening balance", async () => {
+  await test("5. Agent creation supports Local & Foreign agents with mandatory identification docs & opening balance", async () => {
+    // Valid 48x48 PNG generated locally for synthetic agent doc test
+    const { default: sharp } = await import("sharp");
+    const pngBuf = await sharp({
+      create: { width: 64, height: 64, channels: 3, background: { r: 14, g: 165, b: 233 } },
+    })
+      .png()
+      .toBuffer();
+    const synthPhoto = `data:image/png;base64,${pngBuf.toString("base64")}`;
+
+    const rejectMissing = await admin.json("/api/travel/agents", {
+      method: "POST",
+      body: JSON.stringify({
+        name: `Blocked NoDoc Agent ${RUN_TAG}`,
+        agentType: "local",
+        phone: "01811223300",
+      }),
+    });
+    assert(rejectMissing.status === 400, `Expected 400 when missing agent doc, got ${rejectMissing.status}`);
+
     const lRes = await admin.json("/api/travel/agents", {
       method: "POST",
       body: JSON.stringify({
@@ -179,6 +198,15 @@ async function main() {
         country: "Bangladesh",
         phone: "01811223344",
         openingBalance: 10000,
+        documents: [
+          {
+            documentType: "PHOTO",
+            documentSide: "COMBINED",
+            originalFileName: "agent-photo.png",
+            mimeType: "image/png",
+            dataUrl: synthPhoto,
+          },
+        ],
       }),
     });
     assert(lRes.status === 201, `Local agent create failed: ${lRes.status}`);
@@ -192,6 +220,15 @@ async function main() {
         country: "Saudi Arabia",
         phone: "+966500112233",
         openingBalance: 0,
+        documents: [
+          {
+            documentType: "PASSPORT",
+            documentSide: "COMBINED",
+            originalFileName: "foreign-passport.png",
+            mimeType: "image/png",
+            dataUrl: synthPhoto,
+          },
+        ],
       }),
     });
     assert(fRes.status === 201, `Foreign agent create failed: ${fRes.status}`);

@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
+import { validateAgentDocumentInput, type ValidatedAgentDocument } from "@/lib/travel/agent-documents";
 import { ensureTravelDefaults, nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
 import { roundMoney } from "@/lib/travel/money";
 import { requireTravelPermission } from "@/lib/travel/rbac";
-import { AgentLedgerEntry, Passenger, TravelAgent } from "@/models/travel";
+import { AgentDocument, AgentLedgerEntry, Passenger, TravelAgent } from "@/models/travel";
 
 export async function GET(req: NextRequest) {
   const { error } = await requireTravelPermission("travel:agents.view");
@@ -31,7 +32,7 @@ export async function GET(req: NextRequest) {
   const agents = await TravelAgent.find(filter).sort({ createdAt: -1 }).lean();
   const agentIds = agents.map((a) => a._id);
 
-  const [paxCounts, ledgerAgg] = await Promise.all([
+  const [paxCounts, ledgerAgg, docAgg] = await Promise.all([
     agentIds.length
       ? Passenger.aggregate([
           { $match: { isDeleted: false, agentId: { $in: agentIds } } },
@@ -50,10 +51,36 @@ export async function GET(req: NextRequest) {
           },
         ])
       : [],
+    agentIds.length
+      ? AgentDocument.aggregate([
+          { $match: { agentId: { $in: agentIds } } },
+          {
+            $group: {
+              _id: "$agentId",
+              totalCount: { $sum: 1 },
+              types: { $addToSet: "$documentType" },
+            },
+          },
+        ])
+      : [],
   ]);
 
   const paxMap = new Map<string, number>();
   for (const row of paxCounts) paxMap.set(String(row._id), Number(row.count || 0));
+
+  const docSummaryMap = new Map<
+    string,
+    { totalCount: number; hasPhoto: boolean; hasIdCard: boolean; hasPassport: boolean }
+  >();
+  for (const row of docAgg) {
+    const types = Array.isArray(row.types) ? (row.types as string[]) : [];
+    docSummaryMap.set(String(row._id), {
+      totalCount: Number(row.totalCount || 0),
+      hasPhoto: types.includes("PHOTO"),
+      hasIdCard: types.includes("ID_CARD"),
+      hasPassport: types.includes("PASSPORT"),
+    });
+  }
 
   const ledgerMap = new Map<string, { totalBill: number; totalCollected: number }>();
   for (const row of ledgerAgg) {
@@ -68,6 +95,12 @@ export async function GET(req: NextRequest) {
     const opening = roundMoney(agent.openingBalance || 0);
     const totalBilling = roundMoney(opening + agg.totalBill);
     const net = roundMoney(totalBilling - agg.totalCollected);
+    const docSummary = docSummaryMap.get(String(agent._id)) || {
+      totalCount: 0,
+      hasPhoto: false,
+      hasIdCard: false,
+      hasPassport: false,
+    };
     return {
       ...agent,
       totalPassengers: paxMap.get(String(agent._id)) || 0,
@@ -75,6 +108,7 @@ export async function GET(req: NextRequest) {
       totalCollected: agg.totalCollected,
       outstandingBalance: net > 0 ? net : 0,
       advanceBalance: net < 0 ? Math.abs(net) : 0,
+      documentSummary: docSummary,
     };
   });
 
@@ -126,6 +160,49 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "validation_error", message: "Agent name and phone are required." }, { status: 400 });
   }
 
+  const rawDocs = Array.isArray(body.documents) ? body.documents : [];
+  if (rawDocs.length === 0) {
+    return NextResponse.json(
+      {
+        error: "identification_document_required",
+        message: "Please upload at least one agent photo, ID card, or passport copy.",
+      },
+      { status: 400 },
+    );
+  }
+
+  const validatedDocs: ValidatedAgentDocument[] = [];
+  for (const item of rawDocs) {
+    if (!item || typeof item !== "object") {
+      return NextResponse.json(
+        {
+          error: "invalid_document",
+          message: "Please upload at least one agent photo, ID card, or passport copy.",
+        },
+        { status: 400 },
+      );
+    }
+    try {
+      const rec = item as Record<string, unknown>;
+      const valid = await validateAgentDocumentInput({
+        documentType: rec.documentType,
+        documentSide: rec.documentSide,
+        fileName: rec.originalFileName || rec.fileName,
+        claimedMime: rec.mimeType || rec.claimedMime,
+        dataUrl: rec.dataUrl,
+      });
+      validatedDocs.push(valid);
+    } catch (err) {
+      return NextResponse.json(
+        {
+          error: "invalid_document",
+          message: err instanceof Error ? err.message : "Invalid identification document upload.",
+        },
+        { status: 400 },
+      );
+    }
+  }
+
   const agentType = body.agentType === "foreign" ? "foreign" : "local";
   const agentCode = await nextTravelCode("travel_agent_code", "AGT");
 
@@ -146,15 +223,56 @@ export async function POST(req: NextRequest) {
     updatedBy: session.id,
   });
 
+  try {
+    await AgentDocument.insertMany(
+      validatedDocs.map((doc) => ({
+        agentId: created._id,
+        documentType: doc.documentType,
+        documentSide: doc.documentSide,
+        originalFileName: doc.originalFileName,
+        privateStorageKey: `agent-docs/${created._id}/${doc.documentType.toLowerCase()}-${doc.documentSide.toLowerCase()}`,
+        dataUrl: doc.dataUrl,
+        mimeType: doc.mimeType,
+        fileSize: doc.fileSize,
+        uploadedBy: session.id,
+        uploadedByName: session.name,
+      })),
+    );
+  } catch (err) {
+    // Prevent orphan agents/documents if attachment persistence fails
+    await Promise.allSettled([
+      AgentDocument.deleteMany({ agentId: created._id }),
+      TravelAgent.deleteOne({ _id: created._id }),
+    ]);
+    throw err;
+  }
+
   await recordTravelAudit({
     module: "agents",
     entityType: "TravelAgent",
     entityId: String(created._id),
     action: "create",
-    summary: `Created ${agentType} agent ${name} (${agentCode})`,
+    summary: `Created ${agentType} agent ${name} (${agentCode}) with ${validatedDocs.length} identification document(s)`,
+    meta: {
+      agentCode,
+      documentTypes: validatedDocs.map((d) => `${d.documentType}:${d.documentSide}`),
+    },
     actorId: session.id,
     actorName: session.name,
   });
 
-  return NextResponse.json({ data: created }, { status: 201 });
+  return NextResponse.json(
+    {
+      data: {
+        ...created.toObject(),
+        documentSummary: {
+          totalCount: validatedDocs.length,
+          hasPhoto: validatedDocs.some((d) => d.documentType === "PHOTO"),
+          hasIdCard: validatedDocs.some((d) => d.documentType === "ID_CARD"),
+          hasPassport: validatedDocs.some((d) => d.documentType === "PASSPORT"),
+        },
+      },
+    },
+    { status: 201 },
+  );
 }

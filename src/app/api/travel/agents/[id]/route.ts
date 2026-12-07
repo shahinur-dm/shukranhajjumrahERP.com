@@ -2,14 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { recordTravelAudit } from "@/lib/travel/defaults";
 import { roundMoney } from "@/lib/travel/money";
-import { requireTravelPermission } from "@/lib/travel/rbac";
-import { AgentLedgerEntry, Passenger, TravelAgent, TravelInvoice } from "@/models/travel";
+import { hasTravelPermission, requireTravelPermission } from "@/lib/travel/rbac";
+import { AgentDocument, AgentLedgerEntry, Passenger, TravelAgent, TravelInvoice } from "@/models/travel";
 
 type Ctx = { params: Promise<{ id: string }> };
 
 export async function GET(req: NextRequest, ctx: Ctx) {
-  const { error } = await requireTravelPermission("travel:agents.view");
-  if (error) return error;
+  const { session, error } = await requireTravelPermission("travel:agents.view");
+  if (error || !session) return error!;
   await connectDB();
   const { id } = await ctx.params;
 
@@ -31,7 +31,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     ledgerFilter.entryDate = range;
   }
 
-  const [passengers, invoices, ledgerEntries] = await Promise.all([
+  const [passengers, invoices, ledgerEntries, documents] = await Promise.all([
     Passenger.find({ agentId: id, isDeleted: false })
       .select("-photoDataUrl -passportCopyDataUrl")
       .sort({ createdAt: -1 })
@@ -44,6 +44,10 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       .populate("passengerId", "fullName passportNumber paxCode")
       .populate("invoiceId", "invoiceNo purposeName")
       .sort({ entryDate: 1, createdAt: 1 })
+      .lean(),
+    AgentDocument.find({ agentId: id })
+      .select("_id documentType documentSide originalFileName mimeType fileSize uploadedByName createdAt updatedAt")
+      .sort({ documentType: 1, createdAt: 1 })
       .lean(),
   ]);
 
@@ -75,6 +79,8 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       passengers,
       invoices,
       statement,
+      documents,
+      canManageDocuments: hasTravelPermission(session.role, "travel:agents.manage"),
     },
   });
 }
