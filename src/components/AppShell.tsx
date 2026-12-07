@@ -272,7 +272,7 @@ export function AppShell({
     <>
       <div
         className={cn(
-          "shrink-0 border-b border-[#E5C58B]/15 px-3 py-3 transition-all",
+          "shrink-0 border-b border-white/10 px-3 py-3 transition-all",
           collapsed && "lg:px-2 lg:py-2.5 flex flex-col items-center gap-2",
         )}
       >
@@ -281,7 +281,7 @@ export function AppShell({
             canUploadBranding ? (
               <button
                 type="button"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#E5C58B]/40 bg-white p-0.5 shadow-sm cursor-pointer"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#38BDF8]/40 bg-white p-0.5 shadow-sm cursor-pointer"
                 onClick={() => logoInputRef.current?.click()}
                 title={bn ? "কোম্পানি লোগো আপলোড" : "Upload company logo"}
               >
@@ -291,7 +291,7 @@ export function AppShell({
               <BrandLogo
                 variant="mark"
                 customUrl={logo}
-                className="h-9 w-9 border border-[#E5C58B]/40 shadow-sm"
+                className="h-9 w-9 border border-[#38BDF8]/40 shadow-sm"
               />
             )
           ) : (
@@ -306,21 +306,21 @@ export function AppShell({
                   <BrandLogo
                     variant="full"
                     customUrl={logo}
-                    className="h-11 w-full rounded-xl border border-[#E5C58B]/45 bg-white px-2.5 py-1 shadow-sm transition group-hover:border-[#E5C58B]"
+                    className="h-11 w-full rounded-xl border border-[#38BDF8]/40 bg-white px-2.5 py-1 shadow-sm transition group-hover:border-[#0EA5E9]"
                   />
                 </button>
               ) : (
                 <BrandLogo
                   variant="full"
                   customUrl={logo}
-                  className="h-11 w-full rounded-xl border border-[#E5C58B]/45 bg-white px-2.5 py-1 shadow-sm"
+                  className="h-11 w-full rounded-xl border border-[#38BDF8]/40 bg-white px-2.5 py-1 shadow-sm"
                 />
               )}
               <div className="mt-1.5 flex items-center justify-between px-0.5">
-                <span className="truncate text-[0.76rem] font-bold tracking-tight text-[#F5EFE5]">
+                <span className="truncate text-[0.76rem] font-bold tracking-tight text-white">
                   {bn ? BRAND.appNameBn : BRAND.appName}
                 </span>
-                <span className="shrink-0 rounded bg-[#C99536]/20 px-1.5 py-0.5 text-[0.62rem] font-bold uppercase tracking-wider text-[#E5C58B]">
+                <span className="shrink-0 rounded bg-[#0EA5E9]/20 px-1.5 py-0.5 text-[0.62rem] font-bold uppercase tracking-wider text-[#38BDF8]">
                   ERP
                 </span>
               </div>
@@ -331,7 +331,7 @@ export function AppShell({
             type="button"
             onClick={toggleCollapsed}
             className={cn(
-              "hidden lg:flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#E5C58B]/80 hover:bg-white/10 hover:text-white transition-colors cursor-pointer self-start mt-1",
+              "hidden lg:flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#38BDF8]/80 hover:bg-white/10 hover:text-white transition-colors cursor-pointer self-start mt-1",
               collapsed && "hidden",
             )}
             title={bn ? "সাইডবার সঙ্কুচিত করুন" : "Collapse sidebar"}
@@ -344,7 +344,7 @@ export function AppShell({
           <button
             type="button"
             onClick={toggleCollapsed}
-            className="hidden lg:flex h-7 w-7 items-center justify-center rounded-md text-[#E5C58B]/80 hover:bg-white/10 hover:text-white transition-colors cursor-pointer mt-1"
+            className="hidden lg:flex h-7 w-7 items-center justify-center rounded-md text-[#38BDF8]/80 hover:bg-white/10 hover:text-white transition-colors cursor-pointer mt-1"
             title={bn ? "সাইডবার প্রসারিত করুন" : "Expand sidebar"}
             aria-label={bn ? "সাইডবার প্রসারিত করুন" : "Expand sidebar"}
           >
@@ -365,13 +365,13 @@ export function AppShell({
 
       <p
         className={cn(
-          "px-3.5 pt-3 pb-1 text-[0.68rem] font-bold uppercase tracking-[0.1em] text-[#E5C58B]/80",
+          "px-3.5 pt-3 pb-1 text-[0.68rem] font-bold uppercase tracking-[0.1em] text-[#38BDF8]/85",
           collapsed && "lg:hidden",
         )}
       >
         {bn ? "নেভিগেশন ও মডিউল" : "Modules"}
       </p>
-      {collapsed && <div className="hidden lg:block my-1 border-t border-[#E5C58B]/15 mx-2" />}
+      {collapsed && <div className="hidden lg:block my-1 border-t border-white/10 mx-2" />}
 
       <Suspense fallback={null}>
         <NavSidebar
@@ -383,20 +383,20 @@ export function AppShell({
 
       <div
         className={cn(
-          "mt-auto shrink-0 border-t border-[#E5C58B]/15 p-2.5",
+          "mt-auto shrink-0 border-t border-white/10 p-2.5",
           collapsed && "lg:p-2 lg:flex lg:flex-col lg:items-center",
         )}
       >
         {imageError ? <p className="gp-sidebar-error mb-2 px-1 text-[0.75rem]">{imageError}</p> : null}
         <div
           className={cn(
-            "flex items-center gap-2.5 rounded-xl border border-[#E5C58B]/15 bg-white/[0.06] px-2.5 py-2",
+            "flex items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.05] px-2.5 py-2",
             collapsed && "lg:px-1 lg:justify-center",
           )}
         >
           <button
             type="button"
-            className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--gp-primary)] text-xs font-extrabold text-[var(--gp-secondary)] ring-2 ring-[#E5C58B]/40 cursor-pointer"
+            className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--gp-primary)] text-xs font-extrabold text-white ring-2 ring-[#38BDF8]/40 cursor-pointer"
             onClick={() => canUploadBranding && avatarInputRef.current?.click()}
             title={canUploadBranding ? (bn ? "প্রোফাইল ছবি আপলোড" : "Upload profile image") : userName}
           >
@@ -408,8 +408,8 @@ export function AppShell({
             )}
           </button>
           <div className={cn("min-w-0 flex-1", collapsed && "lg:hidden")}>
-            <p className="truncate text-[0.82rem] font-semibold leading-tight text-[#F5EFE5]">{userName}</p>
-            <p className="truncate text-[0.7rem] font-semibold leading-tight text-[#E5C58B]">{adminLabel}</p>
+            <p className="truncate text-[0.82rem] font-semibold leading-tight text-white">{userName}</p>
+            <p className="truncate text-[0.7rem] font-semibold leading-tight text-[#38BDF8]">{adminLabel}</p>
           </div>
         </div>
         <input
@@ -442,7 +442,7 @@ export function AppShell({
       <aside
         id="app-sidebar"
         className={cn(
-          "gp-app-sidebar sticky top-0 z-40 flex h-dvh shrink-0 flex-col overflow-hidden bg-[var(--gp-sidebar)] text-[#F5EFE5] transition-[width] duration-200 ease-in-out",
+          "gp-app-sidebar sticky top-0 z-40 flex h-dvh shrink-0 flex-col overflow-hidden bg-[var(--gp-sidebar)] text-white transition-[width] duration-200 ease-in-out",
           collapsed ? "lg:w-[68px] w-[268px]" : "w-[268px]",
           menuOpen && "is-open",
         )}
@@ -525,7 +525,7 @@ export function AppShell({
                 aria-expanded={userMenuOpen}
                 className="flex h-9 items-center gap-2 rounded-lg border border-[var(--gp-line)] bg-[var(--gp-bg)] px-2 pr-2.5 text-left transition hover:border-[var(--gp-primary)] hover:bg-[var(--gp-primary-soft)] cursor-pointer"
               >
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--gp-secondary)] text-[0.7rem] font-bold text-[#E5C58B]">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--gp-secondary)] text-[0.7rem] font-bold text-[#38BDF8]">
                   {avatar ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={avatar} alt="" className="h-full w-full object-cover" />

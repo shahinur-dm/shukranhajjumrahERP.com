@@ -155,32 +155,32 @@ export default function TravelAgentsPage() {
 
       <div className="gp-kpi-grid">
         <div className="gp-card p-3.5">
-          <span className="text-xs font-bold uppercase text-[#756F67]">Agent Billing / Collected</span>
-          <p className="gp-money mt-1 text-lg text-[#30251B]">{moneyTk(totalBilling)}</p>
+          <span className="text-xs font-bold uppercase text-[#64748B]">Agent Billing / Collected</span>
+          <p className="gp-money mt-1 text-lg text-[#0F172A]">{moneyTk(totalBilling)}</p>
           <p className="text-xs text-emerald-700 font-semibold">Collected: {moneyTk(totalCollected)}</p>
         </div>
         <div className="gp-card p-3.5 border-l-4 border-l-rose-600">
           <span className="text-xs font-bold uppercase text-rose-700">Total Agent Outstanding</span>
           <p className="gp-money mt-1 text-lg text-rose-700">{moneyTk(totalDue)}</p>
-          <p className="text-xs text-[#756F67]">{rows.length} registered agents</p>
+          <p className="text-xs text-[#64748B]">{rows.length} registered agents</p>
         </div>
-        <div className="gp-card p-3.5 bg-[#F5EFE5]/60">
+        <div className="gp-card p-3.5 bg-[#F0F9FF]/60">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase text-[#8C6318]">Direct Clients (Built-in)</span>
-            <Users className="h-4 w-4 text-[#8C6318]" />
+            <span className="text-xs font-bold uppercase text-[#0284C7]">Direct Clients (Built-in)</span>
+            <Users className="h-4 w-4 text-[#0284C7]" />
           </div>
-          <p className="gp-money mt-1 text-lg text-[#30251B]">{builtIn.direct.passengers} Pax</p>
-          <p className="text-xs text-[#756F67]">
+          <p className="gp-money mt-1 text-lg text-[#0F172A]">{builtIn.direct.passengers} Pax</p>
+          <p className="text-xs text-[#64748B]">
             Bill: {moneyTk(builtIn.direct.totalBilling)} · Paid: {moneyTk(builtIn.direct.totalCollected)}
           </p>
         </div>
-        <div className="gp-card p-3.5 bg-[#F5EFE5]/60">
+        <div className="gp-card p-3.5 bg-[#F0F9FF]/60">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase text-[#8C6318]">Walk-in Clients (Built-in)</span>
-            <Users className="h-4 w-4 text-[#8C6318]" />
+            <span className="text-xs font-bold uppercase text-[#0284C7]">Walk-in Clients (Built-in)</span>
+            <Users className="h-4 w-4 text-[#0284C7]" />
           </div>
-          <p className="gp-money mt-1 text-lg text-[#30251B]">{builtIn.walk_in.passengers} Pax</p>
-          <p className="text-xs text-[#756F67]">
+          <p className="gp-money mt-1 text-lg text-[#0F172A]">{builtIn.walk_in.passengers} Pax</p>
+          <p className="text-xs text-[#64748B]">
             Bill: {moneyTk(builtIn.walk_in.totalBilling)} · Paid: {moneyTk(builtIn.walk_in.totalCollected)}
           </p>
         </div>
@@ -188,7 +188,7 @@ export default function TravelAgentsPage() {
 
       <div className="dash-panel grid gap-2 p-3 sm:grid-cols-3 no-print">
         <div className="relative sm:col-span-2">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#756F67]" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]" />
           <input
             className="gp-input gp-input-icon-left"
             value={q}
@@ -227,18 +227,18 @@ export default function TravelAgentsPage() {
               {rows.map((r) => (
                 <tr key={r._id}>
                   <td>
-                    <Link href={`/travel/agents/${r._id}`} className="font-bold text-[#8C6318] hover:underline">
+                    <Link href={`/travel/agents/${r._id}`} className="font-bold text-[#0284C7] hover:underline">
                       {r.name}
                     </Link>
-                    <p className="text-xs text-[#756F67] font-mono">{r.agentCode}</p>
+                    <p className="text-xs text-[#64748B] font-mono">{r.agentCode}</p>
                   </td>
                   <td className="capitalize">
                     <span className="font-semibold">{r.agentType}</span>
-                    <p className="text-xs text-[#756F67]">{r.country}</p>
+                    <p className="text-xs text-[#64748B]">{r.country}</p>
                   </td>
                   <td>
                     <span>{r.phone}</span>
-                    {r.contactPerson ? <p className="text-xs text-[#756F67]">{r.contactPerson}</p> : null}
+                    {r.contactPerson ? <p className="text-xs text-[#64748B]">{r.contactPerson}</p> : null}
                   </td>
                   <td className="gp-money">{r.totalPassengers}</td>
                   <td className="gp-money">{moneyTk(r.totalBilling)}</td>
@@ -249,7 +249,7 @@ export default function TravelAgentsPage() {
                     ) : r.advanceBalance > 0 ? (
                       <span className="text-emerald-700">Adv {moneyTk(r.advanceBalance)}</span>
                     ) : (
-                      <span className="text-[#756F67]">Settled</span>
+                      <span className="text-[#64748B]">Settled</span>
                     )}
                   </td>
                   <td><TravelStatusBadge status={r.status} /></td>

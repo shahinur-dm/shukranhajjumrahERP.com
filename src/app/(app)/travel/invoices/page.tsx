@@ -260,7 +260,7 @@ export default function SmartDynamicInvoicesPage() {
 
       <div className="dash-panel grid gap-2 p-3 sm:grid-cols-2 lg:grid-cols-4 no-print">
         <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#756F67]" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]" />
           <input className="gp-input gp-input-icon-left" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search invoice no, PNR, airline..." />
         </div>
         <select className="gp-input" value={purposeFilter} onChange={(e) => setPurposeFilter(e.target.value)}>
@@ -273,8 +273,8 @@ export default function SmartDynamicInvoicesPage() {
           <option value="partial">Partial</option>
           <option value="unpaid">Unpaid</option>
         </select>
-        <label className="flex items-center gap-2 rounded-lg border border-[#E9E1D5] bg-[#F8F7F4] px-3 py-2 text-xs font-bold cursor-pointer">
-          <input type="checkbox" checked={overdueOnly} onChange={(e) => setOverdueOnly(e.target.checked)} className="accent-[#C99536]" />
+        <label className="flex items-center gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs font-bold cursor-pointer">
+          <input type="checkbox" checked={overdueOnly} onChange={(e) => setOverdueOnly(e.target.checked)} className="accent-[#0EA5E9]" />
           Overdue Only (Red Alert)
         </label>
       </div>
@@ -303,22 +303,22 @@ export default function SmartDynamicInvoicesPage() {
               {rows.map((inv) => (
                 <tr key={inv._id}>
                   <td>
-                    <Link href={`/travel/invoices/${inv._id}`} className="font-mono font-bold text-[#8C6318] hover:underline">
+                    <Link href={`/travel/invoices/${inv._id}`} className="font-mono font-bold text-[#0284C7] hover:underline">
                       {inv.invoiceNo}
                     </Link>
-                    <p className="text-xs text-[#756F67]">{fmtDate(inv.invoiceDate)}</p>
+                    <p className="text-xs text-[#64748B]">{fmtDate(inv.invoiceDate)}</p>
                   </td>
                   <td>
-                    <span className="font-bold text-[#30251B]">{inv.purposeName}</span>
+                    <span className="font-bold text-[#0F172A]">{inv.purposeName}</span>
                     {inv.serviceDetails?.pnr ? (
-                      <p className="text-xs text-[#756F67]">PNR: {String(inv.serviceDetails.pnr)} · {String(inv.serviceDetails.airline || "")}</p>
+                      <p className="text-xs text-[#64748B]">PNR: {String(inv.serviceDetails.pnr)} · {String(inv.serviceDetails.airline || "")}</p>
                     ) : null}
                   </td>
                   <td>
                     <Link href={`/travel/passengers/${inv.passengerId?._id}`} className="font-semibold hover:underline">
                       {inv.passengerId?.fullName || "—"}
                     </Link>
-                    <p className="text-xs font-mono text-[#756F67]">{inv.passengerId?.passportNumber}</p>
+                    <p className="text-xs font-mono text-[#64748B]">{inv.passengerId?.passportNumber}</p>
                   </td>
                   <td className="text-xs">
                     {inv.clientType === "agent" && inv.agentId ? inv.agentId.name : inv.clientType.replace("_", "-")}
@@ -326,11 +326,11 @@ export default function SmartDynamicInvoicesPage() {
                   <td className="gp-money">{moneyTk(inv.totalAmount)}</td>
                   <td className="gp-money text-emerald-700">{moneyTk(inv.paidAmount)}</td>
                   <td>
-                    <span className={`gp-money ${inv.isOverdue ? "text-rose-600 font-extrabold" : inv.outstandingAmount > 0 ? "text-amber-700" : "text-[#756F67]"}`}>
+                    <span className={`gp-money ${inv.isOverdue ? "text-rose-600 font-extrabold" : inv.outstandingAmount > 0 ? "text-amber-700" : "text-[#64748B]"}`}>
                       {moneyTk(inv.outstandingAmount)}
                     </span>
                     {inv.dueDate ? (
-                      <p className={`text-xs ${inv.isOverdue ? "text-rose-600 font-bold" : "text-[#756F67]"}`}>
+                      <p className={`text-xs ${inv.isOverdue ? "text-rose-600 font-bold" : "text-[#64748B]"}`}>
                         Due: {fmtDate(inv.dueDate)} {inv.isOverdue ? "(OVERDUE)" : ""}
                       </p>
                     ) : null}
@@ -421,8 +421,8 @@ export default function SmartDynamicInvoicesPage() {
 
           {/* Service-Driven Dynamic Fields */}
           {activePurpose ? (
-            <div className="rounded-xl border border-[#E9E1D5] bg-[#F8F7F4] p-3 space-y-2">
-              <p className="text-xs font-extrabold uppercase tracking-wider text-[#8C6318]">
+            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-2">
+              <p className="text-xs font-extrabold uppercase tracking-wider text-[#0284C7]">
                 {activePurpose.name} Service Details
                 {activePurpose.code === "umrah" ? " (Country field hidden per SRS)" : ""}
               </p>
@@ -470,10 +470,10 @@ export default function SmartDynamicInvoicesPage() {
             <Field label="Due Date (for overdue tracking)"><input type="date" className="gp-input" value={dueDate} onChange={(e) => setDueDate(e.target.value)} /></Field>
           </div>
 
-          <div className="rounded-xl border border-[#E9E1D5] bg-[#F5EFE5]/60 p-3 space-y-2">
+          <div className="rounded-xl border border-[#E2E8F0] bg-[#F0F9FF]/60 p-3 space-y-2">
             <div className="flex items-center justify-between">
-              <b className="text-xs uppercase text-[#30251B]">Initial Payment & Optional Vendor Cost</b>
-              <span className="gp-money text-sm text-[#30251B]">Net Total: {moneyTk(totalNet)}</span>
+              <b className="text-xs uppercase text-[#0F172A]">Initial Payment & Optional Vendor Cost</b>
+              <span className="gp-money text-sm text-[#0F172A]">Net Total: {moneyTk(totalNet)}</span>
             </div>
             <div className="gp-form-grid">
               <Field label="Paid Now (BDT)"><input type="number" min="0" step="0.01" max={totalNet} className="gp-input" value={initPayAmt} onChange={(e) => setInitPayAmt(e.target.value)} /></Field>
@@ -512,7 +512,7 @@ export default function SmartDynamicInvoicesPage() {
       <Modal open={Boolean(payInv)} title={payInv ? `Record Payment — ${payInv.invoiceNo}` : ""} onClose={() => setPayInv(null)} compact>
         {payInv ? (
           <form onSubmit={submitPayment} className="space-y-3">
-            <p className="text-xs text-[#756F67]">Outstanding: <b>{moneyTk(payInv.outstandingAmount)}</b></p>
+            <p className="text-xs text-[#64748B]">Outstanding: <b>{moneyTk(payInv.outstandingAmount)}</b></p>
             <Field label="Amount (BDT) *"><input type="number" step="0.01" min="0.01" max={payInv.outstandingAmount} required className="gp-input" value={payAmt} onChange={(e) => setPayAmt(e.target.value)} /></Field>
             <Field label="Method">
               <select className="gp-input" value={payMethod} onChange={(e) => setPayMethod(e.target.value as "cash" | "bank")}>

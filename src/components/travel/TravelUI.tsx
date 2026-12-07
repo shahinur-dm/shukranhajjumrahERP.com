@@ -31,19 +31,19 @@ const BADGE_STYLES: Record<string, string> = {
   open: "bg-emerald-50 text-emerald-700 border-emerald-200",
 
   partial: "bg-amber-50 text-amber-800 border-amber-200",
-  in_progress: "bg-[#F5EFE5] text-[#8C6318] border-[#E5C58B]",
+  in_progress: "bg-[#F0F9FF] text-[#0284C7] border-[#BAE6FD]",
   expiring_soon: "bg-amber-50 text-amber-800 border-amber-200",
-  returned: "bg-[#F5EFE5] text-[#75634F] border-[#D3C7B6]",
+  returned: "bg-slate-100 text-slate-700 border-slate-300",
   full: "bg-amber-50 text-amber-800 border-amber-200",
 
   unpaid: "bg-rose-50 text-rose-700 border-rose-200",
   rejected: "bg-rose-50 text-rose-700 border-rose-200",
   expired: "bg-rose-50 text-rose-700 border-rose-200",
   not_received: "bg-rose-50 text-rose-700 border-rose-200",
-  inactive: "bg-stone-100 text-stone-600 border-stone-200",
+  inactive: "bg-slate-100 text-slate-600 border-slate-200",
   cancelled: "bg-rose-50 text-rose-700 border-rose-200",
 
-  pending: "bg-[#F8F7F4] text-[#756F67] border-[#E9E1D5]",
+  pending: "bg-[#F8FAFC] text-[#475569] border-[#E2E8F0]",
 };
 
 export function TravelStatusBadge({
@@ -75,19 +75,19 @@ export function TravelPrintLetterhead({
   subtitle?: string;
 }) {
   return (
-    <div className="hidden print:flex items-center justify-between border-b-2 border-[#30251B] pb-3 mb-4">
+    <div className="hidden print:flex items-center justify-between border-b-2 border-[#0B0F19] pb-3 mb-4">
       <div className="flex items-center gap-3">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={BRAND.logoPath} alt={BRAND.appName} className="h-12 w-auto object-contain" />
         <div>
-          <p className="text-lg font-extrabold tracking-tight text-[#30251B]">{BRAND.company}</p>
-          <p className="text-[11px] font-semibold text-[#8C6318]">{BRAND.documentTagline}</p>
+          <p className="text-lg font-extrabold tracking-tight text-[#0B0F19]">{BRAND.company}</p>
+          <p className="text-[11px] font-semibold text-[#0284C7]">{BRAND.documentTagline}</p>
         </div>
       </div>
       <div className="text-right">
-        <p className="text-base font-extrabold uppercase text-[#30251B]">{title}</p>
-        {subtitle ? <p className="text-xs text-[#756F67]">{subtitle}</p> : null}
-        <p className="text-[11px] text-[#756F67]">Printed: {fmtDate(new Date())}</p>
+        <p className="text-base font-extrabold uppercase text-[#0B0F19]">{title}</p>
+        {subtitle ? <p className="text-xs text-[#475569]">{subtitle}</p> : null}
+        <p className="text-[11px] text-[#475569]">Printed: {fmtDate(new Date())}</p>
       </div>
     </div>
   );

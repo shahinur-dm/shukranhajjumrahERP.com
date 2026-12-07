@@ -1,71 +1,71 @@
 @import "tailwindcss";
 
 :root {
-  /* Shukran Hajj Umrah — Official Brand Palette */
-  --brand-deep-brown: #30251B;
-  --brand-brown: #75634F;
-  --brand-gold: #C99536;
-  --brand-gold-dark: #8C6318;
-  --brand-gold-light: #E5C58B;
-  --brand-cream: #F5EFE5;
-  --brand-beige: #E9E1D5;
+  /* Shukran Hajj Umrah — Premium Black, Sky Blue & White Palette */
+  --brand-primary-black: #0B0F19;
+  --brand-dark-slate: #1E293B;
+  --brand-sky-blue: #0EA5E9;
+  --brand-sky-deep: #0284C7;
+  --brand-sky-light: #38BDF8;
+  --brand-sky-soft: #F0F9FF;
+  --brand-sky-tint: #E0F2FE;
   --brand-white: #FFFFFF;
-  --brand-bg: #F8F7F4;
-  --brand-text: #30251B;
-  --brand-text-secondary: #756F67;
+  --brand-bg: #F8FAFC;
+  --brand-text: #0F172A;
+  --brand-text-secondary: #475569;
 
   /* Centralized Design System Tokens */
-  --gp-primary: #C99536;
-  --gp-primary-ink: #8C6318;
-  --gp-primary-2: #B07E24;
-  --gp-primary-light: #E5C58B;
-  --gp-primary-soft: #F5EFE5;
-  --gp-primary-glow: rgba(201, 149, 54, 0.22);
+  --gp-primary: #0EA5E9;
+  --gp-primary-ink: #0284C7;
+  --gp-primary-2: #0284C7;
+  --gp-primary-light: #38BDF8;
+  --gp-primary-soft: #F0F9FF;
+  --gp-primary-glow: rgba(14, 165, 233, 0.22);
 
-  --gp-secondary: #30251B;
-  --gp-secondary-2: #3F3124;
-  --gp-secondary-brown: #75634F;
-  --gp-secondary-soft: #E9E1D5;
+  --gp-secondary: #0B0F19;
+  --gp-secondary-2: #1E293B;
+  --gp-secondary-brown: #334155;
+  --gp-secondary-soft: #E0F2FE;
 
-  --gp-text: #30251B;
-  --gp-text-2: #524538;
-  --gp-text-muted: #756F67;
-  --gp-text-inverse: #F5EFE5;
-  --gp-text-inverse-muted: #E9E1D5;
+  --gp-text: #0F172A;
+  --gp-text-2: #334155;
+  --gp-text-muted: #64748B;
+  --gp-text-inverse: #FFFFFF;
+  --gp-text-inverse-muted: #CBD5E1;
 
   --gp-ink: var(--gp-text);
   --gp-ink-2: var(--gp-text-2);
   --gp-muted: var(--gp-text-muted);
 
-  --gp-bg: #F8F7F4;
+  --gp-bg: #F8FAFC;
   --gp-surface: #FFFFFF;
-  --gp-surface-2: #F5EFE5;
-  --gp-line: #E9E1D5;
-  --gp-line-strong: #D3C7B6;
+  --gp-surface-2: #F0F9FF;
+  --gp-line: #E2E8F0;
+  --gp-line-strong: #CBD5E1;
 
-  --gp-accent: #C99536;
-  --gp-accent-soft: #F5EFE5;
+  --gp-accent: #0EA5E9;
+  --gp-accent-soft: #F0F9FF;
 
-  --gp-success: #047857;
+  --gp-success: #059669;
   --gp-success-soft: #ecfdf5;
   --gp-success-border: #a7f3d0;
   --gp-danger: #dc2626;
   --gp-danger-soft: #fef2f2;
   --gp-danger-border: #fecaca;
-  --gp-warn: #b45309;
+  --gp-warn: #d97706;
   --gp-warn-soft: #fffbeb;
-  --gp-info: #75634F;
-  --gp-info-soft: #F5EFE5;
+  --gp-info: #0284C7;
+  --gp-info-soft: #F0F9FF;
 
-  --gp-sidebar: #30251B;
-  --gp-sidebar-elevated: #3F3124;
-  --gp-sidebar-ink: #F5EFE5;
-  --gp-sidebar-muted: #E9E1D5;
-  --gp-sidebar-active: #C99536;
+  --gp-sidebar: #111827;
+  --gp-sidebar-elevated: #1E293B;
+  --gp-sidebar-ink: #FFFFFF;
+  --gp-sidebar-muted: #CBD5E1;
+  --gp-sidebar-active: #0EA5E9;
 
-  --gp-shadow-sm: 0 1px 2px rgba(48, 37, 27, 0.05);
-  --gp-shadow-md: 0 4px 14px rgba(48, 37, 27, 0.08);
-  --gp-shadow-lg: 0 12px 28px rgba(48, 37, 27, 0.12);
+  --gp-shadow-sm: 0 1px 2px rgba(11, 15, 25, 0.05);
+  --gp-shadow-md: 0 4px 14px rgba(11, 15, 25, 0.08);
+  --gp-shadow-lg: 0 12px 28px rgba(11, 15, 25, 0.14);
 
   --gp-radius: 10px;
   --gp-radius-lg: 12px;
@@ -273,7 +273,7 @@ body {
   border-color: var(--gp-primary);
   color: var(--gp-secondary);
   font-weight: 700;
-  box-shadow: 0 6px 16px rgba(201, 149, 54, 0.3);
+  box-shadow: 0 6px 16px rgba(14, 165, 233, 0.3);
 }
 
 .desk-hero-actions .gp-btn-primary:hover {
@@ -632,13 +632,13 @@ textarea {
   background: var(--gp-secondary);
   color: #ffffff;
   border: 1px solid var(--gp-secondary);
-  box-shadow: 0 2px 6px rgba(48, 37, 27, 0.16);
+  box-shadow: 0 2px 6px rgba(11, 15, 25, 0.16);
 }
 
 .gp-btn-primary:hover {
   background: var(--gp-secondary-brown);
   border-color: var(--gp-secondary-brown);
-  box-shadow: 0 4px 12px rgba(48, 37, 27, 0.22);
+  box-shadow: 0 4px 12px rgba(11, 15, 25, 0.22);
 }
 
 .gp-btn-gold {
@@ -1048,7 +1048,7 @@ body.gp-nav-lock {
     inset: 0;
     z-index: 45;
     border: 0;
-    background: rgba(48, 37, 27, 0.52);
+    background: rgba(11, 15, 25, 0.52);
   }
   .gp-app-sidebar {
     position: fixed !important;
@@ -1064,7 +1064,7 @@ body.gp-nav-lock {
   }
   .gp-app-sidebar.is-open {
     transform: translateX(0);
-    box-shadow: 18px 0 40px rgba(48, 37, 27, 0.34);
+    box-shadow: 18px 0 40px rgba(11, 15, 25, 0.34);
   }
 }
 
@@ -1247,14 +1247,14 @@ body.gp-nav-lock {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  border: 3px solid #30251b;
+  border: 3px solid #0b0f19;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #75634f, #30251b);
+  background: radial-gradient(circle at 35% 30%, #1e293b, #0b0f19);
   color: #fff;
   font-size: 15px;
   font-weight: 800;
   letter-spacing: 0.04em;
-  box-shadow: 0 0 0 2px #c99536 inset;
+  box-shadow: 0 0 0 2px #0ea5e9 inset;
 }
 
 .nes-logo-mark small {
@@ -1272,11 +1272,11 @@ body.gp-nav-lock {
 .nes-company {
   margin: 0;
   max-width: 100%;
-  color: #30251b;
+  color: #0b0f19;
   font-size: 27px;
   font-weight: 800;
   line-height: 1.08;
-  text-shadow: 0.4px 0.4px 0 rgba(48, 37, 27, 0.25);
+  text-shadow: 0.4px 0.4px 0 rgba(11, 15, 25, 0.2);
   overflow-wrap: anywhere;
   word-break: break-word;
 }
@@ -1284,7 +1284,7 @@ body.gp-nav-lock {
 .nes-tagline {
   margin: 5px 0 0;
   max-width: 100%;
-  color: #8c6318;
+  color: #0284c7;
   font-size: 11px;
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -1296,8 +1296,8 @@ body.gp-nav-lock {
   width: 220px;
   max-width: 220px;
   min-width: 0;
-  border: 1px solid #75634f;
-  background: #f5efe5;
+  border: 1px solid #1e293b;
+  background: #f0f9ff;
   padding: 6px 8px;
   font-size: 10px;
   line-height: 1.4;
@@ -1307,7 +1307,7 @@ body.gp-nav-lock {
 
 .nes-quotation .nes-office,
 .nes-proposal .nes-office {
-  background: #f5efe5;
+  background: #f0f9ff;
 }
 
 .nes-office p {
@@ -1315,14 +1315,14 @@ body.gp-nav-lock {
 }
 
 .nes-mail {
-  color: #75634f;
+  color: #0284c7;
   text-decoration: underline;
 }
 
 .nes-rule {
   height: 4px;
   margin: 6px 0 8px;
-  background: linear-gradient(#c99536 0 2.4px, #30251b 2.4px 100%);
+  background: linear-gradient(#0ea5e9 0 2.4px, #0b0f19 2.4px 100%);
   flex-shrink: 0;
 }
 
@@ -1415,7 +1415,7 @@ body.gp-nav-lock {
 
 .nes-idbox th {
   width: 42%;
-  background: #f5efe5;
+  background: #f0f9ff;
   font-weight: 700;
 }
 
@@ -1468,8 +1468,8 @@ body.gp-nav-lock {
 }
 
 .nes-grid thead th {
-  background: #e9e1d5;
-  color: #30251b;
+  background: #e0f2fe;
+  color: #0b0f19;
   font-weight: 700;
   text-align: center;
 }
@@ -1564,16 +1564,16 @@ body.gp-nav-lock {
 }
 
 .nes-diamond {
-  color: #8c6318;
+  color: #0284c7;
 }
 
 .nes-foot {
   margin: auto -10mm 0;
   padding: 8px 12px 10px;
   min-height: 44px;
-  background: #f5efe5;
-  border-top: 2px solid #c99536;
-  color: #30251b;
+  background: #f0f9ff;
+  border-top: 2px solid #0ea5e9;
+  color: #0b0f19;
   font-size: 10px;
   text-align: center;
   flex-shrink: 0;
@@ -1691,8 +1691,8 @@ body.gp-nav-lock {
   gap: 14px;
   overflow: hidden;
   padding: 28px 32px 22px;
-  background: linear-gradient(155deg, #3a2d21 0%, #30251b 55%, #231a12 100%);
-  color: #f5efe5;
+  background: linear-gradient(155deg, #0b0f19 0%, #111827 55%, #1e293b 100%);
+  color: #ffffff;
 }
 
 .erp-login-panel::after {
@@ -1703,7 +1703,7 @@ body.gp-nav-lock {
   height: 260px;
   width: 260px;
   border-radius: 999px;
-  background: radial-gradient(circle, rgba(201, 149, 54, 0.22) 0%, transparent 70%);
+  background: radial-gradient(circle, rgba(14, 165, 233, 0.24) 0%, transparent 70%);
   pointer-events: none;
 }
 
@@ -1713,7 +1713,7 @@ body.gp-nav-lock {
 .erp-login-panel span,
 .erp-login-panel h2,
 .erp-login-panel h3 {
-  color: #f5efe5;
+  color: #f8fafc;
 }
 
 .erp-login-panel .erp-login-accent {
@@ -1740,7 +1740,7 @@ body.gp-nav-lock {
   justify-content: center;
   border-radius: 10px;
   background: #ffffff;
-  border: 1px solid rgba(201, 149, 54, 0.45);
+  border: 1px solid rgba(56, 189, 248, 0.45);
   color: var(--gp-secondary);
   font-size: 0.8rem;
   font-weight: 800;
@@ -1769,7 +1769,7 @@ body.gp-nav-lock {
   max-width: 40rem;
   font-size: 0.875rem;
   line-height: 1.55;
-  color: #e9e1d5 !important;
+  color: #cbd5e1 !important;
 }
 
 .erp-login-stats {
@@ -1779,7 +1779,7 @@ body.gp-nav-lock {
 }
 
 .erp-login-stat {
-  border: 1px solid rgba(229, 197, 139, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.2);
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.05);
   padding: 9px 12px;
@@ -1797,7 +1797,7 @@ body.gp-nav-lock {
   margin-top: 2px;
   font-size: 0.75rem;
   line-height: 1.35;
-  color: #e9e1d5 !important;
+  color: #cbd5e1 !important;
 }
 
 .erp-login-modules {
@@ -1811,7 +1811,7 @@ body.gp-nav-lock {
   align-items: center;
   gap: 10px;
   min-height: 56px;
-  border: 1px solid rgba(229, 197, 139, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.16);
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.04);
   padding: 8px 10px;
@@ -1820,8 +1820,8 @@ body.gp-nav-lock {
 }
 
 .erp-login-mod:hover {
-  border-color: rgba(201, 149, 54, 0.4);
-  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(14, 165, 233, 0.5);
+  background: rgba(14, 165, 233, 0.08);
 }
 
 .erp-login-mod__icon {
@@ -1832,7 +1832,7 @@ body.gp-nav-lock {
   align-items: center;
   justify-content: center;
   border-radius: 8px;
-  background: rgba(201, 149, 54, 0.2);
+  background: rgba(14, 165, 233, 0.2);
   color: var(--gp-primary-light);
 }
 
@@ -1855,7 +1855,7 @@ body.gp-nav-lock {
   margin: 2px 0 0;
   font-size: 0.75rem;
   line-height: 1.35;
-  color: #e9e1d5 !important;
+  color: #cbd5e1 !important;
 }
 
 .erp-login-flow {
@@ -1865,19 +1865,19 @@ body.gp-nav-lock {
 }
 
 .erp-login-chip {
-  border: 1px solid rgba(229, 197, 139, 0.28);
+  border: 1px solid rgba(56, 189, 248, 0.3);
   border-radius: 999px;
-  background: rgba(201, 149, 54, 0.15);
+  background: rgba(14, 165, 233, 0.16);
   padding: 4px 11px;
   font-size: 0.75rem;
   font-weight: 700;
-  color: #f5efe5 !important;
+  color: #e0f2fe !important;
 }
 
 .erp-login-panel-foot {
   font-size: 0.8125rem;
   line-height: 1.4;
-  color: #e9e1d5 !important;
+  color: #cbd5e1 !important;
 }
 
 .erp-login-form {
@@ -1886,7 +1886,7 @@ body.gp-nav-lock {
   justify-content: center;
   overflow: auto;
   background:
-    radial-gradient(800px 420px at 90% 0%, rgba(201, 149, 54, 0.12), transparent 60%),
+    radial-gradient(800px 420px at 90% 0%, rgba(14, 165, 233, 0.12), transparent 60%),
     var(--gp-bg);
   padding: 20px 16px 28px;
 }
@@ -1900,7 +1900,7 @@ body.gp-nav-lock {
   border-top: 3px solid var(--gp-primary);
   border-radius: 16px;
   background: var(--gp-surface);
-  box-shadow: 0 18px 40px rgba(48, 37, 27, 0.1);
+  box-shadow: 0 18px 40px rgba(11, 15, 25, 0.1);
   color: var(--gp-text);
 }
 
@@ -2306,7 +2306,7 @@ body.gp-nav-lock {
   height: 6px;
   overflow: hidden;
   border-radius: 99px;
-  background: rgba(48, 37, 27, 0.1);
+  background: rgba(11, 15, 25, 0.1);
 }
 .inst-bar i {
   display: block;
@@ -3431,7 +3431,7 @@ body.gp-nav-lock {
 
 .fld-app {
   background:
-    radial-gradient(1200px 420px at 0% -10%, rgba(201, 149, 54, 0.1), transparent 55%),
+    radial-gradient(1200px 420px at 0% -10%, rgba(14, 165, 233, 0.12), transparent 55%),
     var(--gp-bg);
 }
 .fld-head {
@@ -3456,7 +3456,7 @@ body.gp-nav-lock {
   border-top: 1px solid var(--gp-line);
   background: rgba(255, 255, 255, 0.96);
   backdrop-filter: blur(18px);
-  box-shadow: 0 -8px 24px rgba(48, 37, 27, 0.06);
+  box-shadow: 0 -8px 24px rgba(11, 15, 25, 0.06);
 }
 .fld-tabbar .fld-tab {
   text-decoration: none;
@@ -3542,11 +3542,11 @@ body.gp-nav-lock {
   overflow: hidden;
   padding: 16px 18px;
   border-radius: 14px;
-  border: 1px solid rgba(201, 149, 54, 0.25);
+  border: 1px solid rgba(14, 165, 233, 0.35);
   background:
-    linear-gradient(135deg, #3c2e21 0%, #30251b 58%, #5b4836 140%);
+    linear-gradient(135deg, #0b0f19 0%, #111827 58%, #1e293b 140%);
   color: var(--gp-text-inverse);
-  box-shadow: 0 12px 28px rgba(48, 37, 27, 0.16);
+  box-shadow: 0 12px 28px rgba(11, 15, 25, 0.18);
 }
 .fld-hero::after {
   content: "";
@@ -3556,7 +3556,7 @@ body.gp-nav-lock {
   height: 130px;
   width: 130px;
   border-radius: 50%;
-  background: rgba(201, 149, 54, 0.16);
+  background: rgba(14, 165, 233, 0.18);
 }
 .fld-hero > * {
   position: relative;
@@ -4354,16 +4354,16 @@ body.gp-nav-lock {
   overflow: hidden;
   padding: 18px 16px;
   border-radius: 16px;
-  background: linear-gradient(135deg, #3e3024 0%, #30251b 58%, #5e4b39 140%);
+  background: linear-gradient(135deg, #0b0f19 0%, #111827 58%, #1e293b 140%);
   color: var(--gp-secondary-soft);
   text-align: center;
-  box-shadow: 0 12px 28px rgba(48, 37, 27, 0.18);
+  box-shadow: 0 12px 28px rgba(11, 15, 25, 0.18);
 }
 .fld-clockface[data-state="live"] {
-  background: linear-gradient(135deg, #064e3b 0%, #30251b 55%, #047857 140%);
+  background: linear-gradient(135deg, #064e3b 0%, #0b0f19 55%, #047857 140%);
 }
 .fld-clockface[data-state="done"] {
-  background: linear-gradient(135deg, #5e4b39 0%, #30251b 55%, #8c6318 140%);
+  background: linear-gradient(135deg, #0369a1 0%, #0b0f19 55%, #0ea5e9 140%);
 }
 .fld-clockface p {
   margin: 0;
@@ -4945,13 +4945,13 @@ body {
   color: var(--gp-ink);
   align-content: start;
   scrollbar-width: thin;
-  scrollbar-color: rgba(48, 37, 27, 0.28) transparent;
+  scrollbar-color: rgba(11, 15, 25, 0.28) transparent;
 }
 .fu-board::-webkit-scrollbar {
   width: 8px;
 }
 .fu-board::-webkit-scrollbar-thumb {
-  background: rgba(48, 37, 27, 0.28);
+  background: rgba(11, 15, 25, 0.28);
   border-radius: 8px;
 }
 .fu-filter-note {
@@ -5141,16 +5141,16 @@ input[type="date"].fu-search {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  border: 1px solid #E9E1D5;
+  border: 1px solid #E2E8F0;
   border-radius: 14px;
   padding: 14px 16px;
-  box-shadow: 0 1px 3px rgba(48, 37, 27, 0.05);
+  box-shadow: 0 1px 3px rgba(11, 15, 25, 0.05);
   transition: transform 0.16s ease, box-shadow 0.16s ease;
   text-decoration: none;
 }
 .shk-kpi-card:hover {
   transform: translateY(-2px);
-  box-shadow: 0 6px 16px rgba(48, 37, 27, 0.09);
+  box-shadow: 0 6px 16px rgba(14, 165, 233, 0.12);
 }
 .shk-kpi-icon {
   display: inline-flex;

@@ -108,7 +108,7 @@ export default function VendorLedgerPage() {
     }
   }
 
-  if (loading) return <div className="gp-desk p-6 text-sm text-[#756F67]">Loading vendor ledger...</div>;
+  if (loading) return <div className="gp-desk p-6 text-sm text-[#64748B]">Loading vendor ledger...</div>;
   if (!data) return <AlertBanner tone="error" message="Vendor not found" />;
 
   return (
@@ -131,10 +131,10 @@ export default function VendorLedgerPage() {
       {banner ? <AlertBanner tone={banner.tone} message={banner.message} onClose={() => setBanner(null)} /> : null}
 
       <div className="gp-kpi-grid">
-        <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-[#756F67]">Total Billed</span><p className="gp-money mt-1 text-xl">{moneyTk(data.summary.totalBilled)}</p></div>
+        <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-[#64748B]">Total Billed</span><p className="gp-money mt-1 text-xl">{moneyTk(data.summary.totalBilled)}</p></div>
         <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-emerald-700">Total Paid</span><p className="gp-money mt-1 text-xl text-emerald-700">{moneyTk(data.summary.totalPaid)}</p></div>
         <div className="gp-card p-3.5 border-l-4 border-l-rose-600"><span className="text-xs font-bold uppercase text-rose-700">Outstanding Payable</span><p className="gp-money mt-1 text-xl text-rose-700">{moneyTk(data.summary.outstandingBalance)}</p></div>
-        <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-[#756F67]">Total Bills / Payments</span><p className="gp-money mt-1 text-xl">{data.bills.length} / {data.payments.length}</p></div>
+        <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-[#64748B]">Total Bills / Payments</span><p className="gp-money mt-1 text-xl">{data.bills.length} / {data.payments.length}</p></div>
       </div>
 
       <div className="dash-panel grid gap-2 p-3 sm:grid-cols-3 sm:items-end no-print">
@@ -147,7 +147,7 @@ export default function VendorLedgerPage() {
       </div>
 
       <div className="dash-panel space-y-2">
-        <h2 className="font-bold text-[#30251B]">Vendor Bills ({data.bills.length})</h2>
+        <h2 className="font-bold text-[#0F172A]">Vendor Bills ({data.bills.length})</h2>
         <div className="gp-table-wrap">
           <table className="gp-table">
             <thead>
@@ -177,7 +177,7 @@ export default function VendorLedgerPage() {
                       >
                         <CreditCard className="h-3.5 w-3.5" /> Pay
                       </button>
-                    ) : <span className="text-xs text-[#756F67]">Settled</span>}
+                    ) : <span className="text-xs text-[#64748B]">Settled</span>}
                   </td>
                 </tr>
               ))}
@@ -187,7 +187,7 @@ export default function VendorLedgerPage() {
       </div>
 
       <div className="dash-panel space-y-2">
-        <h2 className="font-bold text-[#30251B]">Payment History ({data.payments.length})</h2>
+        <h2 className="font-bold text-[#0F172A]">Payment History ({data.payments.length})</h2>
         <div className="gp-table-wrap">
           <table className="gp-table">
             <thead>
@@ -212,7 +212,7 @@ export default function VendorLedgerPage() {
       <Modal open={Boolean(payBill)} title={payBill ? `Pay Vendor Bill ${payBill.billNo}` : ""} onClose={() => setPayBill(null)} compact>
         {payBill ? (
           <form onSubmit={submitPayment} className="space-y-3">
-            <p className="text-xs text-[#756F67]">Outstanding: <b>{moneyTk(payBill.outstandingAmount)}</b></p>
+            <p className="text-xs text-[#64748B]">Outstanding: <b>{moneyTk(payBill.outstandingAmount)}</b></p>
             <Field label="Amount (BDT) *">
               <input type="number" step="0.01" max={payBill.outstandingAmount} min="0.01" required className="gp-input" value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} />
             </Field>

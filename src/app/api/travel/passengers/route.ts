@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectDB, runInTransaction } from "@/lib/db";
 import { ensureTravelDefaults, nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
 import { passportExpiryStatus, resolveAgeCategory } from "@/lib/travel/money";
+import { extractOptionalPassportPayload } from "@/lib/travel/passport-ocr/payload";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { Passenger, PassengerTask, TravelAgent, TravelSettings } from "@/models/travel";
 
@@ -180,6 +181,7 @@ export async function POST(req: NextRequest) {
 
   const created = await runInTransaction(async (txSession) => {
     const paxCode = await nextTravelCode("travel_pax_code", "PAX", txSession);
+    const optionalFields = extractOptionalPassportPayload(body, { partial: false });
     const [pax] = await Passenger.create(
       [
         {
@@ -201,6 +203,7 @@ export async function POST(req: NextRequest) {
           passportCopyDataUrl: String(body.passportCopyDataUrl || ""),
           passportCopyMime: String(body.passportCopyMime || ""),
           passportCopyName: String(body.passportCopyName || ""),
+          ...optionalFields,
           clientType,
           agentId: clientType === "agent" ? body.agentId : undefined,
           notes: String(body.notes || "").trim(),

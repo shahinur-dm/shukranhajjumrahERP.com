@@ -25,7 +25,7 @@ const TILE_TONES = [
   "bg-[#f6f1ea] text-[var(--gp-secondary-brown)]",
   "bg-[#fffbeb] text-[#b45309]",
   "bg-[#fef2f2] text-[#dc2626]",
-  "bg-[var(--gp-secondary)] text-[#E5C58B]",
+  "bg-[var(--gp-secondary)] text-[#38BDF8]",
 ] as const;
 
 export default function ReportsPage() {

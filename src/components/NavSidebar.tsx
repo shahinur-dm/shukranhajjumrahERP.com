@@ -122,16 +122,16 @@ function NavLeaf({
       className={cn(
         "group relative flex min-h-8 items-center gap-2.5 rounded-lg border border-transparent px-2.5 py-1.5 text-[0.8125rem] font-semibold leading-tight tracking-[-0.005em] transition-all duration-150",
         active
-          ? "border-[#E5C58B]/60 bg-[var(--gp-primary)] text-[var(--gp-secondary)] font-bold shadow-sm"
-          : "text-[#F5EFE5] hover:border-[#E5C58B]/15 hover:bg-white/[0.08] hover:text-white",
+          ? "border-[#38BDF8]/50 bg-[#0EA5E9] text-white font-bold shadow-sm"
+          : "text-slate-100 hover:border-[#38BDF8]/20 hover:bg-white/[0.08] hover:text-white",
         collapsed && "justify-center px-0",
       )}
     >
       {active && !collapsed ? (
-        <span className="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r bg-[#30251B]" aria-hidden />
+        <span className="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r bg-white" aria-hidden />
       ) : null}
       {Icon ? (
-        <Icon className={cn("h-4 w-4 shrink-0 stroke-[1.8]", active ? "text-[var(--gp-secondary)]" : "text-[#E5C58B]/85 group-hover:text-[#E5C58B]")} />
+        <Icon className={cn("h-4 w-4 shrink-0 stroke-[1.8]", active ? "text-white" : "text-[#38BDF8]/85 group-hover:text-[#38BDF8]")} />
       ) : null}
       {!collapsed && (
         <span className="min-w-0 truncate leading-tight">
@@ -180,12 +180,12 @@ function NestedNavGroup({
             className={cn(
               "flex flex-1 min-h-7 items-center gap-2 rounded-lg border border-transparent px-2 py-1 text-[0.8rem] font-semibold leading-tight tracking-[-0.005em] transition-all duration-150",
               parentActive
-                ? "border-[#E5C58B]/60 bg-[var(--gp-primary)] text-[var(--gp-secondary)] font-bold shadow-sm"
-                : "text-[#F5EFE5] hover:border-[#E5C58B]/15 hover:bg-white/[0.08] hover:text-white",
+                ? "border-[#38BDF8]/50 bg-[#0EA5E9] text-white font-bold shadow-sm"
+                : "text-slate-100 hover:border-[#38BDF8]/20 hover:bg-white/[0.08] hover:text-white",
             )}
           >
             {ChildIcon ? (
-              <ChildIcon className={cn("h-3.5 w-3.5 shrink-0 stroke-[1.8]", parentActive ? "text-[var(--gp-secondary)]" : "text-[#E5C58B]/85")} />
+              <ChildIcon className={cn("h-3.5 w-3.5 shrink-0 stroke-[1.8]", parentActive ? "text-white" : "text-[#38BDF8]/85")} />
             ) : null}
             <span className="min-w-0 truncate leading-tight">{label}</span>
           </Link>
@@ -193,16 +193,16 @@ function NestedNavGroup({
           <button
             type="button"
             onClick={() => setIsOpen((prev) => !prev)}
-            className="flex flex-1 min-h-7 items-center justify-between gap-1 rounded-lg px-2 py-1 text-left text-[0.78rem] font-semibold tracking-wide text-[#F5EFE5] hover:bg-white/[0.08] transition-colors cursor-pointer"
+            className="flex flex-1 min-h-7 items-center justify-between gap-1 rounded-lg px-2 py-1 text-left text-[0.78rem] font-semibold tracking-wide text-slate-100 hover:bg-white/[0.08] transition-colors cursor-pointer"
             title={label}
           >
             <div className="flex items-center gap-1.5 min-w-0">
-              {ChildIcon ? <ChildIcon className="h-3.5 w-3.5 shrink-0 text-[#E5C58B]/85" /> : null}
+              {ChildIcon ? <ChildIcon className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]/85" /> : null}
               <span className="truncate">{label}</span>
             </div>
             <ChevronDown
               className={cn(
-                "h-3 w-3 shrink-0 text-[#E5C58B]/80 transition-transform duration-200",
+                "h-3 w-3 shrink-0 text-[#38BDF8]/80 transition-transform duration-200",
                 !isOpen && "-rotate-90",
               )}
             />
@@ -212,7 +212,7 @@ function NestedNavGroup({
           <button
             type="button"
             onClick={() => setIsOpen((prev) => !prev)}
-            className="flex h-6 w-6 items-center justify-center rounded text-[#E5C58B]/80 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+            className="flex h-6 w-6 items-center justify-center rounded text-[#38BDF8]/80 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
             title={isOpen ? (locale === "bn" ? "সঙ্কুচিত করুন" : "Collapse") : (locale === "bn" ? "প্রসারিত করুন" : "Expand")}
             aria-label={isOpen ? "Collapse" : "Expand"}
           >
@@ -227,7 +227,7 @@ function NestedNavGroup({
       </div>
 
       {isOpen && !collapsed && (
-        <div className="ml-[0.85rem] space-y-0.5 border-l border-[#E5C58B]/20 pl-2">
+        <div className="ml-[0.85rem] space-y-0.5 border-l border-[#38BDF8]/25 pl-2">
           {child.children?.map((nested) => {
             if (!nested.href) return null;
             const active = isNavActive(nested.href, pathname, posMode);
@@ -241,12 +241,12 @@ function NestedNavGroup({
                 className={cn(
                   "flex min-h-7 items-center gap-2 rounded-lg border border-transparent px-2 py-1 text-[0.8rem] font-semibold leading-tight tracking-[-0.005em] transition-all duration-150",
                   active
-                    ? "border-[#E5C58B]/60 bg-[var(--gp-primary)] text-[var(--gp-secondary)] font-bold shadow-sm"
-                    : "text-[#E9E1D5] hover:border-[#E5C58B]/15 hover:bg-white/[0.08] hover:text-white",
+                    ? "border-[#38BDF8]/50 bg-[#0EA5E9] text-white font-bold shadow-sm"
+                    : "text-slate-300 hover:border-[#38BDF8]/20 hover:bg-white/[0.08] hover:text-white",
                 )}
               >
                 {NestedIcon ? (
-                  <NestedIcon className={cn("h-3.5 w-3.5 shrink-0 stroke-[1.8]", active ? "text-[var(--gp-secondary)]" : "text-[#E5C58B]/80")} />
+                  <NestedIcon className={cn("h-3.5 w-3.5 shrink-0 stroke-[1.8]", active ? "text-white" : "text-[#38BDF8]/80")} />
                 ) : null}
                 <span className="min-w-0 truncate leading-tight">{nestedLabel}</span>
               </Link>
@@ -302,8 +302,8 @@ function NavGroup({
         className={cn(
           "group flex min-h-8 w-full items-center gap-2.5 rounded-lg border border-transparent px-2.5 py-1.5 text-left text-[0.8125rem] font-semibold leading-tight tracking-[-0.005em] transition-all duration-150 cursor-pointer",
           childActive
-            ? "border-[#E5C58B]/20 bg-[rgba(201,149,54,0.16)] text-white"
-            : "text-[#F5EFE5] hover:border-[#E5C58B]/15 hover:bg-white/[0.08] hover:text-white",
+            ? "border-[#38BDF8]/30 bg-[rgba(14,165,233,0.18)] text-white"
+            : "text-slate-100 hover:border-[#38BDF8]/20 hover:bg-white/[0.08] hover:text-white",
           collapsed && "justify-center px-0",
         )}
         title={label}
@@ -313,7 +313,7 @@ function NavGroup({
           <Icon
             className={cn(
               "h-4 w-4 shrink-0 stroke-[1.8]",
-              childActive ? "text-[var(--gp-primary-light)]" : "text-[#E5C58B]/85 group-hover:text-[#E5C58B]",
+              childActive ? "text-[#38BDF8]" : "text-[#38BDF8]/85 group-hover:text-[#38BDF8]",
             )}
           />
         ) : null}
@@ -324,7 +324,7 @@ function NavGroup({
             </span>
             <ChevronDown
               className={cn(
-                "h-3.5 w-3.5 shrink-0 text-[#E5C58B]/80 transition-transform duration-200",
+                "h-3.5 w-3.5 shrink-0 text-[#38BDF8]/80 transition-transform duration-200",
                 !isOpen && "-rotate-90",
               )}
             />
@@ -333,7 +333,7 @@ function NavGroup({
       </button>
 
       {isOpen && !collapsed && (
-        <div className="ml-[1.05rem] mt-1 space-y-0.5 border-l border-[#E5C58B]/20 pl-2">
+        <div className="ml-[1.05rem] mt-1 space-y-0.5 border-l border-[#38BDF8]/25 pl-2">
           {item.children?.map((child) => {
             if (child.children?.length) {
               return (
@@ -359,12 +359,12 @@ function NavGroup({
                 className={cn(
                   "flex min-h-7 items-center gap-2 rounded-lg border border-transparent px-2 py-1 text-[0.8rem] font-semibold leading-tight tracking-[-0.005em] transition-all duration-150",
                   active
-                    ? "border-[#E5C58B]/60 bg-[var(--gp-primary)] text-[var(--gp-secondary)] font-bold shadow-sm"
-                    : "text-[#E9E1D5] hover:border-[#E5C58B]/15 hover:bg-white/[0.08] hover:text-white",
+                    ? "border-[#38BDF8]/50 bg-[#0EA5E9] text-white font-bold shadow-sm"
+                    : "text-slate-300 hover:border-[#38BDF8]/20 hover:bg-white/[0.08] hover:text-white",
                 )}
               >
                 {ChildIcon ? (
-                  <ChildIcon className={cn("h-3.5 w-3.5 shrink-0 stroke-[1.8]", active ? "text-[var(--gp-secondary)]" : "text-[#E5C58B]/80")} />
+                  <ChildIcon className={cn("h-3.5 w-3.5 shrink-0 stroke-[1.8]", active ? "text-white" : "text-[#38BDF8]/80")} />
                 ) : null}
                 <span className="min-w-0 truncate leading-tight">{childLabel}</span>
               </Link>

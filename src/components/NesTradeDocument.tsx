@@ -138,11 +138,11 @@ function PadLayout({
                   className="w-full h-full object-contain"
                 />
               </div>
-              <div className="flex-1 text-left text-[#30251B]">
+              <div className="flex-1 text-left text-[#0F172A]">
                 <h1 className="text-[28px] leading-none font-serif font-black uppercase tracking-tight" style={{ fontFamily: '"Times New Roman", Times, serif', transform: 'scaleY(1.12)', transformOrigin: 'left bottom' }}>
                   {bizName}
                 </h1>
-                <p className="text-[13px] font-bold uppercase tracking-wider mt-2 text-[#8C6318]">
+                <p className="text-[13px] font-bold uppercase tracking-wider mt-2 text-[#0284C7]">
                   {BRAND.documentTagline}
                 </p>
                 <div className="text-[13.5px] mt-1.5 leading-snug">
@@ -163,7 +163,7 @@ function PadLayout({
                 <span>No:</span>
                 <span className="w-32 inline-block font-mono text-lg tracking-widest">{docNo}</span>
               </div>
-              <div className="bg-[#30251B] text-white px-5 py-0.5 rounded-full tracking-widest uppercase text-[15px] border-2 border-transparent" style={{ boxShadow: "0 0 0 2px #fff, 0 0 0 4px #C99536" }}>
+              <div className="bg-[#0B0F19] text-white px-5 py-0.5 rounded-full tracking-widest uppercase text-[15px] border-2 border-transparent" style={{ boxShadow: "0 0 0 2px #fff, 0 0 0 4px #0EA5E9" }}>
                 BILL / CHALLAN
               </div>
               <div className="flex items-center gap-2">
@@ -306,8 +306,8 @@ function LetterheadLayout({
             ) : null}
 
             {/* Letterhead Header */}
-            <header className="border-b-[3px] border-[#30251B] pb-1 mb-1 relative">
-              <div className="border-b border-[#C99536] pb-2 flex items-center gap-4">
+            <header className="border-b-[3px] border-[#0B0F19] pb-1 mb-1 relative">
+              <div className="border-b border-[#0EA5E9] pb-2 flex items-center gap-4">
                 <div className="w-[120px] h-[76px] shrink-0 flex items-center justify-center">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
@@ -317,10 +317,10 @@ function LetterheadLayout({
                   />
                 </div>
                 <div className="flex-1 text-center">
-                  <h1 className="text-[30px] leading-none font-serif font-black uppercase text-[#30251B]" style={{ fontFamily: '"Times New Roman", Times, serif', transform: 'scaleY(1.12)', transformOrigin: 'center bottom' }}>
+                  <h1 className="text-[30px] leading-none font-serif font-black uppercase text-[#0B0F19]" style={{ fontFamily: '"Times New Roman", Times, serif', transform: 'scaleY(1.12)', transformOrigin: 'center bottom' }}>
                     {bizName}
                   </h1>
-                  <p className="text-[12px] font-bold uppercase tracking-[0.04em] mt-2 text-[#8C6318]">
+                  <p className="text-[12px] font-bold uppercase tracking-[0.04em] mt-2 text-[#0284C7]">
                     {BRAND.documentTagline}
                   </p>
                 </div>
@@ -442,7 +442,7 @@ function LetterheadLayout({
             )}
             
             {/* Page Bottom Footer - Always visible on Letterhead format */}
-            <footer className="mt-auto pt-3 border-t-[1.5px] border-[#30251B] bg-[#F5EFE5] px-4 pb-3 -mx-[10mm] flex flex-wrap items-center justify-between gap-2 text-[10.5px] leading-[1.35] text-[#30251B]">
+            <footer className="mt-auto pt-3 border-t-[1.5px] border-[#0B0F19] bg-[#F0F9FF] px-4 pb-3 -mx-[10mm] flex flex-wrap items-center justify-between gap-2 text-[10.5px] leading-[1.35] text-[#0F172A]">
               <div>
                 <span className="font-bold">{bizName}</span>
                 {bizAddress ? <span className="ml-2">· {bizAddress}</span> : null}

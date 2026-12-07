@@ -242,32 +242,32 @@ export default function TravelFinancePage() {
           <button type="button" className={`gp-btn text-xs ${mode === "monthly" ? "gp-btn-primary" : "gp-btn-ghost"}`} onClick={() => setMode("monthly")}>Monthly P&L</button>
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-xs font-bold text-[#756F67]">Reference Date:</span>
+          <span className="text-xs font-bold text-[#64748B]">Reference Date:</span>
           <input type="date" className="gp-input w-44" value={refDate} onChange={(e) => setRefDate(e.target.value)} />
         </div>
       </div>
 
       {summary ? (
         <div className="grid gap-3 lg:grid-cols-3">
-          <div className="dash-panel space-y-2 border-l-4 border-l-[#C99536]">
-            <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#8C6318]">
+          <div className="dash-panel space-y-2 border-l-4 border-l-[#0EA5E9]">
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#0284C7]">
               Accrual Profit & Loss ({summary.period.label})
             </h2>
             <div className="space-y-1 text-sm">
               <div className="flex justify-between"><span>Invoiced Sales</span><b className="gp-money">{moneyTk(summary.accrual.invoicedSales)}</b></div>
               <div className="flex justify-between text-rose-700"><span>Less: Customer Refunds</span><b className="gp-money">-{moneyTk(summary.accrual.customerRefunds)}</b></div>
-              <div className="flex justify-between font-bold border-t border-[#E9E1D5] pt-1"><span>Recognized Revenue</span><b className="gp-money">{moneyTk(summary.accrual.recognizedRevenue)}</b></div>
-              <div className="flex justify-between text-[#75634F]"><span>Vendor Cost Incurred (Net)</span><b className="gp-money">-{moneyTk(summary.accrual.netVendorCost)}</b></div>
-              <div className="flex justify-between text-[#75634F]"><span>Operating Expenses</span><b className="gp-money">-{moneyTk(summary.accrual.operatingExpenses)}</b></div>
-              <div className={`flex justify-between border-t border-[#D3C7B6] pt-1.5 text-base font-extrabold ${summary.accrual.netProfitLoss >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
+              <div className="flex justify-between font-bold border-t border-[#E2E8F0] pt-1"><span>Recognized Revenue</span><b className="gp-money">{moneyTk(summary.accrual.recognizedRevenue)}</b></div>
+              <div className="flex justify-between text-[#334155]"><span>Vendor Cost Incurred (Net)</span><b className="gp-money">-{moneyTk(summary.accrual.netVendorCost)}</b></div>
+              <div className="flex justify-between text-[#334155]"><span>Operating Expenses</span><b className="gp-money">-{moneyTk(summary.accrual.operatingExpenses)}</b></div>
+              <div className={`flex justify-between border-t border-[#CBD5E1] pt-1.5 text-base font-extrabold ${summary.accrual.netProfitLoss >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
                 <span>Net Profit / Loss</span>
                 <b className="gp-money">{moneyTk(summary.accrual.netProfitLoss)}</b>
               </div>
             </div>
           </div>
 
-          <div className="dash-panel space-y-2 border-l-4 border-l-[#30251B]">
-            <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#30251B]">
+          <div className="dash-panel space-y-2 border-l-4 border-l-[#0F172A]">
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#0F172A]">
               Cash Flow Statement ({summary.period.label})
             </h2>
             <div className="space-y-1 text-sm">
@@ -276,18 +276,18 @@ export default function TravelFinancePage() {
               <div className="flex justify-between text-rose-700"><span>Vendor Payments Out</span><b className="gp-money">-{moneyTk(summary.cashFlow.vendorPayments)}</b></div>
               <div className="flex justify-between text-rose-700"><span>Operating Expenses Out</span><b className="gp-money">-{moneyTk(summary.cashFlow.operatingExpenses)}</b></div>
               <div className="flex justify-between text-rose-700"><span>Customer Refunds Out</span><b className="gp-money">-{moneyTk(summary.cashFlow.customerRefunds)}</b></div>
-              <div className="flex justify-between border-t border-[#D3C7B6] pt-1.5 text-base font-extrabold text-[#30251B]">
+              <div className="flex justify-between border-t border-[#CBD5E1] pt-1.5 text-base font-extrabold text-[#0F172A]">
                 <span>Net Cash Flow</span>
                 <b className="gp-money">{moneyTk(summary.cashFlow.netCashFlow)}</b>
               </div>
             </div>
           </div>
 
-          <div className="dash-panel space-y-3 border-l-4 border-l-[#75634F]">
-            <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#75634F]">Live Open Balances</h2>
-            <div className="rounded-xl bg-[#F5EFE5] p-3">
-              <span className="text-xs font-bold uppercase text-[#756F67]">Accounts Receivable (Customer/Agent Due)</span>
-              <p className="gp-money mt-1 text-xl text-[#30251B]">{moneyTk(summary.balances.accountsReceivable)}</p>
+          <div className="dash-panel space-y-3 border-l-4 border-l-[#334155]">
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#334155]">Live Open Balances</h2>
+            <div className="rounded-xl bg-[#F0F9FF] p-3">
+              <span className="text-xs font-bold uppercase text-[#64748B]">Accounts Receivable (Customer/Agent Due)</span>
+              <p className="gp-money mt-1 text-xl text-[#0F172A]">{moneyTk(summary.balances.accountsReceivable)}</p>
             </div>
             <div className="rounded-xl bg-rose-50 p-3">
               <span className="text-xs font-bold uppercase text-rose-700">Accounts Payable (Vendor Due)</span>
@@ -331,7 +331,7 @@ export default function TravelFinancePage() {
                     <td className="font-mono font-bold">{b.billNo}</td>
                     <td>
                       {b.vendorId ? (
-                        <Link href={`/travel/vendors/${b.vendorId._id}`} className="font-bold text-[#8C6318] hover:underline">
+                        <Link href={`/travel/vendors/${b.vendorId._id}`} className="font-bold text-[#0284C7] hover:underline">
                           {b.vendorId.name}
                         </Link>
                       ) : "—"}
@@ -465,7 +465,7 @@ export default function TravelFinancePage() {
       <Modal open={Boolean(payBill)} title={payBill ? `Pay Vendor Bill ${payBill.billNo}` : ""} onClose={() => setPayBill(null)} compact>
         {payBill ? (
           <form onSubmit={submitVendorPayment} className="space-y-3">
-            <p className="text-xs text-[#756F67]">Vendor: <b>{payBill.vendorId?.name}</b> · Outstanding: <b>{moneyTk(payBill.outstandingAmount)}</b></p>
+            <p className="text-xs text-[#64748B]">Vendor: <b>{payBill.vendorId?.name}</b> · Outstanding: <b>{moneyTk(payBill.outstandingAmount)}</b></p>
             <Field label="Amount (BDT) *"><input type="number" step="0.01" min="0.01" max={payBill.outstandingAmount} required className="gp-input" value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} /></Field>
             <Field label="Method">
               <select className="gp-input" value={payForm.method} onChange={(e) => setPayForm({ ...payForm, method: e.target.value })}>

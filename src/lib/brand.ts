@@ -1,15 +1,19 @@
 export const SHUKRAN_THEME = {
   colors: {
-    deepBrown: "#30251B",
-    secondaryBrown: "#75634F",
-    royalGold: "#C99536",
-    lightGold: "#E5C58B",
-    warmCream: "#F5EFE5",
-    softBeige: "#E9E1D5",
+    primaryBlack: "#0B0F19",
+    charcoalSurface: "#111827",
+    darkSlate: "#1E293B",
+    skyBlue: "#0EA5E9",
+    skyBlueDeep: "#0284C7",
+    skyBlueBright: "#38BDF8",
+    skySoftBg: "#F0F9FF",
+    skyTintBorder: "#BAE6FD",
     pureWhite: "#FFFFFF",
-    mainBackground: "#F8F7F4",
-    primaryText: "#30251B",
-    secondaryText: "#756F67",
+    mainBackground: "#F8FAFC",
+    borderLight: "#E2E8F0",
+    primaryText: "#0F172A",
+    secondaryText: "#475569",
+    mutedText: "#64748B",
   },
 } as const;
 

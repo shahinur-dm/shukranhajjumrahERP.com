@@ -316,7 +316,7 @@ export function TravelDashboardSection({
 
   const tooltipStyle = {
     borderRadius: 10,
-    border: "1px solid #E9E1D5",
+    border: "1px solid #E2E8F0",
     backgroundColor: "#FFFFFF",
     fontSize: 12,
   };
@@ -373,12 +373,12 @@ export function TravelDashboardSection({
 
               <div className="mt-2.5 flex items-end justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="text-[11px] font-bold uppercase tracking-wide text-[#575049]">
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-[#475569]">
                     {card.title}
                   </p>
                   <p
                     className={`mt-0.5 truncate text-xl font-extrabold tracking-tight tabular-nums ${
-                      card.isNegative ? "text-[#DC2626]" : "text-[#30251B]"
+                      card.isNegative ? "text-[#DC2626]" : "text-[#0F172A]"
                     }`}
                   >
                     {card.value}
@@ -405,7 +405,7 @@ export function TravelDashboardSection({
                 ) : null}
               </div>
 
-              <p className="mt-1.5 truncate text-[11px] font-semibold text-[#756F67]">
+              <p className="mt-1.5 truncate text-[11px] font-semibold text-[#64748B]">
                 {card.sub}
               </p>
             </Link>
@@ -419,7 +419,7 @@ export function TravelDashboardSection({
           <div className="dash-panel-head">
             <div>
               <h2>{bn ? "রাজস্ব, আদায় ও ব্যয়ের তুলনা" : "Revenue, Collections vs Direct Cost"}</h2>
-              <p className="text-xs text-[#756F67]">
+              <p className="text-xs text-[#64748B]">
                 {bn
                   ? `আজকের বিল: ${fmtMoney(k.dailyRevenue, locale)} · চলতি মাস: ${fmtMoney(k.monthlyRevenue, locale)}`
                   : `Today: ${fmtMoney(k.dailyRevenue, locale)} · This month: ${fmtMoney(k.monthlyRevenue, locale)}`}
@@ -442,9 +442,9 @@ export function TravelDashboardSection({
                     <stop offset="100%" stopColor="#15803D" stopOpacity={0.02} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 6" stroke="#E9E1D5" vertical={false} />
-                <XAxis dataKey="date" tick={{ fontSize: 11, fill: "#756F67" }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 11, fill: "#756F67" }} axisLine={false} tickLine={false} width={48} tickFormatter={shortAxis} />
+                <CartesianGrid strokeDasharray="3 6" stroke="#E2E8F0" vertical={false} />
+                <XAxis dataKey="date" tick={{ fontSize: 11, fill: "#64748B" }} axisLine={false} tickLine={false} />
+                <YAxis tick={{ fontSize: 11, fill: "#64748B" }} axisLine={false} tickLine={false} width={48} tickFormatter={shortAxis} />
                 <Tooltip formatter={(v) => fmtMoney(Number(v || 0), locale)} contentStyle={tooltipStyle} />
                 <Area type="monotone" dataKey="revenue" name={bn ? "ইনভয়েস বিক্রয়" : "Invoiced"} stroke="#0891B2" strokeWidth={2} fill="url(#shkRevGrad)" dot={false} />
                 <Area type="monotone" dataKey="collections" name={bn ? "গ্রাহক আদায়" : "Collected"} stroke="#15803D" strokeWidth={2} fill="url(#shkColGrad)" dot={false} />
@@ -454,7 +454,7 @@ export function TravelDashboardSection({
               </AreaChart>
             </ResponsiveContainer>
           </div>
-          <div className="mt-2 flex flex-wrap gap-3 text-[11px] font-semibold text-[#756F67]">
+          <div className="mt-2 flex flex-wrap gap-3 text-[11px] font-semibold text-[#64748B]">
             <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-full bg-[#0891B2]" /> {bn ? "ইনভয়েস বিক্রয়" : "Invoiced Revenue"}</span>
             <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-full bg-[#15803D]" /> {bn ? "নগদ/ব্যাংক আদায়" : "Collections"}</span>
             {data.canViewFinance ? (
@@ -519,11 +519,11 @@ export function TravelDashboardSection({
           <div className="h-44 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.charts.monthlyPassengerGrowth} margin={{ top: 6, right: 8, left: -16, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 6" stroke="#E9E1D5" vertical={false} />
-                <XAxis dataKey="month" tick={{ fontSize: 11, fill: "#756F67" }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 11, fill: "#756F67" }} axisLine={false} tickLine={false} />
+                <CartesianGrid strokeDasharray="3 6" stroke="#E2E8F0" vertical={false} />
+                <XAxis dataKey="month" tick={{ fontSize: 11, fill: "#64748B" }} axisLine={false} tickLine={false} />
+                <YAxis tick={{ fontSize: 11, fill: "#64748B" }} axisLine={false} tickLine={false} />
                 <Tooltip contentStyle={tooltipStyle} />
-                <Bar dataKey="count" name={bn ? "যাত্রী সংখ্যা" : "Passengers"} fill="#2563EB" radius={[6, 6, 2, 2]} barSize={28} />
+                <Bar dataKey="count" name={bn ? "যাত্রী সংখ্যা" : "Passengers"} fill="#0EA5E9" radius={[6, 6, 2, 2]} barSize={28} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -535,18 +535,18 @@ export function TravelDashboardSection({
           </div>
           <div className="space-y-3 text-xs">
             <div>
-              <p className="mb-1.5 font-bold text-[#30251B]">{bn ? "গ্রাহক ইনভয়েস স্ট্যাটাস" : "Customer Invoices"}</p>
+              <p className="mb-1.5 font-bold text-[#0F172A]">{bn ? "গ্রাহক ইনভয়েস স্ট্যাটাস" : "Customer Invoices"}</p>
               <div className="space-y-1.5">
                 {data.charts.customerPaymentStatus.map((row) => {
                   const pct = k.totalInvoicedAmount > 0 ? Math.round((row.total / k.totalInvoicedAmount) * 100) : 0;
-                  const clr = PAYMENT_STATUS_COLORS[row.status] || "#75634F";
+                  const clr = PAYMENT_STATUS_COLORS[row.status] || "#0284C7";
                   return (
                     <div key={row.status}>
                       <div className="flex justify-between font-semibold">
                         <span className="capitalize">{row.status} ({row.count})</span>
                         <span>{fmtMoney(row.total, locale)} ({pct}%)</span>
                       </div>
-                      <div className="mt-0.5 h-2 w-full overflow-hidden rounded-full bg-[#F5EFE5]">
+                      <div className="mt-0.5 h-2 w-full overflow-hidden rounded-full bg-[#F0F9FF]">
                         <div className="h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: clr }} />
                       </div>
                     </div>
@@ -556,8 +556,8 @@ export function TravelDashboardSection({
             </div>
 
             {data.canViewFinance && data.charts.vendorPaymentStatus.length > 0 ? (
-              <div className="border-t border-[#E9E1D5] pt-2.5">
-                <p className="mb-1.5 font-bold text-[#30251B]">{bn ? "ভেন্ডর বিল স্ট্যাটাস" : "Vendor Bills"}</p>
+              <div className="border-t border-[#E2E8F0] pt-2.5">
+                <p className="mb-1.5 font-bold text-[#0F172A]">{bn ? "ভেন্ডর বিল স্ট্যাটাস" : "Vendor Bills"}</p>
                 <div className="space-y-1.5">
                   {data.charts.vendorPaymentStatus.map((row) => {
                     const tot = k.vendorTotalCost || 0;
@@ -569,7 +569,7 @@ export function TravelDashboardSection({
                           <span className="capitalize">{row.status} ({row.count})</span>
                           <span>{fmtMoney(row.total, locale)} ({pct}%)</span>
                         </div>
-                        <div className="mt-0.5 h-2 w-full overflow-hidden rounded-full bg-[#F5EFE5]">
+                        <div className="mt-0.5 h-2 w-full overflow-hidden rounded-full bg-[#F0F9FF]">
                           <div className="h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: clr }} />
                         </div>
                       </div>
@@ -592,8 +592,8 @@ export function TravelDashboardSection({
             {taskLabels.map((tl) => {
               const c = data.widgets.pendingTasks[tl.key] || { pending: 0, inProgress: 0 };
               return (
-                <div key={tl.key} className="flex items-center justify-between rounded-lg border border-[#E9E1D5] bg-[#F8F7F4] px-2.5 py-2">
-                  <span className="flex items-center gap-2 font-bold text-[#30251B]">
+                <div key={tl.key} className="flex items-center justify-between rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-2">
+                  <span className="flex items-center gap-2 font-bold text-[#0F172A]">
                     <i className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: tl.color }} />
                     {bn ? tl.bn : tl.en}
                   </span>
@@ -622,15 +622,15 @@ export function TravelDashboardSection({
             {data.widgets.upcomingUmrahGroups.slice(0, 5).map((g) => {
               const pct = Math.min(100, Math.round((g.occupiedSeats / Math.max(1, g.paxLimit)) * 100));
               return (
-                <div key={g._id} className="rounded-lg border border-[#E9E1D5] p-2.5">
+                <div key={g._id} className="rounded-lg border border-[#E2E8F0] p-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-bold text-[#30251B]">{g.groupName}</span>
+                    <span className="truncate font-bold text-[#0F172A]">{g.groupName}</span>
                     <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
                       {g.occupiedSeats}/{g.paxLimit}
                     </span>
                   </div>
-                  <p className="mt-0.5 text-[11px] text-[#756F67]">{g.groupCode} · {g.travelMonth}</p>
-                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#F5EFE5]">
+                  <p className="mt-0.5 text-[11px] text-[#64748B]">{g.groupCode} · {g.travelMonth}</p>
+                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#F0F9FF]">
                     <div className="h-full rounded-full bg-[#059669]" style={{ width: `${pct}%` }} />
                   </div>
                 </div>
@@ -642,20 +642,20 @@ export function TravelDashboardSection({
         <div className="dash-panel">
           <div className="dash-panel-head">
             <h2 className="flex items-center gap-1.5">
-              <CalendarClock className="h-4 w-4 text-[#C99536]" />
+              <CalendarClock className="h-4 w-4 text-[#0EA5E9]" />
               {bn ? "আসন্ন ও বকেয়া হজ্জ কিস্তি" : "Upcoming & Overdue Hajj Installments"}
             </h2>
             <Link href="/travel/hajj" className="dash-link">{bn ? "হজ্জ ডেস্ক" : "Hajj Desk"}</Link>
           </div>
           <div className="space-y-2 text-xs">
             {data.widgets.upcomingHajjInstallments.slice(0, 5).map((inst) => (
-              <div key={`${inst.registrationId}-${inst.title}`} className="flex items-center justify-between gap-2 rounded-lg border border-[#E9E1D5] p-2.5">
+              <div key={`${inst.registrationId}-${inst.title}`} className="flex items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] p-2.5">
                 <div className="min-w-0">
-                  <p className="truncate font-bold text-[#30251B]">{inst.passengerName}</p>
-                  <p className="text-[11px] text-[#756F67]">{inst.title} · {String(inst.dueDate).slice(0, 10)}</p>
+                  <p className="truncate font-bold text-[#0F172A]">{inst.passengerName}</p>
+                  <p className="text-[11px] text-[#64748B]">{inst.title} · {String(inst.dueDate).slice(0, 10)}</p>
                 </div>
                 <div className="text-right">
-                  <p className="font-bold text-[#30251B]">{fmtMoney(inst.balance, locale)}</p>
+                  <p className="font-bold text-[#0F172A]">{fmtMoney(inst.balance, locale)}</p>
                   <span className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-bold ${inst.overdue ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800"}`}>
                     {inst.overdue ? (bn ? "মেয়াদোত্তীর্ণ" : "Overdue") : (bn ? "আসন্ন" : "Due Soon")}
                   </span>
@@ -668,7 +668,7 @@ export function TravelDashboardSection({
         <div className="dash-panel">
           <div className="dash-panel-head">
             <h2 className="flex items-center gap-1.5">
-              <Plane className="h-4 w-4 text-[#0891B2]" />
+              <Plane className="h-4 w-4 text-[#0EA5E9]" />
               {bn ? "ফ্লাইট ও টিকেট সূচি" : "Recent & Upcoming Flights"}
             </h2>
             <Link href="/travel/invoices?purposeCode=air_ticket" className="dash-link">{bn ? "টিকেট" : "Tickets"}</Link>
@@ -678,15 +678,15 @@ export function TravelDashboardSection({
               <Link
                 key={f.invoiceId}
                 href={`/travel/invoices/${f.invoiceId}`}
-                className="flex items-center justify-between gap-2 rounded-lg border border-[#E9E1D5] p-2.5 transition hover:border-[#C99536]"
+                className="flex items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] p-2.5 transition hover:border-[#0EA5E9]"
               >
                 <div className="min-w-0">
-                  <p className="truncate font-bold text-[#30251B]">{f.passengerName}</p>
-                  <p className="text-[11px] text-[#756F67]">{f.airline} · PNR: {f.pnr}</p>
+                  <p className="truncate font-bold text-[#0F172A]">{f.passengerName}</p>
+                  <p className="text-[11px] text-[#64748B]">{f.airline} · PNR: {f.pnr}</p>
                 </div>
                 <div className="text-right">
-                  <span className="rounded bg-cyan-50 px-2 py-0.5 text-[11px] font-bold text-cyan-800">{f.route}</span>
-                  <p className="mt-0.5 text-[11px] text-[#756F67]">{f.flightDate || "—"}</p>
+                  <span className="rounded bg-[#E0F2FE] px-2 py-0.5 text-[11px] font-bold text-[#0284C7]">{f.route}</span>
+                  <p className="mt-0.5 text-[11px] text-[#64748B]">{f.flightDate || "—"}</p>
                 </div>
               </Link>
             ))}

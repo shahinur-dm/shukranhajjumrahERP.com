@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { ensureTravelDefaults, recordTravelAudit } from "@/lib/travel/defaults";
 import { passportExpiryStatus, resolveAgeCategory } from "@/lib/travel/money";
+import { extractOptionalPassportPayload } from "@/lib/travel/passport-ocr/payload";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import {
   Passenger,
@@ -113,6 +114,9 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
   if (body.originalPassportStatus) existing.originalPassportStatus = body.originalPassportStatus;
   existing.clientType = clientType;
   existing.agentId = clientType === "agent" ? body.agentId : undefined;
+  const optionalUpdates = extractOptionalPassportPayload(body, { partial: true });
+  Object.assign(existing, optionalUpdates);
+
   if (body.notes !== undefined) existing.notes = String(body.notes).trim();
   existing.updatedBy = session.id as never;
   await existing.save();

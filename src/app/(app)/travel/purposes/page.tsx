@@ -229,25 +229,25 @@ export default function WorkPurposesPage() {
                 <tr key={r._id}>
                   <td>
                     <div className="flex items-center gap-1.5">
-                      <span className="font-bold text-[#30251B]">{r.name}</span>
+                      <span className="font-bold text-[#0F172A]">{r.name}</span>
                       {r.isSystem ? (
-                        <span className="inline-flex items-center gap-0.5 rounded bg-[#F5EFE5] border border-[#E5C58B] px-1.5 py-0.5 text-[0.65rem] font-bold text-[#8C6318]">
+                        <span className="inline-flex items-center gap-0.5 rounded bg-[#F0F9FF] border border-[#38BDF8] px-1.5 py-0.5 text-[0.65rem] font-bold text-[#0284C7]">
                           <Lock className="h-2.5 w-2.5" /> DEFAULT
                         </span>
                       ) : null}
                     </div>
-                    {r.description ? <p className="text-xs text-[#756F67]">{r.description}</p> : null}
+                    {r.description ? <p className="text-xs text-[#64748B]">{r.description}</p> : null}
                   </td>
                   <td className="font-mono text-xs">{r.code}</td>
                   <td className="capitalize">{r.category}</td>
                   <td>
                     <div className="flex flex-wrap gap-1">
                       {(r.formFields || []).slice(0, 4).map((f) => (
-                        <span key={f.key} className="rounded bg-[#F8F7F4] border border-[#E9E1D5] px-1.5 py-0.5 text-[0.68rem] font-semibold">
+                        <span key={f.key} className="rounded bg-[#F8FAFC] border border-[#E2E8F0] px-1.5 py-0.5 text-[0.68rem] font-semibold">
                           {f.label}
                         </span>
                       ))}
-                      {(r.formFields || []).length > 4 ? <span className="text-xs text-[#756F67]">+{r.formFields.length - 4}</span> : null}
+                      {(r.formFields || []).length > 4 ? <span className="text-xs text-[#64748B]">+{r.formFields.length - 4}</span> : null}
                     </div>
                   </td>
                   <td className="gp-money">{r.usageCount}</td>
@@ -294,8 +294,8 @@ export default function WorkPurposesPage() {
 
       <div className="grid gap-4 lg:grid-cols-2">
         <form onSubmit={saveAgeSettings} className="dash-panel space-y-3">
-          <h2 className="font-bold text-[#30251B]">Configurable Age Category Policy (Module 1)</h2>
-          <p className="text-xs text-[#756F67]">
+          <h2 className="font-bold text-[#0F172A]">Configurable Age Category Policy (Module 1)</h2>
+          <p className="text-xs text-[#64748B]">
             Admin-configurable age boundaries for Passenger Adult / Child / Infant automatic categorization.
           </p>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -314,10 +314,10 @@ export default function WorkPurposesPage() {
 
         <div className="dash-panel space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="font-bold text-[#30251B] flex items-center gap-2"><Cpu className="h-4 w-4 text-[#C99536]" /> ZKTeco Device Integration Adapter</h2>
+            <h2 className="font-bold text-[#0F172A] flex items-center gap-2"><Cpu className="h-4 w-4 text-[#0EA5E9]" /> ZKTeco Device Integration Adapter</h2>
             <TravelStatusBadge status={zk?.configured ? "in_progress" : "pending"} label={zk?.hardwareSyncState || "Pending Hardware"} />
           </div>
-          <p className="text-xs text-[#756F67]">
+          <p className="text-xs text-[#64748B]">
             {zk?.protocolNotes || "Isolated from HR & Payroll. Real device sync remains pending until hardware credentials and LAN reachability are verified."}
           </p>
           <div className="grid gap-2 sm:grid-cols-3">
@@ -349,9 +349,9 @@ export default function WorkPurposesPage() {
             <Field label="Description"><input className="gp-input" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
           </div>
 
-          <div className="rounded-xl border border-[#E9E1D5] bg-[#F8F7F4] p-3 space-y-2">
+          <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-2">
             <div className="flex items-center justify-between">
-              <b className="text-xs uppercase text-[#30251B]">Dynamic Service Fields (No Code Change Needed)</b>
+              <b className="text-xs uppercase text-[#0F172A]">Dynamic Service Fields (No Code Change Needed)</b>
               <button
                 type="button"
                 className="gp-btn gp-btn-ghost text-xs"

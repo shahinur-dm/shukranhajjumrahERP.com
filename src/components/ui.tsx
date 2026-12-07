@@ -66,8 +66,8 @@ export function KpiCard({
       : tone === "danger"
         ? "bg-[var(--gp-danger)] text-white"
         : tone === "info"
-          ? "bg-[var(--gp-primary)] text-[var(--gp-secondary)]"
-          : "bg-[var(--gp-secondary)] text-[#E5C58B]";
+          ? "bg-[var(--gp-primary)] text-white"
+          : "bg-[var(--gp-secondary)] text-[#38BDF8]";
   const className = cn(
     "gp-card gp-kpi-card flex min-h-0 w-full flex-col text-left",
     compact ? "p-2.5 pl-3.5" : "p-3 pl-4",
@@ -216,7 +216,7 @@ export function Field({
   children,
   className,
 }: {
-  label: string;
+  label: React.ReactNode;
   children: React.ReactNode;
   className?: string;
 }) {

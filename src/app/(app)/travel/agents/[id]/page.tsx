@@ -83,7 +83,7 @@ export default function AgentStatementPage() {
     return () => clearTimeout(timer);
   }, [load]);
 
-  if (loading) return <div className="gp-desk p-6 text-sm text-[#756F67]">Loading agent ledger...</div>;
+  if (loading) return <div className="gp-desk p-6 text-sm text-[#64748B]">Loading agent ledger...</div>;
   if (!data) return <AlertBanner tone="error" message={error || "Agent not found"} />;
 
   return (
@@ -112,8 +112,8 @@ export default function AgentStatementPage() {
       </div>
 
       <div className="gp-kpi-grid">
-        <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-[#756F67]">Passengers</span><p className="gp-money mt-1 text-xl">{data.summary.totalPassengers}</p></div>
-        <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-[#756F67]">Total Billing</span><p className="gp-money mt-1 text-xl">{moneyTk(data.summary.totalBilling)}</p></div>
+        <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-[#64748B]">Passengers</span><p className="gp-money mt-1 text-xl">{data.summary.totalPassengers}</p></div>
+        <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-[#64748B]">Total Billing</span><p className="gp-money mt-1 text-xl">{moneyTk(data.summary.totalBilling)}</p></div>
         <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-emerald-700">Total Collected</span><p className="gp-money mt-1 text-xl text-emerald-700">{moneyTk(data.summary.totalCollected)}</p></div>
         <div className="gp-card p-3.5 border-l-4 border-l-rose-600">
           <span className="text-xs font-bold uppercase text-rose-700">
@@ -135,7 +135,7 @@ export default function AgentStatementPage() {
       </div>
 
       <div className="dash-panel space-y-2">
-        <h2 className="font-bold text-[#30251B]">Transaction Ledger Statement</h2>
+        <h2 className="font-bold text-[#0F172A]">Transaction Ledger Statement</h2>
         <div className="gp-table-wrap">
           <table className="gp-table">
             <thead>
@@ -143,7 +143,7 @@ export default function AgentStatementPage() {
             </thead>
             <tbody>
               {data.statement.length === 0 ? (
-                <tr><td colSpan={8} className="p-4 text-center text-xs text-[#756F67]">No ledger entries in this period.</td></tr>
+                <tr><td colSpan={8} className="p-4 text-center text-xs text-[#64748B]">No ledger entries in this period.</td></tr>
               ) : (
                 data.statement.map((row) => (
                   <tr key={row._id}>
@@ -164,7 +164,7 @@ export default function AgentStatementPage() {
       </div>
 
       <div className="dash-panel space-y-2">
-        <h2 className="font-bold text-[#30251B]">Agent Invoices ({data.invoices.length})</h2>
+        <h2 className="font-bold text-[#0F172A]">Agent Invoices ({data.invoices.length})</h2>
         <div className="gp-table-wrap">
           <table className="gp-table">
             <thead>
@@ -173,7 +173,7 @@ export default function AgentStatementPage() {
             <tbody>
               {data.invoices.map((inv) => (
                 <tr key={inv._id}>
-                  <td><Link href={`/travel/invoices/${inv._id}`} className="font-bold text-[#8C6318] hover:underline">{inv.invoiceNo}</Link></td>
+                  <td><Link href={`/travel/invoices/${inv._id}`} className="font-bold text-[#0284C7] hover:underline">{inv.invoiceNo}</Link></td>
                   <td>{inv.passengerId?.fullName || "—"}</td>
                   <td>{inv.purposeName}</td>
                   <td className="gp-money">{moneyTk(inv.totalAmount)}</td>

@@ -232,8 +232,8 @@ export default function HajjManagementPage() {
       {banner ? <AlertBanner tone={banner.tone} message={banner.message} onClose={() => setBanner(null)} /> : null}
 
       <div className="gp-kpi-grid">
-        <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-[#756F67]">Pilgrims Registered</span><p className="gp-money mt-1 text-xl">{regs.length}</p></div>
-        <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-[#756F67]">Total Package Billing</span><p className="gp-money mt-1 text-xl">{moneyTk(totalBilling)}</p></div>
+        <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-[#64748B]">Pilgrims Registered</span><p className="gp-money mt-1 text-xl">{regs.length}</p></div>
+        <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-[#64748B]">Total Package Billing</span><p className="gp-money mt-1 text-xl">{moneyTk(totalBilling)}</p></div>
         <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-emerald-700">Total Collected</span><p className="gp-money mt-1 text-xl text-emerald-700">{moneyTk(totalPaid)}</p></div>
         <div className="gp-card p-3.5 border-l-4 border-l-rose-600"><span className="text-xs font-bold uppercase text-rose-700">Remaining Balance</span><p className="gp-money mt-1 text-xl text-rose-700">{moneyTk(totalRemaining)}</p></div>
       </div>
@@ -279,19 +279,19 @@ export default function HajjManagementPage() {
               {regs.map((r) => (
                 <tr key={r._id}>
                   <td>
-                    <Link href={`/travel/passengers/${r.passengerId?._id}`} className="font-bold text-[#8C6318] hover:underline">
+                    <Link href={`/travel/passengers/${r.passengerId?._id}`} className="font-bold text-[#0284C7] hover:underline">
                       {r.passengerId?.fullName || "—"}
                     </Link>
-                    <p className="text-xs font-mono text-[#756F67]">{r.passengerId?.passportNumber}</p>
+                    <p className="text-xs font-mono text-[#64748B]">{r.passengerId?.passportNumber}</p>
                   </td>
                   <td>
                     <span className="font-semibold">{r.seasonId?.title}</span>
-                    {r.groupName ? <p className="text-xs text-[#756F67]">{r.groupName}</p> : null}
+                    {r.groupName ? <p className="text-xs text-[#64748B]">{r.groupName}</p> : null}
                   </td>
                   <td>
                     <span>{r.packageName}</span>
                     {r.invoiceId ? (
-                      <p className="text-xs"><Link href={`/travel/invoices/${r.invoiceId._id}`} className="text-[#8C6318] hover:underline">{r.invoiceId.invoiceNo}</Link></p>
+                      <p className="text-xs"><Link href={`/travel/invoices/${r.invoiceId._id}`} className="text-[#0284C7] hover:underline">{r.invoiceId.invoiceNo}</Link></p>
                     ) : null}
                   </td>
                   <td>
@@ -300,7 +300,7 @@ export default function HajjManagementPage() {
                         <div key={inst._id} className="flex items-center gap-1.5">
                           <span className="font-semibold">#{inst.installmentNo}</span>
                           <span>{moneyTk(inst.amountPaid)}/{moneyTk(inst.amountDue)}</span>
-                          <span className="text-[#756F67]">({fmtDate(inst.dueDate)})</span>
+                          <span className="text-[#64748B]">({fmtDate(inst.dueDate)})</span>
                           <TravelStatusBadge status={inst.status} />
                         </div>
                       ))}
@@ -390,7 +390,7 @@ export default function HajjManagementPage() {
       <Modal open={Boolean(payReg)} title={payReg ? `Hajj Installment Payment — ${payReg.passengerId?.fullName}` : ""} onClose={() => setPayReg(null)} compact>
         {payReg ? (
           <form onSubmit={submitInstallmentPay} className="space-y-3">
-            <p className="text-xs text-[#756F67]">Remaining Balance: <b>{moneyTk(payReg.remainingAmount)}</b></p>
+            <p className="text-xs text-[#64748B]">Remaining Balance: <b>{moneyTk(payReg.remainingAmount)}</b></p>
             <Field label="Amount (BDT) *"><input type="number" step="0.01" min="0.01" max={payReg.remainingAmount} required className="gp-input" value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} /></Field>
             <Field label="Method">
               <select className="gp-input" value={payForm.method} onChange={(e) => setPayForm({ ...payForm, method: e.target.value })}>

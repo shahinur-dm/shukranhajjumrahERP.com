@@ -59,7 +59,7 @@ export default function TravelInvoiceDetailPage() {
     return () => clearTimeout(timer);
   }, [load]);
 
-  if (loading) return <div className="gp-desk p-6 text-sm text-[#756F67]">Loading invoice...</div>;
+  if (loading) return <div className="gp-desk p-6 text-sm text-[#64748B]">Loading invoice...</div>;
   if (!inv) return <AlertBanner tone="error" message={error || "Invoice not found"} />;
 
   const detailEntries = Object.entries(inv.serviceDetails || {}).filter(
@@ -87,32 +87,32 @@ export default function TravelInvoiceDetailPage() {
         />
       </div>
 
-      <article className="mx-auto w-full max-w-4xl rounded-2xl border border-[#E9E1D5] bg-white p-6 md:p-8 shadow-sm print:max-w-none print:rounded-none print:border-0 print:shadow-none">
-        <header className="flex flex-wrap items-center justify-between gap-4 border-b-2 border-[#30251B] pb-4">
+      <article className="mx-auto w-full max-w-4xl rounded-2xl border border-[#E2E8F0] bg-white p-6 md:p-8 shadow-sm print:max-w-none print:rounded-none print:border-0 print:shadow-none">
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b-2 border-[#0F172A] pb-4">
           <div className="flex items-center gap-3">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={BRAND.logoPath} alt={BRAND.appName} className="h-14 w-auto object-contain" />
             <div>
-              <h2 className="text-xl font-extrabold text-[#30251B]">{BRAND.company}</h2>
-              <p className="text-xs font-semibold text-[#8C6318]">{BRAND.documentTagline}</p>
+              <h2 className="text-xl font-extrabold text-[#0F172A]">{BRAND.company}</h2>
+              <p className="text-xs font-semibold text-[#0284C7]">{BRAND.documentTagline}</p>
             </div>
           </div>
           <div className="text-right">
-            <p className="text-xs font-bold uppercase tracking-widest text-[#756F67]">{inv.purposeName} Invoice</p>
-            <p className="font-mono text-xl font-extrabold text-[#30251B]">{inv.invoiceNo}</p>
+            <p className="text-xs font-bold uppercase tracking-widest text-[#64748B]">{inv.purposeName} Invoice</p>
+            <p className="font-mono text-xl font-extrabold text-[#0F172A]">{inv.invoiceNo}</p>
             <TravelStatusBadge status={inv.paymentStatus} />
           </div>
         </header>
 
-        <div className="mt-5 grid gap-4 rounded-xl border border-[#E9E1D5] bg-[#F8F7F4] p-4 sm:grid-cols-2 text-sm">
+        <div className="mt-5 grid gap-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 sm:grid-cols-2 text-sm">
           <div>
-            <p className="text-xs font-bold uppercase text-[#756F67]">Passenger Details</p>
-            <p className="mt-1 font-bold text-[#30251B]">{inv.passengerId?.fullName || "—"}</p>
+            <p className="text-xs font-bold uppercase text-[#64748B]">Passenger Details</p>
+            <p className="mt-1 font-bold text-[#0F172A]">{inv.passengerId?.fullName || "—"}</p>
             <p>Passport: <b className="font-mono">{inv.passengerId?.passportNumber || "—"}</b> ({inv.passengerId?.paxCode})</p>
             <p>Mobile: {inv.passengerId?.mobile || "—"}</p>
           </div>
           <div className="sm:text-right">
-            <p className="text-xs font-bold uppercase text-[#756F67]">Billing & Dates</p>
+            <p className="text-xs font-bold uppercase text-[#64748B]">Billing & Dates</p>
             <p className="mt-1">
               Client:{" "}
               <b>{inv.clientType === "agent" && inv.agentId ? `${inv.agentId.name} (${inv.agentId.agentCode})` : inv.clientType.replace("_", "-").toUpperCase()}</b>
@@ -128,15 +128,15 @@ export default function TravelInvoiceDetailPage() {
 
         {detailEntries.length > 0 ? (
           <div className="mt-5">
-            <h3 className="mb-2 text-xs font-extrabold uppercase tracking-wider text-[#8C6318]">Service Specification</h3>
-            <table className="w-full border-collapse border border-[#E9E1D5] text-sm">
+            <h3 className="mb-2 text-xs font-extrabold uppercase tracking-wider text-[#0284C7]">Service Specification</h3>
+            <table className="w-full border-collapse border border-[#E2E8F0] text-sm">
               <tbody>
                 {detailEntries.map(([k, v]) => (
-                  <tr key={k} className="border-b border-[#E9E1D5]">
-                    <th className="w-48 bg-[#F5EFE5] px-3 py-2 text-left text-xs font-bold uppercase text-[#30251B]">
+                  <tr key={k} className="border-b border-[#E2E8F0]">
+                    <th className="w-48 bg-[#F0F9FF] px-3 py-2 text-left text-xs font-bold uppercase text-[#0F172A]">
                       {k.replace(/([A-Z])/g, " $1").replace(/_/g, " ")}
                     </th>
-                    <td className="px-3 py-2 text-[#30251B]">{String(v)}</td>
+                    <td className="px-3 py-2 text-[#0F172A]">{String(v)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -145,13 +145,13 @@ export default function TravelInvoiceDetailPage() {
         ) : null}
 
         <div className="mt-5 flex justify-end">
-          <div className="w-full max-w-xs space-y-1.5 rounded-xl border border-[#E9E1D5] bg-[#F5EFE5]/50 p-4 text-sm">
+          <div className="w-full max-w-xs space-y-1.5 rounded-xl border border-[#E2E8F0] bg-[#F0F9FF]/50 p-4 text-sm">
             <div className="flex justify-between"><span>Subtotal</span><b className="gp-money">{moneyTk(inv.subtotal)}</b></div>
             <div className="flex justify-between"><span>Discount</span><b className="gp-money">{moneyTk(inv.discount)}</b></div>
             <div className="flex justify-between"><span>Tax</span><b className="gp-money">{moneyTk(inv.tax)}</b></div>
-            <div className="flex justify-between border-t border-[#D3C7B6] pt-1.5 text-base font-extrabold"><span>Total</span><b className="gp-money">{moneyTk(inv.totalAmount)}</b></div>
+            <div className="flex justify-between border-t border-[#CBD5E1] pt-1.5 text-base font-extrabold"><span>Total</span><b className="gp-money">{moneyTk(inv.totalAmount)}</b></div>
             <div className="flex justify-between text-emerald-700"><span>Paid</span><b className="gp-money">{moneyTk(inv.paidAmount)}</b></div>
-            <div className={`flex justify-between border-t border-[#D3C7B6] pt-1.5 font-extrabold ${inv.isOverdue ? "text-rose-600" : "text-[#30251B]"}`}>
+            <div className={`flex justify-between border-t border-[#CBD5E1] pt-1.5 font-extrabold ${inv.isOverdue ? "text-rose-600" : "text-[#0F172A]"}`}>
               <span>Outstanding</span><b className="gp-money">{moneyTk(inv.outstandingAmount)}</b>
             </div>
           </div>
@@ -159,25 +159,25 @@ export default function TravelInvoiceDetailPage() {
 
         {inv.payments.length > 0 ? (
           <div className="mt-6">
-            <h3 className="mb-2 text-xs font-extrabold uppercase tracking-wider text-[#30251B]">Payment Allocations</h3>
-            <table className="w-full border-collapse border border-[#E9E1D5] text-xs">
+            <h3 className="mb-2 text-xs font-extrabold uppercase tracking-wider text-[#0F172A]">Payment Allocations</h3>
+            <table className="w-full border-collapse border border-[#E2E8F0] text-xs">
               <thead>
-                <tr className="bg-[#F5EFE5]">
-                  <th className="border border-[#E9E1D5] px-2.5 py-1.5 text-left">Receipt No</th>
-                  <th className="border border-[#E9E1D5] px-2.5 py-1.5 text-left">Date</th>
-                  <th className="border border-[#E9E1D5] px-2.5 py-1.5 text-left">Method</th>
-                  <th className="border border-[#E9E1D5] px-2.5 py-1.5 text-left">Bank / Ref</th>
-                  <th className="border border-[#E9E1D5] px-2.5 py-1.5 text-right">Amount</th>
+                <tr className="bg-[#F0F9FF]">
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left">Receipt No</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left">Date</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left">Method</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left">Bank / Ref</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-right">Amount</th>
                 </tr>
               </thead>
               <tbody>
                 {inv.payments.map((p) => (
                   <tr key={p._id}>
-                    <td className="border border-[#E9E1D5] px-2.5 py-1.5 font-mono font-bold">{p.receiptNo}</td>
-                    <td className="border border-[#E9E1D5] px-2.5 py-1.5">{fmtDate(p.paymentDate)}</td>
-                    <td className="border border-[#E9E1D5] px-2.5 py-1.5 uppercase">{p.method}</td>
-                    <td className="border border-[#E9E1D5] px-2.5 py-1.5">{[p.bankName, p.transactionRef].filter(Boolean).join(" / ") || "—"}</td>
-                    <td className="border border-[#E9E1D5] px-2.5 py-1.5 text-right gp-money">{moneyTk(p.amount)}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5 font-mono font-bold">{p.receiptNo}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5">{fmtDate(p.paymentDate)}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5 uppercase">{p.method}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5">{[p.bankName, p.transactionRef].filter(Boolean).join(" / ") || "—"}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5 text-right gp-money">{moneyTk(p.amount)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -185,9 +185,9 @@ export default function TravelInvoiceDetailPage() {
           </div>
         ) : null}
 
-        <footer className="mt-14 flex items-end justify-between text-xs text-[#30251B]">
-          <div className="w-44 border-t border-[#30251B] pt-1 text-center">Customer / Agent Signature</div>
-          <div className="w-44 border-t border-[#30251B] pt-1 text-center">Authorized Signature</div>
+        <footer className="mt-14 flex items-end justify-between text-xs text-[#0F172A]">
+          <div className="w-44 border-t border-[#0F172A] pt-1 text-center">Customer / Agent Signature</div>
+          <div className="w-44 border-t border-[#0F172A] pt-1 text-center">Authorized Signature</div>
         </footer>
       </article>
     </div>

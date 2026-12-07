@@ -25,6 +25,28 @@ type PaxDetail = {
   daysRemaining: number;
   hasPhoto: boolean;
   hasPassportCopy: boolean;
+  givenName?: string;
+  surname?: string;
+  placeOfBirth?: string;
+  fatherName?: string;
+  motherName?: string;
+  spouseName?: string;
+  personalNumber?: string;
+  nationalId?: string;
+  passportType?: string;
+  issuingCountry?: string;
+  issuingCountryCode?: string;
+  issuingAuthority?: string;
+  previousPassportNumber?: string;
+  email?: string;
+  extractionStatus?: string;
+  validationStatus?: string;
+  additionalPassportData?: {
+    key: string;
+    label: string;
+    value: string;
+    status?: string;
+  }[];
   clientType: string;
   agentId?: { _id: string; name: string; agentCode: string };
   notes?: string;
@@ -104,7 +126,7 @@ export default function PassengerDetailPage() {
     }
   }
 
-  if (loading) return <div className="gp-desk p-6 text-sm text-[#756F67]">Loading passenger profile...</div>;
+  if (loading) return <div className="gp-desk p-6 text-sm text-[#64748B]">Loading passenger profile...</div>;
   if (!data) return <AlertBanner tone="error" message={error || "Passenger not found"} />;
 
   return (
@@ -135,18 +157,25 @@ export default function PassengerDetailPage() {
 
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="dash-panel space-y-2 text-sm">
-          <h2 className="border-b border-[#E9E1D5] pb-2 font-bold text-[#30251B]">Passport & Personal Details</h2>
-          <p><span className="text-[#756F67]">Passport No:</span> <b className="font-mono">{data.passportNumber}</b></p>
-          <p><span className="text-[#756F67]">DOB / Category:</span> {fmtDate(data.dateOfBirth)} (<b className="capitalize">{data.ageCategory}</b>)</p>
-          <p><span className="text-[#756F67]">Issue / Expiry:</span> {fmtDate(data.passportIssueDate)} → {fmtDate(data.passportExpiryDate)}</p>
-          <p className="flex items-center gap-2"><span className="text-[#756F67]">Validity:</span> <TravelStatusBadge status={data.expiryStatus} label={`${data.daysRemaining} days`} /></p>
-          <p className="flex items-center gap-2"><span className="text-[#756F67]">Original Passport:</span> <TravelStatusBadge status={data.originalPassportStatus} /></p>
-          <p><span className="text-[#756F67]">Nationality / Gender:</span> {data.nationality} · {data.gender}</p>
-          <p><span className="text-[#756F67]">Address:</span> {data.address || "—"}</p>
+          <h2 className="border-b border-[#E2E8F0] pb-2 font-bold text-[#0F172A]">Passport & Personal Details</h2>
+          <p><span className="text-[#64748B]">Passport No:</span> <b className="font-mono">{data.passportNumber}</b></p>
+          <p><span className="text-[#64748B]">DOB / Category:</span> {fmtDate(data.dateOfBirth)} (<b className="capitalize">{data.ageCategory}</b>)</p>
+          <p><span className="text-[#64748B]">Issue / Expiry:</span> {fmtDate(data.passportIssueDate)} → {fmtDate(data.passportExpiryDate)}</p>
+          <p className="flex items-center gap-2"><span className="text-[#64748B]">Validity:</span> <TravelStatusBadge status={data.expiryStatus} label={`${data.daysRemaining} days`} /></p>
+          <p className="flex items-center gap-2"><span className="text-[#64748B]">Original Passport:</span> <TravelStatusBadge status={data.originalPassportStatus} /></p>
+          <p><span className="text-[#475569]">Nationality / Gender:</span> {data.nationality} · {data.gender}</p>
+          {data.placeOfBirth ? <p><span className="text-[#475569]">Place of Birth:</span> {data.placeOfBirth}</p> : null}
+          {data.nationalId ? <p><span className="text-[#475569]">National ID / NID:</span> <b className="font-mono">{data.nationalId}</b></p> : null}
+          {data.personalNumber ? <p><span className="text-[#475569]">Personal No:</span> <b className="font-mono">{data.personalNumber}</b></p> : null}
+          {data.fatherName ? <p><span className="text-[#475569]">Father&apos;s Name:</span> {data.fatherName}</p> : null}
+          {data.motherName ? <p><span className="text-[#475569]">Mother&apos;s Name:</span> {data.motherName}</p> : null}
+          {data.spouseName ? <p><span className="text-[#475569]">Spouse Name:</span> {data.spouseName}</p> : null}
+          {data.issuingAuthority ? <p><span className="text-[#475569]">Issuing Authority:</span> {data.issuingAuthority}</p> : null}
+          <p><span className="text-[#475569]">Address:</span> {data.address || "—"}</p>
           <p>
-            <span className="text-[#756F67]">Client Source:</span>{" "}
+            <span className="text-[#64748B]">Client Source:</span>{" "}
             {data.clientType === "agent" && data.agentId ? (
-              <Link href={`/travel/agents/${data.agentId._id}`} className="font-bold text-[#8C6318] hover:underline">
+              <Link href={`/travel/agents/${data.agentId._id}`} className="font-bold text-[#0284C7] hover:underline">
                 {data.agentId.name} ({data.agentId.agentCode})
               </Link>
             ) : (
@@ -154,7 +183,7 @@ export default function PassengerDetailPage() {
             )}
           </p>
 
-          <div className="pt-2 border-t border-[#E9E1D5] flex flex-wrap gap-2 no-print">
+          <div className="pt-2 border-t border-[#E2E8F0] flex flex-wrap gap-2 no-print">
             {data.hasPhoto ? (
               <>
                 <button type="button" className="gp-btn gp-btn-ghost text-xs" onClick={() => void viewDoc("photo")}>
@@ -165,7 +194,7 @@ export default function PassengerDetailPage() {
                 </a>
               </>
             ) : (
-              <span className="text-xs text-[#756F67]">No photo uploaded</span>
+              <span className="text-xs text-[#64748B]">No photo uploaded</span>
             )}
             {data.hasPassportCopy ? (
               <>
@@ -177,54 +206,69 @@ export default function PassengerDetailPage() {
                 </a>
               </>
             ) : (
-              <span className="text-xs text-[#756F67]">No passport copy uploaded</span>
+              <span className="text-xs text-[#64748B]">No passport copy uploaded</span>
             )}
           </div>
         </div>
 
         <div className="dash-panel lg:col-span-2 space-y-3">
-          <h2 className="border-b border-[#E9E1D5] pb-2 font-bold text-[#30251B]">Independent 5-Stage Processing Status</h2>
+          <h2 className="border-b border-[#E2E8F0] pb-2 font-bold text-[#0F172A]">Independent 5-Stage Processing Status</h2>
           <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
             {data.tasks.map((t) => (
-              <div key={t._id} className="rounded-xl border border-[#E9E1D5] bg-[#F8F7F4] p-3">
+              <div key={t._id} className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
                 <div className="flex items-center justify-between">
-                  <b className="uppercase text-xs tracking-wider text-[#30251B]">{t.taskType}</b>
+                  <b className="uppercase text-xs tracking-wider text-[#0F172A]">{t.taskType}</b>
                   <TravelStatusBadge status={t.status} />
                 </div>
-                <p className="mt-1.5 text-xs text-[#756F67]">Staff: {t.assignedStaffName || "Unassigned"}</p>
-                <p className="text-xs text-[#756F67]">Date: {fmtDate(t.processingDate || t.completionDate)}</p>
-                {t.notes ? <p className="mt-1 text-xs text-[#30251B]">{t.notes}</p> : null}
+                <p className="mt-1.5 text-xs text-[#475569]">Staff: {t.assignedStaffName || "Unassigned"}</p>
+                <p className="text-xs text-[#475569]">Date: {fmtDate(t.processingDate || t.completionDate)}</p>
+                {t.notes ? <p className="mt-1 text-xs text-[#0F172A]">{t.notes}</p> : null}
                 {t.history?.length ? (
-                  <p className="mt-1.5 text-[0.68rem] text-[#756F67] border-t border-[#E9E1D5] pt-1">
+                  <p className="mt-1.5 text-[0.68rem] text-[#475569] border-t border-[#E2E8F0] pt-1">
                     Last: {t.history[t.history.length - 1].toStatus} by {t.history[t.history.length - 1].changedByName}
                   </p>
                 ) : null}
               </div>
             ))}
           </div>
+          {data.additionalPassportData && data.additionalPassportData.length > 0 ? (
+            <div className="mt-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#0284C7] mb-2">
+                Additional Passport Information
+              </h3>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+                {data.additionalPassportData.map((item, idx) => (
+                  <div key={`${item.key}-${idx}`} className="rounded border border-[#E2E8F0] bg-white px-2.5 py-1.5">
+                    <span className="block text-[10px] font-semibold uppercase text-[#64748B]">{item.label}</span>
+                    <span className="font-semibold text-[#0F172A] break-words">{item.value}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
         </div>
       </div>
 
       {previewDoc ? (
         <div className="dash-panel space-y-2 no-print">
           <div className="flex items-center justify-between">
-            <h3 className="font-bold text-[#30251B]">{previewDoc.title}</h3>
+            <h3 className="font-bold text-[#0F172A]">{previewDoc.title}</h3>
             <button type="button" className="gp-btn gp-btn-ghost text-xs" onClick={() => setPreviewDoc(null)}>Close Preview</button>
           </div>
           {previewDoc.mime === "application/pdf" ? (
-            <iframe src={previewDoc.dataUrl} className="h-[460px] w-full rounded border border-[#E9E1D5]" title={previewDoc.title} />
+            <iframe src={previewDoc.dataUrl} className="h-[460px] w-full rounded border border-[#E2E8F0]" title={previewDoc.title} />
           ) : (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={previewDoc.dataUrl} alt={previewDoc.title} className="max-h-96 rounded border border-[#E9E1D5] object-contain" />
+            <img src={previewDoc.dataUrl} alt={previewDoc.title} className="max-h-96 rounded border border-[#E2E8F0] object-contain" />
           )}
         </div>
       ) : null}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="dash-panel space-y-2">
-          <h2 className="font-bold text-[#30251B]">Invoices ({data.invoices.length})</h2>
+          <h2 className="font-bold text-[#0F172A]">Invoices ({data.invoices.length})</h2>
           {data.invoices.length === 0 ? (
-            <p className="text-xs text-[#756F67]">No invoices yet.</p>
+            <p className="text-xs text-[#64748B]">No invoices yet.</p>
           ) : (
             <div className="gp-table-wrap">
               <table className="gp-table">
@@ -234,7 +278,7 @@ export default function PassengerDetailPage() {
                 <tbody>
                   {data.invoices.map((inv) => (
                     <tr key={inv._id}>
-                      <td><Link href={`/travel/invoices/${inv._id}`} className="font-bold text-[#8C6318] hover:underline">{inv.invoiceNo}</Link></td>
+                      <td><Link href={`/travel/invoices/${inv._id}`} className="font-bold text-[#0284C7] hover:underline">{inv.invoiceNo}</Link></td>
                       <td>{inv.purposeName}</td>
                       <td className="gp-money">{moneyTk(inv.totalAmount)}</td>
                       <td className="gp-money">{moneyTk(inv.paidAmount)}</td>
@@ -249,9 +293,9 @@ export default function PassengerDetailPage() {
         </div>
 
         <div className="dash-panel space-y-2">
-          <h2 className="font-bold text-[#30251B]">Vendor Costs ({data.vendorBills.length})</h2>
+          <h2 className="font-bold text-[#0F172A]">Vendor Costs ({data.vendorBills.length})</h2>
           {data.vendorBills.length === 0 ? (
-            <p className="text-xs text-[#756F67]">No vendor bills linked.</p>
+            <p className="text-xs text-[#64748B]">No vendor bills linked.</p>
           ) : (
             <div className="gp-table-wrap">
               <table className="gp-table">

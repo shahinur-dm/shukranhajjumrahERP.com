@@ -151,7 +151,7 @@ export default function LoginPage() {
         <div className="erp-login-brand">
           <BrandLogo
             variant="full"
-            className="h-12 w-44 rounded-xl border border-[#E5C58B]/50 bg-white px-3 py-1.5 shadow-md"
+            className="h-12 w-44 rounded-xl border border-[#38BDF8]/40 bg-white px-3 py-1.5 shadow-md"
           />
           <div>
             <p className="text-[1rem] font-extrabold leading-tight">{bn ? BRAND.appNameBn : BRAND.appName}</p>

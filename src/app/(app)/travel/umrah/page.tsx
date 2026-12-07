@@ -225,18 +225,18 @@ export default function UmrahGroupsPage() {
               {groups.map((g) => (
                 <tr key={g._id}>
                   <td>
-                    <button type="button" onClick={() => void openGroupDetail(g._id)} className="font-bold text-[#8C6318] hover:underline text-left cursor-pointer">
+                    <button type="button" onClick={() => void openGroupDetail(g._id)} className="font-bold text-[#0284C7] hover:underline text-left cursor-pointer">
                       {g.groupName}
                     </button>
-                    <p className="text-xs font-mono text-[#756F67]">{g.groupCode}</p>
+                    <p className="text-xs font-mono text-[#64748B]">{g.groupCode}</p>
                   </td>
                   <td>
                     <span className="font-semibold">{g.travelMonth}</span>
-                    <p className="text-xs text-[#756F67]">{fmtDate(g.departureDate)} → {fmtDate(g.returnDate)}</p>
+                    <p className="text-xs text-[#64748B]">{fmtDate(g.departureDate)} → {fmtDate(g.returnDate)}</p>
                   </td>
                   <td>
                     <span>{g.packageName}</span>
-                    <p className="gp-money text-xs text-[#8C6318]">{moneyTk(g.packagePrice)} / pax</p>
+                    <p className="gp-money text-xs text-[#0284C7]">{moneyTk(g.packagePrice)} / pax</p>
                   </td>
                   <td>
                     <span className="gp-money">{g.occupiedSeats} / {g.paxLimit}</span>
@@ -262,12 +262,12 @@ export default function UmrahGroupsPage() {
 
       {selectedGroup ? (
         <div className="dash-panel space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E9E1D5] pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-3">
             <div>
-              <h2 className="text-lg font-extrabold text-[#30251B]">
+              <h2 className="text-lg font-extrabold text-[#0F172A]">
                 {selectedGroup.group.groupName} ({selectedGroup.group.groupCode})
               </h2>
-              <p className="text-xs text-[#756F67]">
+              <p className="text-xs text-[#64748B]">
                 Package: {selectedGroup.group.packageName} · Occupied: <b>{selectedGroup.summary.occupiedSeats}/{selectedGroup.group.paxLimit}</b> · Available: <b>{selectedGroup.summary.availableSeats}</b>
               </p>
             </div>
@@ -280,13 +280,13 @@ export default function UmrahGroupsPage() {
           </div>
 
           <div className="gp-kpi-grid">
-            <div className="gp-card p-3"><span className="text-xs font-bold uppercase text-[#756F67]">Occupied / Available</span><p className="gp-money mt-1 text-lg">{selectedGroup.summary.occupiedSeats} / {selectedGroup.summary.availableSeats}</p></div>
-            <div className="gp-card p-3"><span className="text-xs font-bold uppercase text-[#756F67]">Group Billing</span><p className="gp-money mt-1 text-lg">{moneyTk(selectedGroup.summary.totalBilling)}</p></div>
+            <div className="gp-card p-3"><span className="text-xs font-bold uppercase text-[#64748B]">Occupied / Available</span><p className="gp-money mt-1 text-lg">{selectedGroup.summary.occupiedSeats} / {selectedGroup.summary.availableSeats}</p></div>
+            <div className="gp-card p-3"><span className="text-xs font-bold uppercase text-[#64748B]">Group Billing</span><p className="gp-money mt-1 text-lg">{moneyTk(selectedGroup.summary.totalBilling)}</p></div>
             <div className="gp-card p-3"><span className="text-xs font-bold uppercase text-emerald-700">Collected</span><p className="gp-money mt-1 text-lg text-emerald-700">{moneyTk(selectedGroup.summary.totalCollected)}</p></div>
             <div className="gp-card p-3 border-l-4 border-l-rose-600"><span className="text-xs font-bold uppercase text-rose-700">Outstanding</span><p className="gp-money mt-1 text-lg text-rose-700">{moneyTk(selectedGroup.summary.totalOutstanding)}</p></div>
           </div>
 
-          <form onSubmit={assignPassenger} className="rounded-xl border border-[#E9E1D5] bg-[#F8F7F4] p-3 grid gap-2 sm:grid-cols-4 sm:items-end no-print">
+          <form onSubmit={assignPassenger} className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 grid gap-2 sm:grid-cols-4 sm:items-end no-print">
             <Field label="Assign Existing Passenger *">
               <select className="gp-input" required value={assignForm.passengerId} onChange={(e) => setAssignForm({ ...assignForm, passengerId: e.target.value })}>
                 <option value="">-- Select Passenger --</option>
@@ -314,7 +314,7 @@ export default function UmrahGroupsPage() {
               </thead>
               <tbody>
                 {selectedGroup.members.length === 0 ? (
-                  <tr><td colSpan={10} className="p-4 text-center text-xs text-[#756F67]">No passengers assigned yet.</td></tr>
+                  <tr><td colSpan={10} className="p-4 text-center text-xs text-[#64748B]">No passengers assigned yet.</td></tr>
                 ) : (
                   selectedGroup.members.map((m, idx) => (
                     <tr key={m._id}>
@@ -324,7 +324,7 @@ export default function UmrahGroupsPage() {
                       <td>{m.packageSubOption || "Standard"}</td>
                       <td>
                         {m.invoiceId ? (
-                          <Link href={`/travel/invoices/${m.invoiceId._id}`} className="font-bold text-[#8C6318] hover:underline">
+                          <Link href={`/travel/invoices/${m.invoiceId._id}`} className="font-bold text-[#0284C7] hover:underline">
                             {m.invoiceId.invoiceNo}
                           </Link>
                         ) : "—"}

@@ -141,15 +141,15 @@ export default function TravelVendorsPage() {
       {banner ? <AlertBanner tone={banner.tone} message={banner.message} onClose={() => setBanner(null)} /> : null}
 
       <div className="gp-kpi-grid">
-        <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-[#756F67]">Total Vendors</span><p className="gp-money mt-1 text-xl">{rows.length}</p></div>
-        <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-[#756F67]">Total Vendor Bills</span><p className="gp-money mt-1 text-xl">{moneyTk(totalBilled)}</p></div>
+        <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-[#64748B]">Total Vendors</span><p className="gp-money mt-1 text-xl">{rows.length}</p></div>
+        <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-[#64748B]">Total Vendor Bills</span><p className="gp-money mt-1 text-xl">{moneyTk(totalBilled)}</p></div>
         <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-emerald-700">Total Paid</span><p className="gp-money mt-1 text-xl text-emerald-700">{moneyTk(totalPaid)}</p></div>
         <div className="gp-card p-3.5 border-l-4 border-l-rose-600"><span className="text-xs font-bold uppercase text-rose-700">Total Payable</span><p className="gp-money mt-1 text-xl text-rose-700">{moneyTk(totalPayable)}</p></div>
       </div>
 
       <div className="dash-panel grid gap-2 p-3 sm:grid-cols-3 no-print">
         <div className="relative sm:col-span-2">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#756F67]" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]" />
           <input className="gp-input gp-input-icon-left" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search vendor name, code, phone..." />
         </div>
         <select className="gp-input" value={category} onChange={(e) => setCategory(e.target.value)}>
@@ -183,21 +183,21 @@ export default function TravelVendorsPage() {
                 <tr key={r._id}>
                   <td>
                     <div className="flex items-center gap-1.5">
-                      <Link href={`/travel/vendors/${r._id}`} className="font-bold text-[#8C6318] hover:underline">
+                      <Link href={`/travel/vendors/${r._id}`} className="font-bold text-[#0284C7] hover:underline">
                         {r.name}
                       </Link>
                       {r.isSystem ? (
-                        <span className="inline-flex items-center gap-0.5 rounded bg-[#F5EFE5] border border-[#E5C58B] px-1.5 py-0.5 text-[0.65rem] font-bold text-[#8C6318]">
+                        <span className="inline-flex items-center gap-0.5 rounded bg-[#F0F9FF] border border-[#38BDF8] px-1.5 py-0.5 text-[0.65rem] font-bold text-[#0284C7]">
                           <Lock className="h-2.5 w-2.5" /> SYSTEM
                         </span>
                       ) : null}
                     </div>
-                    <p className="text-xs text-[#756F67] font-mono">{r.vendorCode}</p>
+                    <p className="text-xs text-[#64748B] font-mono">{r.vendorCode}</p>
                   </td>
                   <td className="capitalize">{r.category.replace("_", " ")}</td>
                   <td>
                     <span>{r.phone || "—"}</span>
-                    {r.contactPerson ? <p className="text-xs text-[#756F67]">{r.contactPerson}</p> : null}
+                    {r.contactPerson ? <p className="text-xs text-[#64748B]">{r.contactPerson}</p> : null}
                   </td>
                   <td className="gp-money">{r.billCount}</td>
                   <td className="gp-money">{moneyTk(r.totalBilled)}</td>

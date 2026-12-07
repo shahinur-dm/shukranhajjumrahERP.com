@@ -83,8 +83,8 @@ function axisTk(n: number) {
   return String(Math.round(v));
 }
 
-const EXPENSE_COLORS = ["#C99536", "#30251B", "#75634F", "#047857", "#B45309", "#8C6318", "#9F1239", "#A16207"];
-const STATUS_COLORS = ["#30251B", "#C99536", "#047857", "#75634F", "#B45309"];
+const EXPENSE_COLORS = ["#0EA5E9", "#0B0F19", "#0284C7", "#059669", "#D97706", "#7C3AED", "#DB2777", "#0F766E"];
+const STATUS_COLORS = ["#0B0F19", "#0EA5E9", "#059669", "#475569", "#D97706"];
 
 export default function DashboardPage() {
   const t = useTranslations();
@@ -245,15 +245,15 @@ export default function DashboardPage() {
               <AreaChart data={chartData} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
                 <defs>
                   <linearGradient id="salesTrendFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#C99536" stopOpacity={0.28} />
-                    <stop offset="100%" stopColor="#C99536" stopOpacity={0.02} />
+                    <stop offset="0%" stopColor="#0EA5E9" stopOpacity={0.28} />
+                    <stop offset="100%" stopColor="#0EA5E9" stopOpacity={0.02} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 6" stroke="#E9E1D5" vertical={false} />
-                <XAxis dataKey="date" tick={{ fontSize: 11, fill: "#756F67" }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 11, fill: "#756F67" }} axisLine={false} tickLine={false} width={44} tickFormatter={axisTk} />
+                <CartesianGrid strokeDasharray="3 6" stroke="#E2E8F0" vertical={false} />
+                <XAxis dataKey="date" tick={{ fontSize: 11, fill: "#64748B" }} axisLine={false} tickLine={false} />
+                <YAxis tick={{ fontSize: 11, fill: "#64748B" }} axisLine={false} tickLine={false} width={44} tickFormatter={axisTk} />
                 <Tooltip formatter={(v) => dashTk(Number(v || 0), locale)} contentStyle={tooltipStyle} />
-                <Area type="monotone" dataKey="total" stroke="#C99536" strokeWidth={2.5} fill="url(#salesTrendFill)" dot={false} />
+                <Area type="monotone" dataKey="total" stroke="#0EA5E9" strokeWidth={2.5} fill="url(#salesTrendFill)" dot={false} />
               </AreaChart>
             </ResponsiveContainer>
           </div>
@@ -312,10 +312,10 @@ export default function DashboardPage() {
           <div className="dash-chart">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={statusRows} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 6" stroke="#E9E1D5" vertical={false} />
-                <XAxis dataKey="_id" tick={{ fontSize: 11, fill: "#756F67" }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 11, fill: "#756F67" }} axisLine={false} tickLine={false} width={44} tickFormatter={axisTk} />
-                <Tooltip formatter={(v) => dashTk(Number(v || 0), locale)} cursor={{ fill: "#F5EFE5" }} contentStyle={tooltipStyle} />
+                <CartesianGrid strokeDasharray="3 6" stroke="#E2E8F0" vertical={false} />
+                <XAxis dataKey="_id" tick={{ fontSize: 11, fill: "#64748B" }} axisLine={false} tickLine={false} />
+                <YAxis tick={{ fontSize: 11, fill: "#64748B" }} axisLine={false} tickLine={false} width={44} tickFormatter={axisTk} />
+                <Tooltip formatter={(v) => dashTk(Number(v || 0), locale)} cursor={{ fill: "#F0F9FF" }} contentStyle={tooltipStyle} />
                 <Bar dataKey="total" radius={[5, 5, 2, 2]} barSize={26}>
                   {statusRows.map((_, index) => (
                     <Cell key={`st-${index}`} fill={STATUS_COLORS[index % STATUS_COLORS.length]} />
