@@ -1,9 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { recordTravelAudit } from "@/lib/travel/defaults";
-import { processUploadedPassport, SCANNER_MAX_FILE_BYTES } from "@/lib/travel/passport-ocr/processor";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { Passenger } from "@/models/travel";
+
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
+const SCANNER_MAX_FILE_BYTES = Number(
+  process.env.PASSPORT_SCAN_MAX_BYTES || 10 * 1024 * 1024,
+);
 
 // Simple sliding-window rate limiter per authenticated user (max 20 scans / 5 mins)
 const RATE_WINDOW_MS = 5 * 60 * 1000;
@@ -88,6 +94,7 @@ export async function POST(req: NextRequest) {
       rawBuf = Buffer.from(m[2], "base64");
     }
 
+    const { processUploadedPassport } = await import("@/lib/travel/passport-ocr/processor");
     const scan = await processUploadedPassport(rawBuf, fileName, claimedMime);
 
     await connectDB();
@@ -127,6 +134,8 @@ export async function POST(req: NextRequest) {
     });
 
     return NextResponse.json({
+      success: true,
+      message: "Passport scanned successfully.",
       data: {
         ...scan,
         duplicateMatch,
@@ -164,12 +173,25 @@ export async function POST(req: NextRequest) {
     };
     const mapped = statusMap[code];
     if (mapped) {
-      return NextResponse.json({ error: code, message: mapped.message }, { status: mapped.status });
+      return NextResponse.json(
+        {
+          success: false,
+          error: code,
+          errorDetail: { code, message: mapped.message },
+          message: mapped.message,
+        },
+        { status: mapped.status },
+      );
     }
+    console.error("[scan-passport] processing error:", code.slice(0, 120));
+    const fallbackMessage =
+      "Unable to read this passport clearly. Upload a clearer image or enter the details manually.";
     return NextResponse.json(
       {
+        success: false,
         error: "ocr_processing_error",
-        message: "Unable to read this passport clearly. Upload a clearer image or enter the details manually.",
+        errorDetail: { code: "PASSPORT_SCAN_FAILED", message: fallbackMessage },
+        message: fallbackMessage,
       },
       { status: 422 },
     );

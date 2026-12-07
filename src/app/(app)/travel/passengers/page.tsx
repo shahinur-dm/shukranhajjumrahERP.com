@@ -379,14 +379,13 @@ export default function TravelPassengersPage() {
 
   function clearScanFields() {
     setForm((prev) => ({
-      ...EMPTY_FORM,
-      _id: prev._id,
-      mobile: prev.mobile,
-      email: prev.email,
-      originalPassportStatus: prev.originalPassportStatus,
-      clientType: prev.clientType,
-      agentId: prev.agentId,
-      notes: prev.notes,
+      ...prev,
+      passportCopyDataUrl: "",
+      passportCopyMime: "",
+      passportCopyName: "",
+      extractionStatus: "none",
+      validationStatus: "not_checked",
+      extractionReviewMetadata: {},
     }));
     setFormError("");
   }

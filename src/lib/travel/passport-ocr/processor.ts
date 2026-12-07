@@ -1,8 +1,7 @@
+import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
-import sharp from "sharp";
-import { createWorker } from "tesseract.js";
 import { extractMrzCandidates, parseTd3Mrz, type ParsedMrz } from "./mrz";
 import {
   mergeAndCrossValidate,
@@ -11,7 +10,27 @@ import {
 } from "./fields";
 
 const require = createRequire(import.meta.url);
-const engData = require("@tesseract.js-data/eng") as { langPath: string };
+
+type SharpFactory = (typeof import("sharp"))["default"];
+let cachedSharp: SharpFactory | null | undefined;
+
+async function getSharpSafe(): Promise<SharpFactory | null> {
+  if (cachedSharp !== undefined) return cachedSharp;
+  try {
+    const mod = await import("sharp");
+    const fn = ((mod as unknown as { default?: SharpFactory }).default ??
+      (mod as unknown as SharpFactory)) as SharpFactory;
+    await fn({
+      create: { width: 2, height: 2, channels: 3, background: { r: 255, g: 255, b: 255 } },
+    })
+      .png()
+      .toBuffer();
+    cachedSharp = fn;
+  } catch {
+    cachedSharp = null;
+  }
+  return cachedSharp;
+}
 
 export const SCANNER_MAX_FILE_BYTES = Number(
   process.env.PASSPORT_SCAN_MAX_BYTES || 10 * 1024 * 1024,
@@ -71,9 +90,38 @@ export type PassportScanResponse = {
   warning?: string;
 };
 
+function resolveLangPath(): string {
+  try {
+    const engData = require("@tesseract.js-data/eng") as { langPath: string };
+    if (engData?.langPath && fs.existsSync(engData.langPath)) {
+      return engData.langPath;
+    }
+  } catch {
+    // fallback below
+  }
+  const cwdPath = path.resolve(process.cwd(), "node_modules/@tesseract.js-data/eng/4.0.0");
+  return fs.existsSync(cwdPath) ? cwdPath : "";
+}
+
+function resolveTesseractWorkerPath(): string | undefined {
+  const candidates = [
+    path.resolve(process.cwd(), "node_modules/tesseract.js/src/worker-script/node/index.js"),
+  ];
+  try {
+    candidates.push(require.resolve("tesseract.js/src/worker-script/node/index.js"));
+  } catch {
+    // ignore
+  }
+  return candidates.find((p) => fs.existsSync(p));
+}
+
 async function runTesseractOnBuffers(buffers: Buffer[]): Promise<{ text: string; confidence: number }> {
+  const { createWorker } = await import("tesseract.js");
+  const langPath = resolveLangPath();
+  const workerPath = resolveTesseractWorkerPath();
   const worker = await createWorker("eng", 1, {
-    langPath: engData.langPath,
+    ...(langPath ? { langPath } : {}),
+    ...(workerPath ? { workerPath } : {}),
     cacheMethod: "none",
   });
   try {
@@ -97,6 +145,112 @@ async function runTesseractOnBuffers(buffers: Buffer[]): Promise<{ text: string;
   }
 }
 
+async function preprocessWithCanvas(
+  inputBuf: Buffer,
+  rotateDeg = 0,
+): Promise<{
+  fullOcrBuf: Buffer;
+  mrzOcrBuf: Buffer;
+  previewBuf: Buffer;
+  portraitBuf: Buffer | null;
+  width: number;
+  height: number;
+}> {
+  const { createCanvas, loadImage } = await import("@napi-rs/canvas");
+  const img = await loadImage(inputBuf);
+  const swap = rotateDeg === 90 || rotateDeg === 270;
+  const width = swap ? img.height : img.width;
+  const height = swap ? img.width : img.height;
+
+  if (Math.max(width, height) < MIN_IMAGE_WIDTH || Math.min(width, height) < MIN_IMAGE_HEIGHT) {
+    throw new Error("image_too_small");
+  }
+  if (width > MAX_IMAGE_DIM || height > MAX_IMAGE_DIM) {
+    throw new Error("image_too_large_dimensions");
+  }
+
+  // Render oriented base image onto canvas
+  const baseCanvas = createCanvas(width, height);
+  const bctx = baseCanvas.getContext("2d");
+  bctx.fillStyle = "#FFFFFF";
+  bctx.fillRect(0, 0, width, height);
+  bctx.save();
+  bctx.translate(width / 2, height / 2);
+  bctx.rotate((rotateDeg * Math.PI) / 180);
+  bctx.drawImage(img, -img.width / 2, -img.height / 2);
+  bctx.restore();
+
+  const targetWidth = width < 1200 ? Math.min(1800, Math.round(width * 1.6)) : Math.min(2000, width);
+  const targetHeight = Math.max(1, Math.round((height * targetWidth) / width));
+
+  const ocrCanvas = createCanvas(targetWidth, targetHeight);
+  const octx = ocrCanvas.getContext("2d");
+  octx.drawImage(baseCanvas, 0, 0, targetWidth, targetHeight);
+
+  // Grayscale + contrast normalization for crisp OCR
+  const imgData = octx.getImageData(0, 0, targetWidth, targetHeight);
+  const px = imgData.data;
+  let minLum = 255;
+  let maxLum = 0;
+  for (let i = 0; i < px.length; i += 4) {
+    const lum = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+    if (lum < minLum) minLum = lum;
+    if (lum > maxLum) maxLum = lum;
+  }
+  const span = Math.max(1, maxLum - minLum);
+  for (let i = 0; i < px.length; i += 4) {
+    const lum = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+    const norm = Math.max(0, Math.min(255, Math.round(((lum - minLum) / span) * 255)));
+    px[i] = norm;
+    px[i + 1] = norm;
+    px[i + 2] = norm;
+  }
+  octx.putImageData(imgData, 0, 0);
+  const fullOcrBuf = ocrCanvas.toBuffer("image/png");
+
+  // Bottom 38% MRZ strip upscaled ~1.35x
+  const mrzTop = Math.max(0, Math.floor(targetHeight * 0.62));
+  const mrzH = Math.max(60, targetHeight - mrzTop);
+  const mrzOutW = Math.min(2400, Math.round(targetWidth * 1.35));
+  const mrzOutH = Math.max(60, Math.round((mrzH * mrzOutW) / targetWidth));
+  const mrzCanvas = createCanvas(mrzOutW, mrzOutH);
+  const mctx = mrzCanvas.getContext("2d");
+  mctx.drawImage(ocrCanvas, 0, mrzTop, targetWidth, mrzH, 0, 0, mrzOutW, mrzOutH);
+  const mrzOcrBuf = mrzCanvas.toBuffer("image/png");
+
+  // Compressed preview <1.35MB
+  const prevW = Math.min(1600, width);
+  const prevH = Math.max(1, Math.round((height * prevW) / width));
+  const prevCanvas = createCanvas(prevW, prevH);
+  prevCanvas.getContext("2d").drawImage(baseCanvas, 0, 0, prevW, prevH);
+  let previewBuf = prevCanvas.toBuffer("image/jpeg", 84);
+  if (previewBuf.length > 1_350_000) {
+    const smW = Math.min(1200, width);
+    const smH = Math.max(1, Math.round((height * smW) / width));
+    const smCanvas = createCanvas(smW, smH);
+    smCanvas.getContext("2d").drawImage(baseCanvas, 0, 0, smW, smH);
+    previewBuf = smCanvas.toBuffer("image/jpeg", 72);
+  }
+
+  // Portrait crop (4%-31% x, 18%-70% y)
+  let portraitBuf: Buffer | null = null;
+  try {
+    const pxX = Math.max(0, Math.round(width * 0.04));
+    const pxY = Math.max(0, Math.round(height * 0.18));
+    const pw = Math.max(60, Math.min(width - pxX, Math.round(width * 0.27)));
+    const ph = Math.max(80, Math.min(height - pxY, Math.round(height * 0.52)));
+    if (pw >= 60 && ph >= 80) {
+      const portCanvas = createCanvas(320, 400);
+      portCanvas.getContext("2d").drawImage(baseCanvas, pxX, pxY, pw, ph, 0, 0, 320, 400);
+      portraitBuf = portCanvas.toBuffer("image/jpeg", 88);
+    }
+  } catch {
+    portraitBuf = null;
+  }
+
+  return { fullOcrBuf, mrzOcrBuf, previewBuf, portraitBuf, width, height };
+}
+
 async function preprocessForOcr(inputBuf: Buffer, rotateDeg = 0): Promise<{
   fullOcrBuf: Buffer;
   mrzOcrBuf: Buffer;
@@ -105,15 +259,20 @@ async function preprocessForOcr(inputBuf: Buffer, rotateDeg = 0): Promise<{
   width: number;
   height: number;
 }> {
+  const sharpFn = await getSharpSafe();
+  if (!sharpFn) {
+    return preprocessWithCanvas(inputBuf, rotateDeg);
+  }
+
   // Always orient via EXIF first, then apply optional manual rotation angle
-  let base = sharp(inputBuf, { failOn: "error" }).rotate();
+  let base = sharpFn(inputBuf, { failOn: "error" }).rotate();
   if (rotateDeg !== 0) {
     base = base.rotate(rotateDeg);
   }
 
   // Normalize max working width for crisp readable OCR without excessive CPU
   const orientedBuf = await base.png().toBuffer();
-  const meta = await sharp(orientedBuf).metadata();
+  const meta = await sharpFn(orientedBuf).metadata();
   const width = meta.width || 0;
   const height = meta.height || 0;
 
@@ -125,7 +284,7 @@ async function preprocessForOcr(inputBuf: Buffer, rotateDeg = 0): Promise<{
   }
 
   const targetWidth = width < 1200 ? Math.min(1800, Math.round(width * 1.6)) : Math.min(2000, width);
-  const fullOcrBuf = await sharp(orientedBuf)
+  const fullOcrBuf = await sharpFn(orientedBuf)
     .resize({ width: targetWidth, withoutEnlargement: false })
     .grayscale()
     .normalize()
@@ -134,12 +293,12 @@ async function preprocessForOcr(inputBuf: Buffer, rotateDeg = 0): Promise<{
     .toBuffer();
 
   // Extract bottom ~38% strip containing the ICAO MRZ zone and sharpen contrast
-  const fullMeta = await sharp(fullOcrBuf).metadata();
+  const fullMeta = await sharpFn(fullOcrBuf).metadata();
   const fw = fullMeta.width || targetWidth;
   const fh = fullMeta.height || Math.round(height * (targetWidth / width));
   const mrzTop = Math.max(0, Math.floor(fh * 0.62));
   const mrzHeight = Math.max(60, fh - mrzTop);
-  const mrzOcrBuf = await sharp(fullOcrBuf)
+  const mrzOcrBuf = await sharpFn(fullOcrBuf)
     .extract({ left: 0, top: mrzTop, width: fw, height: mrzHeight })
     .resize({ width: Math.min(2400, Math.round(fw * 1.35)) })
     .normalize()
@@ -148,12 +307,12 @@ async function preprocessForOcr(inputBuf: Buffer, rotateDeg = 0): Promise<{
     .toBuffer();
 
   // Compressed preview (<1.4MB) safe for MongoDB storage & UI display while retaining readability
-  let previewBuf = await sharp(orientedBuf)
+  let previewBuf = await sharpFn(orientedBuf)
     .resize({ width: Math.min(1600, width), withoutEnlargement: true })
     .jpeg({ quality: 84, mozjpeg: true })
     .toBuffer();
   if (previewBuf.length > 1_350_000) {
-    previewBuf = await sharp(orientedBuf)
+    previewBuf = await sharpFn(orientedBuf)
       .resize({ width: 1200, withoutEnlargement: true })
       .jpeg({ quality: 72 })
       .toBuffer();
@@ -167,7 +326,7 @@ async function preprocessForOcr(inputBuf: Buffer, rotateDeg = 0): Promise<{
     const pw = Math.max(60, Math.min(width - px, Math.round(width * 0.27)));
     const ph = Math.max(80, Math.min(height - py, Math.round(height * 0.52)));
     if (pw >= 60 && ph >= 80) {
-      portraitBuf = await sharp(orientedBuf)
+      portraitBuf = await sharpFn(orientedBuf)
         .extract({ left: px, top: py, width: pw, height: ph })
         .resize({ width: 320, height: 400, fit: "inside" })
         .jpeg({ quality: 88 })

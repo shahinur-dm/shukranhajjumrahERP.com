@@ -129,7 +129,130 @@ interface Props {
 }
 
 const MAX_CLIENT_BYTES = 10 * 1024 * 1024;
+const SERVER_SAFE_IMAGE_BYTES = 3_200_000;
 const ALLOWED_EXT_RE = /\.(jpe?g|png|webp|pdf)$/i;
+
+async function preparePassportFileForUpload(file: File): Promise<File> {
+  const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+  if (isPdf || file.size <= SERVER_SAFE_IMAGE_BYTES) {
+    return file;
+  }
+
+  // Resize large 3.2MB-10MB smartphone photos in-browser so serverless payload stays < 4.5MB while keeping crisp OCR resolution
+  try {
+    const imgUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("image_load_failed"));
+        el.src = imgUrl;
+      });
+      const maxSide = 2400;
+      const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+      const w = Math.max(200, Math.round((img.width || maxSide) * scale));
+      const h = Math.max(140, Math.round((img.height || maxSide) * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return file;
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, "image/jpeg", 0.9),
+      );
+      if (!blob || blob.size >= file.size) return file;
+      const baseName = file.name.replace(/\.[^.]+$/, "") || "passport";
+      return new File([blob], `${baseName}.jpg`, { type: "image/jpeg" });
+    } finally {
+      URL.revokeObjectURL(imgUrl);
+    }
+  } catch {
+    return file;
+  }
+}
+
+async function parseScanApiResponse(
+  res: Response,
+  fallbackError: string,
+): Promise<{
+  ok: boolean;
+  message?: string;
+  data?: ScanPassportPayload;
+}> {
+  const contentType = (res.headers.get("content-type") || "").toLowerCase();
+  const rawText = await res.text();
+  const trimmed = rawText.trimStart();
+  const looksHtml = trimmed.startsWith("<") || /^<!doctype/i.test(trimmed);
+
+  if (looksHtml || (!contentType.includes("application/json") && !trimmed.startsWith("{"))) {
+    if (res.status === 401 || res.status === 403) {
+      return { ok: false, message: "Your session has expired. Please log in again." };
+    }
+    if (res.status === 413) {
+      return {
+        ok: false,
+        message: "The uploaded file exceeds the server upload limit (4.5MB). Please upload a smaller image or PDF.",
+      };
+    }
+    if (res.status === 502 || res.status === 503 || res.status === 504) {
+      return {
+        ok: false,
+        message: "Passport scanning service timed out or is temporarily unavailable. Please retry.",
+      };
+    }
+    return {
+      ok: false,
+      message: `Passport scanning service returned an unexpected server response (HTTP ${res.status}). Please retry.`,
+    };
+  }
+
+  let parsed: Record<string, unknown> | null = null;
+  try {
+    const val = JSON.parse(rawText);
+    if (val && typeof val === "object" && !Array.isArray(val)) {
+      parsed = val as Record<string, unknown>;
+    }
+  } catch {
+    return { ok: false, message: fallbackError };
+  }
+
+  if (!parsed) {
+    return { ok: false, message: fallbackError };
+  }
+
+  const errObj =
+    parsed.error && typeof parsed.error === "object"
+      ? (parsed.error as Record<string, unknown>)
+      : null;
+  const errDetail =
+    parsed.errorDetail && typeof parsed.errorDetail === "object"
+      ? (parsed.errorDetail as Record<string, unknown>)
+      : null;
+  const msg = String(
+    parsed.message ||
+      errDetail?.message ||
+      errObj?.message ||
+      (typeof parsed.error === "string" ? parsed.error : "") ||
+      fallbackError,
+  );
+
+  if (!res.ok || parsed.success === false) {
+    if (res.status === 401) {
+      return { ok: false, message: "Your session has expired. Please log in again." };
+    }
+    return { ok: false, message: msg };
+  }
+
+  const payload = parsed.data as ScanPassportPayload | undefined;
+  if (!payload || !payload.selected || !payload.selected.result) {
+    return { ok: false, message: fallbackError };
+  }
+
+  return { ok: true, data: payload };
+}
 
 export default function PassportScannerSection({
   hasExistingManualInputs,
@@ -189,16 +312,24 @@ export default function PassportScannerSection({
     setCropAdjustOpen(false);
     setStage("uploading");
 
+    let timedOut = false;
     const stageTimer1 = setTimeout(() => {
       if (scanSeqRef.current === mySeq) setStage((prev) => (prev === "uploading" ? "converting" : prev));
     }, 350);
     const stageTimer2 = setTimeout(() => {
       if (scanSeqRef.current === mySeq) setStage((prev) => (prev === "converting" ? "reading" : prev));
-    }, 850);
+    }, 900);
+    const timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 55_000);
 
     try {
+      const uploadFile = await preparePassportFileForUpload(file);
+      if (scanSeqRef.current !== mySeq) return;
+
       const fd = new FormData();
-      fd.append("file", file);
+      fd.append("file", uploadFile);
 
       const res = await fetch("/api/travel/passengers/scan-passport", {
         method: "POST",
@@ -208,18 +339,19 @@ export default function PassportScannerSection({
 
       clearTimeout(stageTimer1);
       clearTimeout(stageTimer2);
+      clearTimeout(timeoutTimer);
 
       // Guard against stale async scans if user cleared or uploaded another file
       if (scanSeqRef.current !== mySeq) return;
 
-      const json = await res.json();
-      if (!res.ok) {
+      const parsed = await parseScanApiResponse(res, t("errorGeneric"));
+      if (!parsed.ok || !parsed.data) {
         setStage("error");
-        setErrorText(json.message || json.error || t("errorGeneric"));
+        setErrorText(parsed.message || t("errorGeneric"));
         return;
       }
 
-      const payload = json.data as ScanPassportPayload;
+      const payload = parsed.data;
       setScanData(payload);
       setSelectedCandidateIdx(0);
       setStage("done");
@@ -236,7 +368,14 @@ export default function PassportScannerSection({
     } catch (err) {
       clearTimeout(stageTimer1);
       clearTimeout(stageTimer2);
-      if (controller.signal.aborted || scanSeqRef.current !== mySeq) return;
+      clearTimeout(timeoutTimer);
+      if (scanSeqRef.current !== mySeq) return;
+      if (timedOut) {
+        setStage("error");
+        setErrorText("Passport processing timed out. Please retry with a clearer or smaller file.");
+        return;
+      }
+      if (controller.signal.aborted) return;
       setStage("error");
       setErrorText(err instanceof Error ? err.message : t("errorGeneric"));
     }
@@ -394,6 +533,7 @@ export default function PassportScannerSection({
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
+          e.currentTarget.value = "";
           if (f) void processFile(f);
         }}
       />
@@ -405,6 +545,7 @@ export default function PassportScannerSection({
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
+          e.currentTarget.value = "";
           if (f) void processFile(f);
         }}
       />
@@ -514,10 +655,22 @@ export default function PassportScannerSection({
                 </span>
               </div>
             </div>
-            <span className="inline-flex items-center gap-1 font-mono text-[11px] opacity-80">
-              <FileText className="h-3 w-3" />
-              {scanData.fileName} ({scanData.pageCount}p)
-            </span>
+            <div className="flex items-center gap-2">
+              {lastFile ? (
+                <button
+                  type="button"
+                  onClick={() => void processFile(lastFile)}
+                  className="inline-flex items-center gap-1 rounded bg-white px-2 py-0.5 text-[11px] font-bold text-[#0F172A] border border-[#CBD5E1] hover:border-[#0EA5E9] cursor-pointer"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  {t("retryScan")}
+                </button>
+              ) : null}
+              <span className="inline-flex items-center gap-1 font-mono text-[11px] opacity-80">
+                <FileText className="h-3 w-3" />
+                {scanData.fileName} ({scanData.pageCount}p)
+              </span>
+            </div>
           </div>
 
           {scanData.warning ? (
