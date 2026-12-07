@@ -126,20 +126,20 @@ function clampRect(r: PixelRect, maxW: number, maxH: number): PixelRect {
 }
 
 /**
- * Find the bright paper bounding box from raw RGB pixel buffer (if colored/dark margin surrounds passport).
+ * Strip uniform white/light scanner borders (e.g. A4 PDF margins surrounding a photographed passport)
+ * before locating the passport booklet itself.
  */
-export function detectBrightPaperBounds(
+export function trimOuterScannerMargin(
   rgba: Uint8Array | Uint8ClampedArray,
   width: number,
   height: number,
 ): PixelRect {
-  // Compute brightness projection along rows and cols (sampling step=4 for speed)
-  const step = Math.max(2, Math.floor(Math.min(width, height) / 350));
-  const rowScores = new Float64Array(Math.ceil(height / step));
-  const colScores = new Float64Array(Math.ceil(width / step));
+  const step = Math.max(2, Math.floor(Math.min(width, height) / 300));
+  const rowInk = new Float64Array(Math.ceil(height / step));
+  const colInk = new Float64Array(Math.ceil(width / step));
 
   for (let y = 0; y < height; y += step) {
-    let brightCount = 0;
+    let ink = 0;
     let total = 0;
     const ry = Math.floor(y / step);
     for (let x = 0; x < width; x += step) {
@@ -147,18 +147,16 @@ export function detectBrightPaperBounds(
       const r = rgba[idx] || 0;
       const g = rgba[idx + 1] || 0;
       const b = rgba[idx + 2] || 0;
-      const maxC = Math.max(r, g, b);
-      const minC = Math.min(r, g, b);
       const lum = (r + g + b) / 3;
-      const sat = maxC - minC;
-      // Paper tends to be light (lum >= 120) with moderate/low saturation (sat <= 65)
-      if (lum >= 118 && sat <= 72) {
-        brightCount += 1;
-        colScores[Math.floor(x / step)] += 1;
+      const sat = Math.max(r, g, b) - Math.min(r, g, b);
+      // Ink / colored booklet / non-pure-white paper (pure scanner/A4 background is ~252-255)
+      if (lum < 248 || sat > 14) {
+        ink += 1;
+        colInk[Math.floor(x / step)] += 1;
       }
       total += 1;
     }
-    rowScores[ry] = total > 0 ? brightCount / total : 0;
+    rowInk[ry] = total > 0 ? ink / total : 0;
   }
 
   const colDenom = Math.max(1, Math.ceil(height / step));
@@ -167,27 +165,123 @@ export function detectBrightPaperBounds(
   let yMin = 0;
   let yMax = height - 1;
 
-  for (let i = 0; i < colScores.length; i++) {
-    if (colScores[i]! / colDenom > 0.16) {
+  for (let i = 0; i < colInk.length; i++) {
+    if (colInk[i]! / colDenom > 0.015) {
       xMin = i * step;
       break;
     }
   }
-  for (let i = colScores.length - 1; i >= 0; i--) {
-    if (colScores[i]! / colDenom > 0.16) {
+  for (let i = colInk.length - 1; i >= 0; i--) {
+    if (colInk[i]! / colDenom > 0.015) {
       xMax = Math.min(width - 1, (i + 1) * step);
+      break;
+    }
+  }
+  for (let i = 0; i < rowInk.length; i++) {
+    if (rowInk[i]! > 0.015) {
+      yMin = i * step;
+      break;
+    }
+  }
+  for (let i = rowInk.length - 1; i >= 0; i--) {
+    if (rowInk[i]! > 0.015) {
+      yMax = Math.min(height - 1, (i + 1) * step);
+      break;
+    }
+  }
+
+  const pad = Math.max(14, Math.round(Math.min(width, height) * 0.025));
+  const paddedLeft = Math.max(0, xMin - pad);
+  const paddedTop = Math.max(0, yMin - pad);
+  const paddedRight = Math.min(width - 1, xMax + pad);
+  const paddedBottom = Math.min(height - 1, yMax + pad);
+
+  const rect = clampRect(
+    {
+      left: paddedLeft,
+      top: paddedTop,
+      width: paddedRight - paddedLeft,
+      height: paddedBottom - paddedTop,
+    },
+    width,
+    height,
+  );
+  // Only apply if trimming removed a meaningful outer border while preserving main subject (>= 25% area)
+  if (rect.width * rect.height < width * height * 0.25) {
+    return { left: 0, top: 0, width, height };
+  }
+  return rect;
+}
+
+/**
+ * Find the bright paper bounding box from raw RGB pixel buffer (handles both white A4 borders & dark borders).
+ */
+export function detectBrightPaperBounds(
+  rgba: Uint8Array | Uint8ClampedArray,
+  width: number,
+  height: number,
+): PixelRect {
+  // First strip any outer white A4 scanner/PDF border around the subject
+  const outer = trimOuterScannerMargin(rgba, width, height);
+
+  // Compute brightness projection inside outer bounds along rows and cols (sampling step for speed)
+  const step = Math.max(2, Math.floor(Math.min(outer.width, outer.height) / 300));
+  const rowCount = Math.ceil(outer.height / step);
+  const colCount = Math.ceil(outer.width / step);
+  const rowScores = new Float64Array(rowCount);
+  const colScores = new Float64Array(colCount);
+
+  for (let ry = 0; ry < rowCount; ry++) {
+    const y = outer.top + ry * step;
+    if (y >= height) break;
+    let brightCount = 0;
+    let total = 0;
+    for (let cx = 0; cx < colCount; cx++) {
+      const x = outer.left + cx * step;
+      if (x >= width) break;
+      const idx = (y * width + x) * 4;
+      const r = rgba[idx] || 0;
+      const g = rgba[idx + 1] || 0;
+      const b = rgba[idx + 2] || 0;
+      const maxC = Math.max(r, g, b);
+      const minC = Math.min(r, g, b);
+      const lum = (r + g + b) / 3;
+      const sat = maxC - minC;
+      if (lum >= 112 && sat <= 78) {
+        brightCount += 1;
+        colScores[cx] += 1;
+      }
+      total += 1;
+    }
+    rowScores[ry] = total > 0 ? brightCount / total : 0;
+  }
+
+  let xMin = outer.left;
+  let xMax = outer.left + outer.width - 1;
+  let yMin = outer.top;
+  let yMax = outer.top + outer.height - 1;
+
+  for (let i = 0; i < colScores.length; i++) {
+    if (colScores[i]! / Math.max(1, rowCount) > 0.16) {
+      xMin = outer.left + i * step;
+      break;
+    }
+  }
+  for (let i = colScores.length - 1; i >= 0; i--) {
+    if (colScores[i]! / Math.max(1, rowCount) > 0.16) {
+      xMax = Math.min(outer.left + outer.width - 1, outer.left + (i + 1) * step);
       break;
     }
   }
   for (let i = 0; i < rowScores.length; i++) {
     if (rowScores[i]! > 0.24) {
-      yMin = i * step;
+      yMin = outer.top + i * step;
       break;
     }
   }
   for (let i = rowScores.length - 1; i >= 0; i--) {
     if (rowScores[i]! > 0.24) {
-      yMax = Math.min(height - 1, (i + 1) * step);
+      yMax = Math.min(outer.top + outer.height - 1, outer.top + (i + 1) * step);
       break;
     }
   }
@@ -202,9 +296,9 @@ export function detectBrightPaperBounds(
     width,
     height,
   );
-  // Sanity guard: if detected paper < 35% of canvas area, return full frame
-  if (rect.width * rect.height < width * height * 0.35) {
-    return { left: 0, top: 0, width, height };
+  // Sanity guard: if detected paper < 35% of outer bounds, fall back to outer subject bounds
+  if (rect.width * rect.height < outer.width * outer.height * 0.35) {
+    return outer;
   }
   return rect;
 }
@@ -283,14 +377,16 @@ export function segmentPassportLayout(opts: {
       avgPersonalY < paperRect.top + paperRect.height * 0.45);
   const looksStackedDualByGeometry =
     paperAspect >= 1.05 &&
-    (hasTopPersonalKeywords || (maxMrzY1 - paperRect.top) > paperRect.width * 0.85);
+    (hasTopPersonalKeywords ||
+      (maxMrzY1 - paperRect.top) > paperRect.width * 0.85 ||
+      paperAspect >= 1.15);
 
   if (looksStackedDualByGeometry) {
     // Estimate standard TD3 bio-page height from booklet width (~0.70-0.75 * paperWidth)
     const estimatedBioH = Math.round(paperRect.width * 0.72);
     const bioBottom = Math.min(
-      height,
-      Math.round(Math.max(maxMrzY1 + estimatedBioH * 0.06, paperRect.top + paperRect.height * 0.96)),
+      paperRect.top + paperRect.height,
+      Math.round(Math.max(maxMrzY1 + estimatedBioH * 0.06, paperRect.top + paperRect.height * 0.97)),
     );
     let bioTop = Math.max(paperRect.top + Math.round(paperRect.height * 0.36), bioBottom - estimatedBioH);
 
@@ -342,12 +438,13 @@ export function segmentPassportLayout(opts: {
       height,
     );
 
+    // Tighter face portrait inside BD/ICAO bio page (excludes left booklet cover edge & bottom watermark/label)
     const portraitRect = clampRect(
       {
-        left: bioPageRect.left + Math.round(bioPageRect.width * 0.045),
-        top: bioPageRect.top + Math.round(bioPageRect.height * 0.21),
-        width: Math.round(bioPageRect.width * 0.275),
-        height: Math.round(bioPageRect.height * 0.51),
+        left: bioPageRect.left + Math.round(bioPageRect.width * 0.055),
+        top: bioPageRect.top + Math.round(bioPageRect.height * 0.22),
+        width: Math.round(bioPageRect.width * 0.245),
+        height: Math.round(bioPageRect.height * 0.46),
       },
       width,
       height,
@@ -521,4 +618,72 @@ export function assessPortraitCandidatePlausibility(
   const plausible = stdDev >= 18 && (featureRatio >= 0.06 || avgColorSpread >= 10);
   const score = Math.round(stdDev * 0.6 + avgColorSpread * 1.2 + featureRatio * 100);
   return { plausible, score };
+}
+
+/**
+ * Trim dark table/cover edge strips from left/right/bottom of an extracted portrait crop
+ * without clipping face/shoulders.
+ */
+export function trimPortraitBorders(
+  rect: PixelRect,
+  rgba: Uint8Array | Uint8ClampedArray,
+  w: number,
+  h: number,
+): PixelRect {
+  if (w < 40 || h < 50) return rect;
+
+  const isEdgeDarkOrFrame = (lum: number, sat: number) => lum < 52 || (sat > 45 && lum < 115);
+
+  let trimL = 0;
+  let trimR = 0;
+  let trimB = 0;
+  const maxTrimX = Math.floor(w * 0.22);
+  const maxTrimB = Math.floor(h * 0.16);
+
+  for (let x = 0; x < maxTrimX; x++) {
+    let dark = 0;
+    for (let y = Math.floor(h * 0.15); y < Math.floor(h * 0.85); y += 2) {
+      const idx = (y * w + x) * 4;
+      const r = rgba[idx] || 0;
+      const g = rgba[idx + 1] || 0;
+      const b = rgba[idx + 2] || 0;
+      if (isEdgeDarkOrFrame((r + g + b) / 3, Math.max(r, g, b) - Math.min(r, g, b))) dark++;
+    }
+    if (dark / Math.max(1, (h * 0.7) / 2) > 0.65) trimL = x + 1;
+    else break;
+  }
+
+  for (let x = w - 1; x >= w - maxTrimX; x--) {
+    let dark = 0;
+    for (let y = Math.floor(h * 0.15); y < Math.floor(h * 0.85); y += 2) {
+      const idx = (y * w + x) * 4;
+      const r = rgba[idx] || 0;
+      const g = rgba[idx + 1] || 0;
+      const b = rgba[idx + 2] || 0;
+      if (isEdgeDarkOrFrame((r + g + b) / 3, Math.max(r, g, b) - Math.min(r, g, b))) dark++;
+    }
+    if (dark / Math.max(1, (h * 0.7) / 2) > 0.65) trimR = w - x;
+    else break;
+  }
+
+  // Trim bottom crisp uniform passport-label strip (high whiteness with small text/watermark at very bottom)
+  for (let y = h - 1; y >= h - maxTrimB; y--) {
+    let whiteCount = 0;
+    for (let x = Math.floor(w * 0.15); x < Math.floor(w * 0.85); x += 2) {
+      const idx = (y * w + x) * 4;
+      const lum = ((rgba[idx] || 0) + (rgba[idx + 1] || 0) + (rgba[idx + 2] || 0)) / 3;
+      if (lum > 188) whiteCount++;
+    }
+    if (whiteCount / Math.max(1, (w * 0.7) / 2) > 0.82) trimB = h - y;
+    else break;
+  }
+
+  const sx = rect.width / w;
+  const sy = rect.height / h;
+  return {
+    left: rect.left + Math.round(trimL * sx),
+    top: rect.top,
+    width: Math.max(30, rect.width - Math.round((trimL + trimR) * sx)),
+    height: Math.max(40, rect.height - Math.round(trimB * sy)),
+  };
 }

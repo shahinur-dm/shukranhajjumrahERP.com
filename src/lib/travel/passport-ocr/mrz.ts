@@ -247,6 +247,40 @@ const COUNTRY_ALPHA3: Record<string, { country: string; nationality: string }> =
   ZWE: { country: "Zimbabwe", nationality: "Zimbabwean" },
 };
 
+const ISO_LETTER_CANDIDATES: Record<string, string[]> = {
+  "0": ["D", "O", "Q"],
+  "1": ["I", "L"],
+  "2": ["Z"],
+  "3": ["B", "E"],
+  "4": ["A"],
+  "5": ["S"],
+  "6": ["G", "C"],
+  "8": ["B"],
+  "9": ["G"],
+};
+
+export function fuzzyMatchIsoCountryCode(rawCode: string): string {
+  const clean = String(rawCode || "").toUpperCase().replace(/[^A-Z0-9<]/g, "").slice(0, 3);
+  if (clean.length !== 3) return "";
+  if (COUNTRY_ALPHA3[clean]) return clean;
+
+  // Only attempt OCR digit-to-letter substitutions when input contains at least one digit (never remap valid wrong 3-letter words like HAC)
+  if (!/\d/.test(clean)) return "";
+
+  const perChar: string[][] = clean.split("").map((ch) =>
+    /[A-Z<]/.test(ch) ? [ch] : ISO_LETTER_CANDIDATES[ch] || [ch],
+  );
+  for (const a of perChar[0]!) {
+    for (const b of perChar[1]!) {
+      for (const c of perChar[2]!) {
+        const cand = `${a}${b}${c}`;
+        if (COUNTRY_ALPHA3[cand]) return cand;
+      }
+    }
+  }
+  return "";
+}
+
 export function isValidIsoCountryCode(code: string): boolean {
   const c = String(code || "").toUpperCase().replace(/[^A-Z<]/g, "").slice(0, 3);
   return Boolean(COUNTRY_ALPHA3[c]);
@@ -258,10 +292,15 @@ export function mapIsoCountryCode(code: string): {
   country: string;
   nationality: string;
 } {
-  const c = String(code || "").toUpperCase().replace(/[^A-Z<]/g, "").slice(0, 3);
-  const found = COUNTRY_ALPHA3[c];
-  if (found) {
-    return { valid: true, code: c, country: found.country, nationality: found.nationality };
+  const rawUpper = String(code || "").toUpperCase().replace(/[^A-Z0-9<]/g, "").slice(0, 3);
+  const direct = COUNTRY_ALPHA3[rawUpper];
+  if (direct) {
+    return { valid: true, code: rawUpper, country: direct.country, nationality: direct.nationality };
+  }
+  const fuzzy = fuzzyMatchIsoCountryCode(rawUpper);
+  if (fuzzy && COUNTRY_ALPHA3[fuzzy]) {
+    const found = COUNTRY_ALPHA3[fuzzy]!;
+    return { valid: true, code: fuzzy, country: found.country, nationality: found.nationality };
   }
   return { valid: false, code: "", country: "", nationality: "" };
 }
@@ -381,57 +420,96 @@ export function extractMrzCandidates(rawText: string): Array<[string, string]> {
   const lines = rawText
     .split(/\r?\n/)
     .map(cleanMrzLine)
-    .filter((l) => l.length >= 30);
+    .filter((l) => l.length >= 22);
 
+  // Locate YYMMDD + chk + sex([A-Z0-9<] handles noisy M/F glyphs) + YYMMDD + chk
+  const DOB_EXP_ANCHOR = /[0-9OILSBZG]{6}[0-9OILSBZG][A-Z0-9<][0-9OILSBZG]{6}[0-9OILSBZG]/;
   const pairs: Array<[string, string]> = [];
+  const pairedLine2Indices = new Set<number>();
+
+  const alignLine2 = (raw2: string): { aligned: string; matched: boolean } => {
+    const m = raw2.match(DOB_EXP_ANCHOR);
+    if (!m || typeof m.index !== "number") return { aligned: raw2, matched: false };
+    let aligned = raw2;
+    if (m.index > 13 && m.index <= 21) {
+      aligned = raw2.slice(m.index - 13);
+    } else if (m.index >= 10 && m.index < 13) {
+      aligned = "<".repeat(13 - m.index) + raw2;
+    }
+    return { aligned, matched: aligned.length >= 30 };
+  };
+
   for (let i = 0; i < lines.length - 1; i++) {
     const raw1 = lines[i]!;
     const raw2 = lines[i + 1]!;
+    const { aligned: l2Aligned, matched: looksLikeLine2 } = alignLine2(raw2);
+    if (!looksLikeLine2) continue;
 
-    // Align Line 1 if leading hologram/perforation glyph leaked before 'P<'
+    // Align Line 1: standard 'P<ISO...', noisy 'P[KL<]ISO...', or dropped leading 'P' -> '<ISO...'
+    let l1Aligned = raw1;
     const pIdx = raw1.search(/P[<A-Z][A-Z0-9]{3}[A-Z<]{3,}/);
-    const l1Aligned = pIdx > 0 && pIdx <= 6 ? raw1.slice(pIdx) : raw1;
-
-    // Align Line 2 if leading perforation glyphs pushed pos 0 rightwards (locate YYMMDD+chk+MFX<+YYMMDD+chk)
-    const dobAnchorMatch = raw2.match(/[0-9OILSBZG]{6}[0-9OILSBZG][MFX<][0-9OILSBZG]{6}[0-9OILSBZG]/);
-    let l2Aligned = raw2;
-    if (
-      dobAnchorMatch &&
-      typeof dobAnchorMatch.index === "number" &&
-      dobAnchorMatch.index > 13 &&
-      dobAnchorMatch.index <= 20
+    if (pIdx > 0 && pIdx <= 6) {
+      l1Aligned = raw1.slice(pIdx);
+    } else if (/^<[A-Z0-9]{3}[A-Z<]{5,}/.test(raw1)) {
+      l1Aligned = `P${raw1}`;
+    } else if (
+      !/^P/.test(raw1) &&
+      raw1.includes("<<") &&
+      fuzzyMatchIsoCountryCode(raw1.slice(0, 3))
     ) {
-      l2Aligned = raw2.slice(dobAnchorMatch.index - 13);
+      l1Aligned = `P<${raw1}`;
+    } else {
+      // Check if an ISO country code starts at position 1..3 inside Line 1 (corrupted leading 'P<')
+      const isoPos2 = l2Aligned.slice(10, 13);
+      const l2Nat = fuzzyMatchIsoCountryCode(isoPos2) || (COUNTRY_ALPHA3[isoPos2] ? isoPos2 : "");
+      if (l2Nat && raw1.includes("<<")) {
+        const hitIdx = raw1.indexOf(l2Nat);
+        if (hitIdx >= 0 && hitIdx <= 4) {
+          l1Aligned = `P<${raw1.slice(hitIdx)}`;
+        }
+      }
     }
 
     const looksLikeLine1 =
-      /^P[<A-Z][A-Z0-9]{3}[A-Z0-9<]{5,}/.test(l1Aligned) &&
-      (l1Aligned.includes("<<") || l1Aligned.length >= 34);
-    const looksLikeLine2 = l2Aligned.length >= 34 && Boolean(dobAnchorMatch);
+      l1Aligned.length >= 24 &&
+      (/^[A-Z<][<A-Z][A-Z0-9]{3}[A-Z0-9<]{5,}/.test(l1Aligned) ||
+        (l1Aligned.includes("<<") && l1Aligned.replace(/[^A-Z<]/g, "").length >= 22));
 
-    if (looksLikeLine1 && looksLikeLine2) {
+    if (looksLikeLine1) {
       pairs.push([padOrTrim44(normalizeFillerTail(l1Aligned)), padOrTrim44(l2Aligned)]);
+      pairedLine2Indices.add(i + 1);
     }
   }
+
+  // Standalone Line 2 recovery: NEVER discard valid Passport/DOB/Expiry/Country solely because Line 1 missed
+  for (let i = 0; i < lines.length; i++) {
+    if (pairedLine2Indices.has(i)) continue;
+    const { aligned: l2Aligned, matched } = alignLine2(lines[i]!);
+    if (matched) {
+      pairs.push(["", padOrTrim44(l2Aligned)]);
+    }
+  }
+
   return pairs;
 }
 
 export function parseTd3Mrz(line1Input: string, line2Input: string): ParsedMrz {
-  const l1 = padOrTrim44(normalizeFillerTail(cleanMrzLine(line1Input)));
+  const hasLine1 = cleanMrzLine(line1Input).length >= 16;
+  const l1 = hasLine1 ? padOrTrim44(normalizeFillerTail(cleanMrzLine(line1Input))) : "<".repeat(44);
   const l2 = padOrTrim44(cleanMrzLine(line2Input));
 
-  const passportTypeRaw = l1.slice(0, 2).replace(/<+$/g, "");
+  const passportTypeRaw = hasLine1 ? l1.slice(0, 2).replace(/<+$/g, "") : "P";
   const passportType = /^[A-Z]{1,2}$/.test(passportTypeRaw) ? passportTypeRaw : "P";
 
   // Position 2..5: Issuing country code (only accept valid ISO-3166 alpha-3 codes)
-  const rawIssuingCode = fixAlphaOnly(l1.slice(2, 5)).replace(/[^A-Z<]/g, "");
-  const issuingInfo = mapIsoCountryCode(rawIssuingCode);
+  const rawIssuingSlice = hasLine1 ? l1.slice(2, 5) : "";
+  const issuingInfo = mapIsoCountryCode(rawIssuingSlice);
 
-  const nameSection = l1.slice(5, 44);
+  const nameSection = hasLine1 ? l1.slice(5, 44) : "";
   const trimmedNameSection = nameSection.replace(/<+$/, "");
-  // Require internal '<<' separator (before trailing padding) if separating surname & givenName
+  // Normalize chevron misreads ('<K<', '<K<K', '<L<', '<L<L') to ICAO '<<' before splitting surname & givenName
   const normalizedNameSection = trimmedNameSection.includes("<<")
-    ? trimmedNameSection
+    ? trimmedNameSection.replace(/<[KL]<[KL]?/g, "<<")
     : trimmedNameSection.replace(/<[KL]<[KL]?/g, "<<");
   const nameParts = normalizedNameSection.split("<<");
   const rawSurname = normalizeMrzNameRaw(nameParts[0] || "");
@@ -439,6 +517,7 @@ export function parseTd3Mrz(line1Input: string, line2Input: string): ParsedMrz {
 
   // Reject digit-polluted names instead of marking garbled OCR strings as verified
   const nameHasNoise =
+    !hasLine1 ||
     /\d/.test(rawSurname) ||
     /\d/.test(rawGiven) ||
     /^[KL]{4,}$/.test(rawGiven.replace(/\s+/g, "")) ||
@@ -448,14 +527,16 @@ export function parseTd3Mrz(line1Input: string, line2Input: string): ParsedMrz {
   const givenName = nameHasNoise ? "" : rawGiven;
   const fullName = [givenName, surname].filter(Boolean).join(" ").trim();
 
-  // Line 2 parsing
+  // Line 2 parsing (read raw 10..13 for fuzzy ISO country check before fixAlphaOnly destroys 8/6/0)
+  const rawNatSlice = l2.slice(10, 13);
+  const natInfo = mapIsoCountryCode(rawNatSlice);
+  // If Line 1 issuing code had noise while Line 2 nationality ISO code is valid (or vice versa), cross-confirm issuing country
+  const finalIssuingInfo = issuingInfo.valid ? issuingInfo : hasLine1 && natInfo.valid ? mapIsoCountryCode(natInfo.code) : issuingInfo;
+
   const rawPp = l2.slice(0, 9);
   const ppCheck = l2.slice(9, 10);
-  const ppResolved = resolvePassportNumberCheck(rawPp, ppCheck, issuingInfo.code);
+  const ppResolved = resolvePassportNumberCheck(rawPp, ppCheck, finalIssuingInfo.code || natInfo.code);
   const passportNumber = ppResolved.field.replace(/</g, "").trim();
-
-  const rawNatCode = fixAlphaOnly(l2.slice(10, 13)).replace(/[^A-Z<]/g, "");
-  const natInfo = mapIsoCountryCode(rawNatCode);
 
   const rawDob = l2.slice(13, 19);
   const dobCheck = l2.slice(19, 20);
@@ -499,7 +580,7 @@ export function parseTd3Mrz(line1Input: string, line2Input: string): ParsedMrz {
     expiryValid: expResolved.valid && Boolean(passportExpiryDate),
     personalNumberValid: personalResolved.valid,
     compositeValid,
-    issuingCountryValid: issuingInfo.valid,
+    issuingCountryValid: finalIssuingInfo.valid,
     nationalityValid: natInfo.valid,
     nameClean: !nameHasNoise && Boolean(fullName) && normalizedNameSection.includes("<<"),
     allValid: false,
@@ -518,8 +599,8 @@ export function parseTd3Mrz(line1Input: string, line2Input: string): ParsedMrz {
     rawLine1: l1,
     rawLine2: l2,
     passportType,
-    issuingCountryCode: issuingInfo.code,
-    issuingCountry: issuingInfo.country,
+    issuingCountryCode: finalIssuingInfo.code,
+    issuingCountry: finalIssuingInfo.country,
     surname,
     givenName,
     fullName,

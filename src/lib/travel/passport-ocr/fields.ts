@@ -356,7 +356,7 @@ export function extractBioFieldsFromBoxes(
 
   const rows = clusterWordsIntoRows(words);
   const labels = findBioLabelsInRows(rows);
-  if (labels.length < 2) return {};
+  if (labels.length < 1) return {};
 
   const heights = words.map((w) => Math.max(8, w.y1 - w.y0)).sort((a, b) => a - b);
   const lineH = heights[Math.floor(heights.length / 2)] || 18;
@@ -857,7 +857,7 @@ export function parseOcrLabeledFields(rawText: string): OcrExtractedFields {
     placeOfBirth: isPlausibleHumanName(placeOfBirth) ? placeOfBirth : "",
     personalNumber: /^[A-Z0-9-]{6,20}$/.test(personalNumber) ? personalNumber : "",
     nationalId,
-    issuingAuthority,
+    issuingAuthority: issuingAuthority || (/(\bDIP\/[A-Z]{3,15}\b)/i.exec(rawText)?.[1]?.toUpperCase() || ""),
     previousPassportNumber,
     fatherName: isPlausibleHumanName(fatherName) ? fatherName : "",
     motherName: isPlausibleHumanName(motherName) ? motherName : "",
@@ -867,8 +867,83 @@ export function parseOcrLabeledFields(rawText: string): OcrExtractedFields {
     emergencyName: isPlausibleHumanName(emergencyName) ? emergencyName : "",
     emergencyRel,
     emergencyAddress: "",
-    emergencyPhone: emergencyPhoneRaw.replace(/[^+0-9]/g, "").trim(),
+    emergencyPhone:
+      emergencyPhoneRaw.replace(/[^+0-9]/g, "").trim() ||
+      (/EMERGENCY[\s\S]{0,400}(\+?\d{10,15}|\b01\d{9}\b)/i.exec(rawText)?.[1] || ""),
   };
+}
+
+/**
+ * Label-less visual fallback for low-resolution scans where tiny printed field labels
+ * cannot be OCR'd cleanly, while dates (DD MMM YYYY), issuing offices (DIP/...),
+ * and mobile/emergency phones remain readable. Never invents data.
+ */
+export function extractVisualFallbackFields(opts: {
+  bioText: string;
+  personalText: string;
+  mrz: ParsedMrz | null;
+  current: OcrExtractedFields;
+}): OcrExtractedFields {
+  const { bioText, personalText, mrz, current } = opts;
+  const out = { ...current };
+
+  // 1. Chronological unambiguous DD MMM YYYY dates from Bio page (DOB < IssueDate < ExpiryDate)
+  const dateMatches = Array.from(
+    bioText.toUpperCase().matchAll(/\b(\d{1,2}\s+(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC)\s+\d{4})\b/g),
+  );
+  const parsedDates: Array<{ iso: string }> = [];
+  const seenIso = new Set<string>();
+  for (const m of dateMatches) {
+    const p = parseFlexiblePassportDate(m[1]!);
+    if (p && !p.ambiguous && !seenIso.has(p.iso)) {
+      seenIso.add(p.iso);
+      parsedDates.push({ iso: p.iso });
+    }
+  }
+  parsedDates.sort((a, b) => a.iso.localeCompare(b.iso));
+
+  const mrzDob = mrz?.dateOfBirth || "";
+  const mrzExp = mrz?.passportExpiryDate || "";
+  if (!out.dob && parsedDates.length >= 1) {
+    const nowYear = new Date().getFullYear();
+    const earliest = parsedDates[0]!;
+    if (Number(earliest.iso.slice(0, 4)) <= nowYear - 1) {
+      out.dob = { iso: earliest.iso, ambiguous: false };
+    }
+  }
+  if (!out.expiryDate && parsedDates.length >= 2) {
+    const latest = parsedDates[parsedDates.length - 1]!;
+    const minRef = mrzDob || out.dob?.iso || "";
+    if (!minRef || latest.iso > minRef) {
+      out.expiryDate = { iso: latest.iso, ambiguous: false };
+    }
+  }
+  if (!out.issueDate && parsedDates.length >= 2) {
+    const lowerBound = mrzDob || out.dob?.iso || "1900-01-01";
+    const upperBound = mrzExp || out.expiryDate?.iso || "2100-12-31";
+    const mid = parsedDates.find((d) => d.iso > lowerBound && d.iso < upperBound);
+    if (mid) {
+      out.issueDate = { iso: mid.iso, ambiguous: false };
+    }
+  }
+
+  // 2. Issuing authority (e.g. DIP/DHAKA) from Bio text
+  if (!out.issuingAuthority) {
+    const dipMatch = bioText.toUpperCase().match(/\b(DIP\/[A-Z]{3,16})\b/);
+    if (dipMatch) {
+      out.issuingAuthority = dipMatch[1]!;
+    }
+  }
+
+  // 3. Emergency phone from Personal Data text (only if not already found)
+  if (!out.emergencyPhone && personalText) {
+    const phoneMatch = personalText.match(/(?:\+?8801\d{9}|\b01[3-9]\d{8}\b)/);
+    if (phoneMatch) {
+      out.emergencyPhone = phoneMatch[0]!;
+    }
+  }
+
+  return out;
 }
 
 export function mergeExtractedFields(
@@ -909,6 +984,29 @@ function normStr(s: string) {
   return s.toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
 
+/**
+ * Check if an MRZ name differs from printed OCR ONLY by a separator '<' glyph misread
+ * as leading 'K'/'L' on a token (e.g. "<ISLAM" read as "<KISLAM" -> "KISLAM").
+ * Real conflicts (different spellings/names) still return false.
+ */
+function namesAgreeModuloChevronArtifact(mrzName: string, ocrName: string): boolean {
+  const mWords = mrzName.toUpperCase().replace(/[^A-Z ]/g, " ").trim().split(/\s+/).filter(Boolean);
+  const oWords = ocrName.toUpperCase().replace(/[^A-Z ]/g, " ").trim().split(/\s+/).filter(Boolean);
+  if (!mWords.length || mWords.length !== oWords.length) return false;
+  let artifactCount = 0;
+  for (let i = 0; i < mWords.length; i++) {
+    const mw = mWords[i]!;
+    const ow = oWords[i]!;
+    if (mw === ow) continue;
+    if ((mw === `K${ow}` || mw === `L${ow}`) && ow.length >= 2) {
+      artifactCount += 1;
+      continue;
+    }
+    return false;
+  }
+  return artifactCount > 0;
+}
+
 export function mergeAndCrossValidate(opts: {
   mrz: ParsedMrz | null;
   ocr: OcrExtractedFields;
@@ -928,7 +1026,10 @@ export function mergeAndCrossValidate(opts: {
     const m = (mrzVal || "").trim();
     const o = (ocrVal || "").trim();
     if (m && o) {
-      if (normStr(m) === normStr(o)) {
+      if (
+        normStr(m) === normStr(o) ||
+        (preferOcrOnConflict && namesAgreeModuloChevronArtifact(m, o))
+      ) {
         reviewMetadata[key] = {
           status: mrzCheckPassed ? "validated" : "extracted",
           source: "both",
@@ -1008,7 +1109,7 @@ export function mergeAndCrossValidate(opts: {
 
   let fullName = "";
   if (mrzFull && ocrFull) {
-    if (normStr(mrzFull) === normStr(ocrFull)) {
+    if (normStr(mrzFull) === normStr(ocrFull) || namesAgreeModuloChevronArtifact(mrzFull, ocrFull)) {
       fullName = ocrFull;
       reviewMetadata.fullName = {
         status: "validated",
@@ -1351,12 +1452,13 @@ export function mergeAndCrossValidate(opts: {
     }
   }
 
-  // Tally accurate summary statistics
+  // Tally accurate summary statistics & non-all-or-nothing evaluation
   const metaList = Object.values(reviewMetadata);
   const validatedCount = metaList.filter((m) => m.status === "validated").length;
   const extractedCount = metaList.filter((m) => m.status === "extracted").length;
   const reviewCount = metaList.filter((m) => m.status === "needs_review").length;
   const conflictCount = metaList.filter((m) => m.status === "conflicting").length;
+  const populatedCount = validatedCount + extractedCount + reviewCount + conflictCount;
 
   const criticalKeys = ["passportNumber", "fullName", "dateOfBirth", "passportExpiryDate"];
   const criticalHits = [passportNumber, fullName, dateOfBirth, passportExpiryDate].filter(Boolean).length;
@@ -1369,7 +1471,7 @@ export function mergeAndCrossValidate(opts: {
     reviewMetadata.issuingCountryCode?.status === "conflicting" ||
     Boolean(mrz?.detected && !mrz.checks.allValid);
 
-  // Overall 3 Clear States: success | partial | failed
+  // Never discard usable partial fields because another field failed or remained missing
   let extractionStatus: ExtractedPassportResult["extractionStatus"] = "failed";
   let statusMessage =
     "Unable to read this passport clearly. Upload a clearer image or enter the details manually.";
@@ -1377,9 +1479,9 @@ export function mergeAndCrossValidate(opts: {
   if (criticalHits === 4 && !hasCriticalConflict && !hasCoreConflict) {
     extractionStatus = "success";
     statusMessage = "Scan Successful — please review the extracted fields.";
-  } else if (criticalHits >= 1) {
+  } else if (criticalHits >= 1 || populatedCount >= 2 || additionalPassportData.length >= 1) {
     extractionStatus = "partial";
-    statusMessage = "Partial Scan — Review Required. Check highlighted fields before saving.";
+    statusMessage = "Partial Scan — Review Required. Usable fields were auto-filled; verify highlighted fields before saving.";
   }
 
   let validationStatus: ExtractedPassportResult["validationStatus"] = "failed";
