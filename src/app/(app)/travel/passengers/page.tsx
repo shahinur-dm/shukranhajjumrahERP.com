@@ -29,12 +29,21 @@ import PassportScannerSection, {
 import MedicalNameCombobox, {
   type MedicalCenterOption,
 } from "@/components/travel/MedicalNameCombobox";
+import TicketProcessingModal, {
+  type TicketDocumentMeta,
+  type TicketModalTaskData,
+} from "@/components/travel/TicketProcessingModal";
 
 type TaskInfo = {
   status: string;
   assignedStaffName?: string;
   medicalCenterId?: string | null;
   medicalCenterName?: string;
+  pnrNumber?: string;
+  ticketNumber?: string;
+  flightDate?: string | null;
+  ticketDocumentId?: string | null;
+  ticketDocumentMeta?: TicketDocumentMeta | null;
   notes?: string;
   processingDate?: string;
   completionDate?: string;
@@ -188,6 +197,7 @@ export default function TravelPassengersPage() {
   const [taskBusy, setTaskBusy] = useState(false);
   const [medicalCenters, setMedicalCenters] = useState<MedicalCenterOption[]>([]);
   const [medicalCentersLoading, setMedicalCentersLoading] = useState(false);
+  const [ticketModalData, setTicketModalData] = useState<TicketModalTaskData | null>(null);
 
   const loadMedicalCenters = useCallback(async () => {
     setMedicalCentersLoading(true);
@@ -748,6 +758,21 @@ export default function TravelPassengersPage() {
                             key={key}
                             type="button"
                             onClick={() => {
+                              if (key === "ticket") {
+                                setTicketModalData({
+                                  paxId: row._id,
+                                  paxName: row.fullName,
+                                  paxCode: row.paxCode,
+                                  status: t.status || "pending",
+                                  pnrNumber: t.pnrNumber || "",
+                                  ticketNumber: t.ticketNumber || "",
+                                  flightDate: t.flightDate ? String(t.flightDate).slice(0, 10) : "",
+                                  notes: t.notes || "",
+                                  ticketDocumentId: t.ticketDocumentId || null,
+                                  ticketDocumentMeta: t.ticketDocumentMeta || null,
+                                });
+                                return;
+                              }
                               if (key === "medical") {
                                 void loadMedicalCenters();
                               }
@@ -1251,6 +1276,18 @@ export default function TravelPassengersPage() {
           </form>
         ) : null}
       </Modal>
+
+      {/* Enlarged Workspace Modal Exclusively for Ticket Processing */}
+      <TicketProcessingModal
+        open={Boolean(ticketModalData)}
+        initial={ticketModalData}
+        onClose={() => setTicketModalData(null)}
+        onSaved={async (msg) => {
+          setTicketModalData(null);
+          setBanner({ tone: "success", message: msg });
+          await load();
+        }}
+      />
     </div>
   );
 }

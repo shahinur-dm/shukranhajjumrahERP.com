@@ -177,6 +177,16 @@ const PassengerTaskSchema = new Schema(
     assignedStaffName: { type: String, default: "" },
     medicalCenterId: { type: Schema.Types.ObjectId, ref: "MedicalCenter", default: null },
     medicalCenterName: { type: String, default: "" },
+    pnrNumber: { type: String, default: "", trim: true },
+    ticketNumber: { type: String, default: "", trim: true },
+    flightDate: { type: Date, default: null },
+    ticketDocumentId: { type: Schema.Types.ObjectId, ref: "TicketDocument", default: null },
+    ticketDocumentMeta: {
+      fileName: { type: String, default: "" },
+      mimeType: { type: String, default: "" },
+      fileSize: { type: Number, default: 0 },
+      uploadedAt: { type: Date, default: null },
+    },
     processingDate: { type: Date },
     completionDate: { type: Date },
     dueDate: { type: Date },
@@ -566,6 +576,22 @@ const MedicalCenterSchema = new Schema(
 );
 MedicalCenterSchema.index({ name: 1 });
 
+const TicketDocumentSchema = new Schema(
+  {
+    passengerId: { type: Schema.Types.ObjectId, ref: "Passenger", required: true, index: true },
+    taskId: { type: Schema.Types.ObjectId, ref: "PassengerTask", index: true },
+    originalFileName: { type: String, required: true, trim: true },
+    privateStorageKey: { type: String, default: "" },
+    dataUrl: { type: String, required: true },
+    mimeType: { type: String, required: true },
+    fileSize: { type: Number, required: true, min: 1 },
+    uploadedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    uploadedByName: { type: String, default: "" },
+  },
+  { timestamps: true, collection: "ticket_documents" },
+);
+TicketDocumentSchema.index({ passengerId: 1, createdAt: -1 });
+
 export const TravelCounter = models.TravelCounter || model("TravelCounter", TravelCounterSchema);
 export const TravelPackage = models.TravelPackage || model("TravelPackage", TravelPackageSchema);
 export const TravelSettings = models.TravelSettings || model("TravelSettings", TravelSettingsSchema);
@@ -574,6 +600,7 @@ export const AgentDocument = models.AgentDocument || model("AgentDocument", Agen
 export const Passenger = models.Passenger || model("Passenger", PassengerSchema);
 export const PassengerTask = models.PassengerTask || model("PassengerTask", PassengerTaskSchema);
 export const MedicalCenter = models.MedicalCenter || model("MedicalCenter", MedicalCenterSchema);
+export const TicketDocument = models.TicketDocument || model("TicketDocument", TicketDocumentSchema);
 export const TravelVendor = models.TravelVendor || model("TravelVendor", TravelVendorSchema);
 export const WorkPurpose = models.WorkPurpose || model("WorkPurpose", WorkPurposeSchema);
 export const UmrahGroup = models.UmrahGroup || model("UmrahGroup", UmrahGroupSchema);

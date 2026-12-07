@@ -6,7 +6,8 @@ import {
   upsertMedicalCenter,
 } from "@/lib/travel/medical-centers";
 import { requireTravelPermission } from "@/lib/travel/rbac";
-import { PassengerTask } from "@/models/travel";
+import { validateTicketDocumentInput } from "@/lib/travel/ticket-documents";
+import { PassengerTask, TicketDocument } from "@/models/travel";
 
 const VALID_TASKS = new Set(["medical", "ttc", "finger", "clearance", "ticket"]);
 const VALID_STATUSES = new Set(["pending", "in_progress", "completed", "rejected"]);
@@ -62,11 +63,82 @@ export async function PUT(
     }
   }
 
+  let createdTicketDocId = "";
+  let oldTicketDocToDelete = "";
+  if (taskType === "ticket") {
+    if (body.pnrNumber !== undefined) {
+      task.pnrNumber = String(body.pnrNumber || "").trim().slice(0, 80);
+    }
+    if (body.ticketNumber !== undefined) {
+      task.ticketNumber = String(body.ticketNumber || "").trim().slice(0, 80);
+    }
+    if (body.flightDate === null || body.flightDate === "") {
+      task.flightDate = null;
+    } else if (body.flightDate !== undefined) {
+      const parsedFlight = new Date(body.flightDate);
+      if (Number.isNaN(parsedFlight.getTime())) {
+        return NextResponse.json(
+          { error: "invalid_flight_date", message: "Please provide a valid flight date." },
+          { status: 400 },
+        );
+      }
+      task.flightDate = parsedFlight;
+    }
+
+    const ticketAction = String(body.ticketAction || "");
+    if (ticketAction === "remove") {
+      if (task.ticketDocumentId) {
+        oldTicketDocToDelete = String(task.ticketDocumentId);
+      }
+      task.ticketDocumentId = null;
+      task.ticketDocumentMeta = { fileName: "", mimeType: "", fileSize: 0, uploadedAt: null };
+    } else if (
+      (ticketAction === "attach" || ticketAction === "replace" || body.ticketDocument?.dataUrl) &&
+      body.ticketDocument
+    ) {
+      try {
+        const validated = await validateTicketDocumentInput({
+          fileName: body.ticketDocument.fileName,
+          claimedMime: body.ticketDocument.claimedMime,
+          dataUrl: body.ticketDocument.dataUrl,
+        });
+        const newDoc = await TicketDocument.create({
+          passengerId: id,
+          taskId: task._id,
+          originalFileName: validated.originalFileName,
+          privateStorageKey: `ticket-docs/${id}/${Date.now()}-${validated.originalFileName.replace(/[^a-zA-Z0-9._-]/g, "_")}`,
+          mimeType: validated.mimeType,
+          fileSize: validated.fileSize,
+          dataUrl: validated.dataUrl,
+          uploadedBy: session.id,
+          uploadedByName: session.name,
+        });
+        createdTicketDocId = String(newDoc._id);
+        if (task.ticketDocumentId) {
+          oldTicketDocToDelete = String(task.ticketDocumentId);
+        }
+        task.ticketDocumentId = newDoc._id;
+        task.ticketDocumentMeta = {
+          fileName: validated.originalFileName,
+          mimeType: validated.mimeType,
+          fileSize: validated.fileSize,
+          uploadedAt: new Date(),
+        };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Invalid ticket document.";
+        return NextResponse.json({ error: "invalid_document", message }, { status: 400 });
+      }
+    }
+  }
+
   if (body.processingDate === null || body.processingDate === "") {
     task.processingDate = undefined;
   } else if (body.processingDate) {
     const parsedProc = new Date(body.processingDate);
     if (Number.isNaN(parsedProc.getTime())) {
+      if (createdTicketDocId) {
+        await TicketDocument.deleteOne({ _id: createdTicketDocId }).catch(() => undefined);
+      }
       return NextResponse.json({ error: "invalid_processing_date" }, { status: 400 });
     }
     task.processingDate = parsedProc;
@@ -95,7 +167,18 @@ export async function PUT(
     changedAt: new Date(),
   });
 
-  await task.save();
+  try {
+    await task.save();
+  } catch (saveErr) {
+    if (createdTicketDocId) {
+      await TicketDocument.deleteOne({ _id: createdTicketDocId }).catch(() => undefined);
+    }
+    throw saveErr;
+  }
+
+  if (oldTicketDocToDelete && oldTicketDocToDelete !== createdTicketDocId) {
+    await TicketDocument.deleteOne({ _id: oldTicketDocToDelete, passengerId: id }).catch(() => undefined);
+  }
 
   await recordTravelAudit({
     module: "passengers",
@@ -109,6 +192,7 @@ export async function PUT(
       prevStatus,
       status,
       ...(savedMedicalCenter ? { medicalCenterId: savedMedicalCenter._id, medicalCenterName: savedMedicalCenter.name } : {}),
+      ...(createdTicketDocId ? { ticketDocumentId: createdTicketDocId } : {}),
     },
     actorId: session.id,
     actorName: session.name,

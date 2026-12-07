@@ -56,6 +56,11 @@ type PaxDetail = {
     status: string;
     assignedStaffName?: string;
     medicalCenterName?: string;
+    pnrNumber?: string;
+    ticketNumber?: string;
+    flightDate?: string | null;
+    ticketDocumentId?: string | null;
+    ticketDocumentMeta?: { fileName?: string; mimeType?: string; fileSize?: number } | null;
     processingDate?: string;
     completionDate?: string;
     notes?: string;
@@ -224,9 +229,23 @@ export default function PassengerDetailPage() {
                 <p className="mt-1.5 text-xs text-[#475569]">
                   {t.taskType === "medical" && t.medicalCenterName
                     ? `Medical: ${t.medicalCenterName}`
-                    : `Staff: ${t.assignedStaffName || "Unassigned"}`}
+                    : t.taskType === "ticket" && (t.pnrNumber || t.ticketNumber)
+                      ? `PNR: ${t.pnrNumber || "—"} · Ticket: ${t.ticketNumber || "—"}`
+                      : `Staff: ${t.assignedStaffName || "Unassigned"}`}
                 </p>
-                <p className="text-xs text-[#475569]">Date: {fmtDate(t.processingDate || t.completionDate)}</p>
+                <p className="text-xs text-[#475569]">
+                  {t.taskType === "ticket" && t.flightDate
+                    ? `Flight Date: ${fmtDate(t.flightDate)}`
+                    : `Date: ${fmtDate(t.processingDate || t.completionDate)}`}
+                </p>
+                {t.taskType === "ticket" && t.ticketDocumentId && t.ticketDocumentMeta?.fileName ? (
+                  <a
+                    href={`/api/travel/passengers/${data._id}/ticket-document?docId=${encodeURIComponent(t.ticketDocumentId)}&download=1`}
+                    className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#0284C7] hover:underline"
+                  >
+                    <Download className="h-3 w-3" /> {t.ticketDocumentMeta.fileName}
+                  </a>
+                ) : null}
                 {t.notes ? <p className="mt-1 text-xs text-[#0F172A]">{t.notes}</p> : null}
                 {t.history?.length ? (
                   <p className="mt-1.5 text-[0.68rem] text-[#475569] border-t border-[#E2E8F0] pt-1">
