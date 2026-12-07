@@ -177,6 +177,7 @@ const PassengerTaskSchema = new Schema(
     assignedStaffName: { type: String, default: "" },
     processingDate: { type: Date },
     completionDate: { type: Date },
+    dueDate: { type: Date },
     notes: { type: String, default: "" },
     history: [
       {
@@ -192,6 +193,8 @@ const PassengerTaskSchema = new Schema(
   { timestamps: true },
 );
 PassengerTaskSchema.index({ passengerId: 1, taskType: 1 }, { unique: true });
+PassengerTaskSchema.index({ status: 1, taskType: 1 });
+PassengerTaskSchema.index({ dueDate: 1 });
 
 const TravelVendorSchema = new Schema(
   {

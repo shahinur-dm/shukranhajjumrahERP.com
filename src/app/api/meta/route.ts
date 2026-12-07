@@ -183,6 +183,9 @@ export async function PUT(req: NextRequest) {
         const n = Number($set.expectedVisitsPerDay);
         $set.expectedVisitsPerDay = Number.isFinite(n) && n > 0 ? n : 3.5;
       }
+      if ($set.defaultLocale != null) {
+        $set.defaultLocale = "en";
+      }
       const business =
         (await Business.findOneAndUpdate({}, { $set }, { new: true })) ||
         (await Business.create($set));

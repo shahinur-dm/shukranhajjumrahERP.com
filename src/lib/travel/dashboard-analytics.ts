@@ -1,4 +1,5 @@
 import { roundMoney } from "@/lib/travel/money";
+import { getOperationsKpiOverview } from "@/lib/travel/operations-queries";
 import { hasTravelPermission } from "@/lib/travel/rbac";
 import {
   HajjRegistration,
@@ -82,6 +83,7 @@ export async function buildTravelDashboardData(opts: {
     upcomingFlightsDocs,
     dailyRevTodayAgg,
     monthlyRevAgg,
+    opsOverview,
   ] = await Promise.all([
     Passenger.countDocuments({ isDeleted: false }),
     Passenger.countDocuments({ isDeleted: false, createdAt: invRange }),
@@ -260,6 +262,7 @@ export async function buildTravelDashboardData(opts: {
       { $match: { isVoided: false, invoiceDate: { $gte: monthStart } } },
       { $group: { _id: null, total: { $sum: "$totalAmount" } } },
     ]),
+    getOperationsKpiOverview(),
   ]);
 
   const occupiedMap = new Map<string, number>();
@@ -402,6 +405,11 @@ export async function buildTravelDashboardData(opts: {
       passportAlerts: expiredPassports + expiringSoonPassports,
       expiredPassports,
       expiringSoonPassports,
+      pendingWorkCount: opsOverview.pendingWorkCount,
+      pendingWorkPassengers: opsOverview.pendingWorkPassengers,
+      pendingWorkOverdue: opsOverview.pendingWorkOverdue,
+      knownDestinationCountries: opsOverview.knownDestinationCountries,
+      assignedDestinationPassengers: opsOverview.assignedDestinationPassengers,
     },
     sparklines: {
       passengers: dailyPaxAgg.map((d) => ({ date: String(d._id).slice(5), value: Number(d.count || 0) })),

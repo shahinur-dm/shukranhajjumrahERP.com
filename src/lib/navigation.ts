@@ -21,6 +21,8 @@ import {
   Compass,
   Receipt,
   TrendingUp,
+  ClipboardList,
+  Globe,
 } from "lucide-react";
 
 export type NavItem = {
@@ -37,6 +39,8 @@ export const NAV_TREE: NavItem[] = [
   { href: "/dashboard", labelKey: "nav.dashboard", icon: LayoutDashboard },
   { href: "/m", labelKey: "nav.fieldToday", icon: Smartphone },
   { href: "/travel/passengers", labelKey: "nav.travelPassengers", icon: BookOpenCheck },
+  { href: "/travel/pending-work", labelKey: "nav.travelPendingWork", icon: ClipboardList },
+  { href: "/travel/passengers/by-country", labelKey: "nav.travelByCountry", icon: Globe },
   { href: "/travel/agents", labelKey: "nav.travelAgents", icon: UserCheck },
   { href: "/travel/vendors", labelKey: "nav.travelVendors", icon: Building2 },
   { href: "/travel/purposes", labelKey: "nav.travelPurposes", icon: ListChecks },
@@ -114,6 +118,8 @@ const VIEWER_HREFS = new Set([
   "/dashboard",
   "/m",
   "/travel/passengers",
+  "/travel/pending-work",
+  "/travel/passengers/by-country",
   "/travel/agents",
   "/travel/vendors",
   "/travel/purposes",
@@ -132,6 +138,8 @@ const CASHIER_HREFS = new Set([
   "/dashboard",
   "/m",
   "/travel/passengers",
+  "/travel/pending-work",
+  "/travel/passengers/by-country",
   "/travel/agents",
   "/travel/umrah",
   "/travel/hajj",
@@ -147,6 +155,8 @@ const CASHIER_HREFS = new Set([
 const ACCOUNTANT_HREFS = new Set([
   "/dashboard",
   "/travel/passengers",
+  "/travel/pending-work",
+  "/travel/passengers/by-country",
   "/travel/agents",
   "/travel/vendors",
   "/travel/purposes",

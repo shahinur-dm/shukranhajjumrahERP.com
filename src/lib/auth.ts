@@ -43,7 +43,7 @@ function sessionFromJwt(payload: unknown): SessionUser | null {
     name: String(p.name || ""),
     email: String(p.email || ""),
     role: String(p.role || "viewer"),
-    locale: p.locale === "en" ? "en" : "bn",
+    locale: "en",
   };
 }
 
@@ -66,7 +66,7 @@ export async function readLiveUser(): Promise<SessionUser | null> {
       name: String(user.name || jwtUser.name),
       email: String(user.email || jwtUser.email),
       role: String(user.role || "viewer"),
-      locale: user.locale === "en" ? "en" : "bn",
+      locale: "en",
     };
   } catch {
     return null;

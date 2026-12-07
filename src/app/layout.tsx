@@ -62,17 +62,17 @@ export const metadata: Metadata = {
 export default async function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
-  const locale = await getLocale();
+  await getLocale();
   const messages = await getMessages();
 
   return (
     <html
-      lang={locale === "bn" ? "bn" : "en-GB"}
+      lang="en-GB"
       suppressHydrationWarning
       className={`${inter.variable} ${plusJakarta.variable} ${hindSiliguri.variable} ${notoBengaliDisplay.variable} h-full`}
     >
       <body className="min-h-full antialiased" suppressHydrationWarning>
-        <NextIntlClientProvider locale={locale} messages={messages} timeZone="Asia/Dhaka">
+        <NextIntlClientProvider locale="en" messages={messages} timeZone="Asia/Dhaka">
           <SiteFavicon />
           {children}
         </NextIntlClientProvider>

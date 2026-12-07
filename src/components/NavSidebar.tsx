@@ -54,8 +54,10 @@ function navLabel(t: ReturnType<typeof useTranslations>, locale: string, key: st
   if (key === "nav.upcomingService") return locale === "bn" ? "আপকামিং সার্ভিস" : "Upcoming service";
   if (key === "nav.dueService") return locale === "bn" ? "ডিউ সার্ভিস" : "Due service";
   if (key === "nav.customers") return locale === "bn" ? "কাস্টমার" : "Customers";
-  if (key === "nav.travelPassengers") return locale === "bn" ? "পাসপোর্ট / যাত্রী" : "Passport / Pax";
-  if (key === "nav.travelAgents") return locale === "bn" ? "এজেন্ট ব্যবস্থাপনা" : "Agents";
+  if (key === "nav.travelPassengers") return "Passport / Pax";
+  if (key === "nav.travelPendingWork") return "Pending Work";
+  if (key === "nav.travelByCountry") return "Passenger by Country";
+  if (key === "nav.travelAgents") return "Agents";
   if (key === "nav.travelVendors") return locale === "bn" ? "ভেন্ডর ব্যবস্থাপনা" : "Vendors";
   if (key === "nav.travelPurposes") return locale === "bn" ? "কাজের তালিকা / উদ্দেশ্য" : "Work List / Purposes";
   if (key === "nav.travelUmrahHajj") return locale === "bn" ? "ওমরাহ ও হজ্জ" : "Umrah & Hajj";

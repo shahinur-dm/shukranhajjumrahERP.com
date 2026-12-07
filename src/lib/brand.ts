@@ -29,7 +29,7 @@ export const BRAND = {
   shortTag: "Shukran Hajj Umrah",
   shortTagBn: "শুকরান হজ্ব ওমরাহ",
   description:
-    "Shukran Hajj Umrah Premium ERP — Bilingual enterprise operations, CRM, accounting, HR, and service management",
+    "Shukran Hajj Umrah Premium ERP — Unified enterprise operations, travel, CRM, accounting, HR, and service management",
   documentTagline: "Serving with Excellence, Integrity & Dedication",
   logoMark: "S",
   logoMarkFull: "SHUKRAN HAJJ UMRAH",
@@ -50,10 +50,12 @@ export function companyLetterhead(name?: string) {
   return v;
 }
 
-export function displayBusinessName(name?: string, nameBn?: string, bn?: boolean) {
-  const raw = String((bn && nameBn ? nameBn : name) || "").trim();
+export function displayBusinessName(name?: string, _nameBn?: string, _bn?: boolean) {
+  void _nameBn;
+  void _bn;
+  const raw = String(name || "").trim();
   if (!raw || /royal\s*group|sigma|সিগমা|রয়েল|রয়েল/i.test(raw)) {
-    return bn ? BRAND.appNameBn : BRAND.appName;
+    return BRAND.appName;
   }
   return raw;
 }

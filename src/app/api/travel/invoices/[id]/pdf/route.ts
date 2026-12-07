@@ -42,11 +42,11 @@ export async function GET(
   const pageW = doc.internal.pageSize.getWidth();
   const m = 14;
 
-  // Header with official Shukran Hajj Umrah logo
+  // Header with official Shukran Air International & Separa Overseas (RL-2445) dual logo
   try {
     const logoPath = path.join(process.cwd(), "public", "shukran-logo.png");
     const logoBuf = await readFile(logoPath);
-    doc.addImage(`data:image/png;base64,${logoBuf.toString("base64")}`, "PNG", m, 10, 44, 17.2);
+    doc.addImage(`data:image/png;base64,${logoBuf.toString("base64")}`, "PNG", m, 8, 22, 20.5);
   } catch {
     /* optional */
   }

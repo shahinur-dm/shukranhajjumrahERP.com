@@ -91,7 +91,7 @@ export default function TravelInvoiceDetailPage() {
         <header className="flex flex-wrap items-center justify-between gap-4 border-b-2 border-[#0F172A] pb-4">
           <div className="flex items-center gap-3">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={BRAND.logoPath} alt={BRAND.appName} className="h-14 w-auto object-contain" />
+            <img src={BRAND.logoPath} alt={BRAND.appName} className="h-[72px] w-auto object-contain" />
             <div>
               <h2 className="text-xl font-extrabold text-[#0F172A]">{BRAND.company}</h2>
               <p className="text-xs font-semibold text-[#0284C7]">{BRAND.documentTagline}</p>

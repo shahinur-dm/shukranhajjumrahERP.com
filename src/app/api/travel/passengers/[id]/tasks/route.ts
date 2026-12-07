@@ -45,6 +45,12 @@ export async function PUT(
   } else if (status === "completed" && !task.completionDate) {
     task.completionDate = new Date();
   }
+  if (body.dueDate === null || body.dueDate === "") {
+    task.dueDate = undefined;
+  } else if (body.dueDate) {
+    const parsedDue = new Date(body.dueDate);
+    if (!Number.isNaN(parsedDue.getTime())) task.dueDate = parsedDue;
+  }
   if (body.notes !== undefined) {
     task.notes = String(body.notes || "").trim();
   }

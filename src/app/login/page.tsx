@@ -15,7 +15,6 @@ import {
   Eye,
   EyeOff,
   ArrowRight,
-  Languages,
   ShieldCheck,
   ClipboardCheck,
   MapPin,
@@ -80,16 +79,6 @@ export default function LoginPage() {
     void signIn(BRAND.demoEmail, BRAND.demoPassword);
   }
 
-  async function switchLocale() {
-    const next = locale === "bn" ? "en" : "bn";
-    await fetch("/api/locale", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ locale: next }),
-    });
-    router.refresh();
-  }
-
   const modules = [
     {
       icon: ShoppingCart,
@@ -137,7 +126,7 @@ export default function LoginPage() {
 
   const stats = [
     { value: bn ? "অফিস + ফিল্ড" : "Office + Field", label: bn ? "সমন্বিত ডেস্ক" : "Unified operations desk" },
-    { value: "বাংলা + EN", label: bn ? "দ্বিভাষিক ওয়ার্কস্পেস" : "Bilingual workspace" },
+    { value: "100% EN", label: "English ERP workspace" },
     { value: bn ? "রোল ভিত্তিক" : "Role-Based", label: bn ? "নিরাপদ অ্যাক্সেস" : "Controlled permissions" },
   ];
 
@@ -151,7 +140,7 @@ export default function LoginPage() {
         <div className="erp-login-brand">
           <BrandLogo
             variant="full"
-            className="h-12 w-44 rounded-xl border border-[#38BDF8]/40 bg-white px-3 py-1.5 shadow-md"
+            className="h-24 w-28 shrink-0 rounded-xl border border-[#38BDF8]/40 bg-white px-2.5 py-2 shadow-md"
           />
           <div>
             <p className="text-[1rem] font-extrabold leading-tight">{bn ? BRAND.appNameBn : BRAND.appName}</p>
@@ -224,23 +213,14 @@ export default function LoginPage() {
           <div className="erp-login-card-top">
             <div className="erp-login-card-brand">
               <BrandLogo
-                variant="mark"
-                className="h-10 w-10 rounded-xl border border-[var(--gp-line-strong)] shadow-xs"
+                variant="full"
+                className="h-16 w-20 shrink-0 rounded-xl border border-[var(--gp-line-strong)] bg-white p-1.5 shadow-xs"
               />
               <div>
                 <p className="erp-login-card-name">{bn ? BRAND.appNameBn : BRAND.appName}</p>
                 <p className="erp-login-hint text-xs">{bn ? "অনুমোদিত স্টাফ পোর্টাল" : "Authorized staff portal"}</p>
               </div>
             </div>
-            <button
-              type="button"
-              className="gp-icon-btn shrink-0"
-              onClick={() => void switchLocale()}
-              title={bn ? "English" : "বাংলা"}
-              aria-label={bn ? "Switch to English" : "বাংলায় যান"}
-            >
-              <Languages className="h-4 w-4" />
-            </button>
           </div>
 
           <h2 className="erp-login-card-title">{bn ? "অফিসে প্রবেশ করুন" : "Sign in to your account"}</h2>

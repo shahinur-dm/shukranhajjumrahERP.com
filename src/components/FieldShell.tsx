@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { ArrowLeft, Clock, Home, LogOut, Languages, MapPin, Package } from "lucide-react";
+import { ArrowLeft, Clock, Home, LogOut, MapPin, Package } from "lucide-react";
 import { BrandLogo } from "@/components/BrandLogo";
 import { BRAND } from "@/lib/brand";
 import { cn } from "@/lib/utils";
@@ -83,16 +83,6 @@ export function FieldShell({
     setNeedJob(false);
   }
 
-  async function switchLocale() {
-    const next = locale === "bn" ? "en" : "bn";
-    await fetch("/api/locale", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ locale: next }),
-    });
-    router.refresh();
-  }
-
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
     router.push("/login");
@@ -120,15 +110,6 @@ export function FieldShell({
           </p>
           <p className="truncate text-[0.75rem] text-[var(--gp-text-2)]">{userName}</p>
         </div>
-        <button
-          type="button"
-          className="gp-icon-btn"
-          onClick={() => void switchLocale()}
-          title={locale === "bn" ? "English" : "বাংলা"}
-          aria-label={locale === "bn" ? "Switch to English" : "বাংলায় যান"}
-        >
-          <Languages className="h-4 w-4" />
-        </button>
         <button
           type="button"
           className="gp-icon-btn gp-icon-btn-danger"

@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "inactive" }, { status: 403 });
     }
 
-    const userLocale = user.locale === "en" ? "en" : "bn";
+    const userLocale = "en";
     const token = await createSessionToken({
       id: String(user._id),
       name: user.name,
@@ -48,8 +48,7 @@ export async function POST(req: NextRequest) {
       },
     });
     applySessionCookie(res, token);
-    const chosen = req.cookies.get("NEXT_LOCALE")?.value;
-    const localeCookie = chosen === "en" || chosen === "bn" ? chosen : userLocale;
+    const localeCookie = "en";
     res.cookies.set("NEXT_LOCALE", localeCookie, {
       path: "/",
       maxAge: 60 * 60 * 24 * 365,

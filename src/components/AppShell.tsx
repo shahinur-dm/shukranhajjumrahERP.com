@@ -6,7 +6,6 @@ import { useEffect, useMemo, useRef, useState, Suspense } from "react";
 import { useTranslations, useLocale } from "next-intl";
 import {
   LogOut,
-  Languages,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -45,22 +44,27 @@ function resolveBreadcrumbs(
   pathname: string,
   trail: string[] = [],
 ): string[] | null {
+  let bestMatch: { depth: number; len: number; trail: string[] } | null = null;
   for (const item of items) {
     const nextTrail = [...trail, item.labelKey];
     const baseHref = item.href?.split("?")[0];
     if (baseHref && (pathname === baseHref || (baseHref !== "/" && pathname.startsWith(`${baseHref}/`)))) {
-      if (item.children?.length) {
-        const deeper = resolveBreadcrumbs(item.children, pathname, nextTrail);
-        if (deeper) return deeper;
+      const len = pathname === baseHref ? 10_000 + baseHref.length : baseHref.length;
+      if (!bestMatch || len > bestMatch.len) {
+        bestMatch = { depth: nextTrail.length, len, trail: nextTrail };
       }
-      return nextTrail;
     }
     if (item.children?.length) {
       const deeper = resolveBreadcrumbs(item.children, pathname, nextTrail);
-      if (deeper) return deeper;
+      if (deeper) {
+        const len = 5000 + deeper.length;
+        if (!bestMatch || len > bestMatch.len) {
+          bestMatch = { depth: deeper.length, len, trail: deeper };
+        }
+      }
     }
   }
-  return null;
+  return bestMatch ? bestMatch.trail : null;
 }
 
 function safeLabel(t: ReturnType<typeof useTranslations>, locale: string, key: string) {
@@ -80,7 +84,10 @@ function safeLabel(t: ReturnType<typeof useTranslations>, locale: string, key: s
     "nav.clientFollowups": bn ? "ক্লায়েন্ট ফলো-আপ" : "Client follow-ups",
     "nav.allLeads": bn ? "সব লিড" : "All Leads",
     "nav.listProposals": bn ? "প্রস্তাবনা" : "Proposals",
-    "nav.customers": bn ? "কাস্টমার" : "Customers",
+    "nav.customers": "Customers",
+    "nav.travelPassengers": "Passport / Pax",
+    "nav.travelPendingWork": "Pending Work",
+    "nav.travelByCountry": "Passenger by Country",
   };
   return fallbacks[key] || key.split(".").pop() || key;
 }
@@ -175,16 +182,6 @@ export function AppShell({
       window.removeEventListener("keydown", onKey);
     };
   }, [userMenuOpen]);
-
-  async function switchLocale() {
-    const next = locale === "bn" ? "en" : "bn";
-    await fetch("/api/locale", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ locale: next }),
-    });
-    router.refresh();
-  }
 
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -306,14 +303,14 @@ export function AppShell({
                   <BrandLogo
                     variant="full"
                     customUrl={logo}
-                    className="h-11 w-full rounded-xl border border-[#38BDF8]/40 bg-white px-2.5 py-1 shadow-sm transition group-hover:border-[#0EA5E9]"
+                    className="h-20 w-full rounded-xl border border-[#38BDF8]/40 bg-white px-3 py-1.5 shadow-sm transition group-hover:border-[#0EA5E9]"
                   />
                 </button>
               ) : (
                 <BrandLogo
                   variant="full"
                   customUrl={logo}
-                  className="h-11 w-full rounded-xl border border-[#38BDF8]/40 bg-white px-2.5 py-1 shadow-sm"
+                  className="h-20 w-full rounded-xl border border-[#38BDF8]/40 bg-white px-3 py-1.5 shadow-sm"
                 />
               )}
               <div className="mt-1.5 flex items-center justify-between px-0.5">
@@ -507,17 +504,6 @@ export function AppShell({
           </div>
 
           <div className="ml-auto flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--gp-line-strong)] bg-white px-2.5 text-xs font-bold text-[var(--gp-ink)] transition hover:border-[var(--gp-primary)] hover:bg-[var(--gp-primary-soft)] cursor-pointer"
-              onClick={() => void switchLocale()}
-              title={bn ? "Switch to English" : "বাংলায় যান"}
-              aria-label={bn ? "Switch to English" : "বাংলায় যান"}
-            >
-              <Languages className="h-3.5 w-3.5 text-[var(--gp-primary-ink)]" />
-              <span>{bn ? "EN" : "বাংলা"}</span>
-            </button>
-
             <div className="relative" ref={userMenuRef}>
               <button
                 type="button"

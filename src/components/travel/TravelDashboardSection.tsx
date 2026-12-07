@@ -8,7 +8,9 @@ import {
   ArrowUpRight,
   Building2,
   CalendarClock,
+  ClipboardList,
   Compass,
+  Globe,
   Landmark,
   Plane,
   Receipt,
@@ -64,6 +66,11 @@ export type TravelDashboardPayload = {
     passportAlerts: number;
     expiredPassports: number;
     expiringSoonPassports: number;
+    pendingWorkCount?: number;
+    pendingWorkPassengers?: number;
+    pendingWorkOverdue?: number;
+    knownDestinationCountries?: number;
+    assignedDestinationPassengers?: number;
   };
   sparklines: {
     passengers: { date: string; value: number }[];
@@ -301,16 +308,39 @@ export function TravelDashboardSection({
       : []),
     {
       id: "alerts",
-      title: bn ? "পাসপোর্ট সতর্কতা" : "Passport Alerts",
+      title: "Passport Alerts",
       value: String(k.passportAlerts),
-      sub: bn
-        ? `${k.expiredPassports} মেয়াদোত্তীর্ণ · ${k.expiringSoonPassports}টি ৬ মাসে শেষ`
-        : `${k.expiredPassports} expired · ${k.expiringSoonPassports} expiring <6m`,
+      sub: `${k.expiredPassports} expired · ${k.expiringSoonPassports} expiring <6m`,
       href: "/travel/passengers?expiry=expiring_soon",
       accent: "#DB2777",
       pastel: "#FDF2F8",
       border: "#FBCFE8",
       icon: ShieldAlert,
+    },
+    {
+      id: "pendingWork",
+      title: "Pending Work",
+      value: String(k.pendingWorkCount ?? 0),
+      sub:
+        (k.pendingWorkOverdue ?? 0) > 0
+          ? `${k.pendingWorkPassengers ?? 0} pax affected · ${k.pendingWorkOverdue} overdue`
+          : `${k.pendingWorkPassengers ?? 0} pax affected · Active tasks`,
+      href: "/travel/pending-work",
+      accent: "#D97706",
+      pastel: "#FFFBEB",
+      border: "#FDE68A",
+      icon: ClipboardList,
+    },
+    {
+      id: "byCountry",
+      title: "Passenger by Country",
+      value: String(k.knownDestinationCountries ?? 0),
+      sub: `${k.assignedDestinationPassengers ?? 0} assigned pax · Search by destination`,
+      href: "/travel/passengers/by-country",
+      accent: "#0369A1",
+      pastel: "#E0F2FE",
+      border: "#BAE6FD",
+      icon: Globe,
     },
   ];
 

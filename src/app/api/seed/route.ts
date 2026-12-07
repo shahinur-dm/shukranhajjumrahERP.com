@@ -368,7 +368,7 @@ export async function POST(req: NextRequest) {
       invoicePrefix: "SIG",
       timezone: "Asia/Dhaka",
       fiscalYearStartMonth: 7,
-      defaultLocale: "bn",
+      defaultLocale: "en",
     });
 
     const locations = (await Location.insertMany(

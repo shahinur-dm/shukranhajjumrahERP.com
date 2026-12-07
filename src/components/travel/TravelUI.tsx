@@ -78,7 +78,7 @@ export function TravelPrintLetterhead({
     <div className="hidden print:flex items-center justify-between border-b-2 border-[#0B0F19] pb-3 mb-4">
       <div className="flex items-center gap-3">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={BRAND.logoPath} alt={BRAND.appName} className="h-12 w-auto object-contain" />
+        <img src={BRAND.logoPath} alt={BRAND.appName} className="h-16 w-auto object-contain" />
         <div>
           <p className="text-lg font-extrabold tracking-tight text-[#0B0F19]">{BRAND.company}</p>
           <p className="text-[11px] font-semibold text-[#0284C7]">{BRAND.documentTagline}</p>
