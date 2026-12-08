@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { Field } from "@/components/ui";
 import { moneyTk } from "@/components/travel/TravelUI";
 
@@ -15,11 +16,13 @@ export type PaymentAccountOption = {
 type AccountPayload = {
   banks: PaymentAccountOption[];
   cash: PaymentAccountOption | null;
+  canManage?: boolean;
 };
 
 export function usePaymentAccounts(enabled: boolean) {
   const [banks, setBanks] = useState<PaymentAccountOption[]>([]);
   const [cash, setCash] = useState<PaymentAccountOption | null>(null);
+  const [canManage, setCanManage] = useState(false);
   const [loading, setLoading] = useState(enabled);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
@@ -27,38 +30,38 @@ export function usePaymentAccounts(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
-    setLoading(true);
-    setLoaded(false);
-    setError("");
-    fetch("/api/travel/payment-accounts", { cache: "no-store" })
-      .then(async (res) => {
+    Promise.resolve().then(async () => {
+      if (cancelled) return;
+      setLoading(true);
+      setLoaded(false);
+      setError("");
+      try {
+        const res = await fetch("/api/travel/payment-accounts", { cache: "no-store" });
         const json = (await res.json().catch(() => ({}))) as AccountPayload & { message?: string };
         if (!res.ok) throw new Error(json.message || "Could not load bank accounts.");
-        return json;
-      })
-      .then((json) => {
         if (cancelled) return;
         setBanks(json.banks || []);
         setCash(json.cash || null);
-      })
-      .catch((err: unknown) => {
+        setCanManage(Boolean(json.canManage));
+      } catch (err: unknown) {
         if (cancelled) return;
         setBanks([]);
         setCash(null);
+        setCanManage(false);
         setError(err instanceof Error ? err.message : "Could not load bank accounts.");
-      })
-      .finally(() => {
+      } finally {
         if (!cancelled) {
           setLoading(false);
           setLoaded(true);
         }
-      });
+      }
+    });
     return () => {
       cancelled = true;
     };
   }, [enabled]);
 
-  return { banks, cash, loading: !loaded || loading, error };
+  return { banks, cash, canManage, loading: !loaded || loading, error };
 }
 
 export function PaymentAccountFields({
@@ -82,7 +85,7 @@ export function PaymentAccountFields({
   direction: "in" | "out";
   enabled: boolean;
 }) {
-  const { banks, cash, loading, error } = usePaymentAccounts(enabled);
+  const { banks, cash, canManage, loading, error } = usePaymentAccounts(enabled);
   const selected = banks.find((bank) => bank.id === bankAccountId) || null;
   const target = method === "bank" ? selected?.label : cash?.label || cash?.name || "";
   const verb = direction === "in" ? "added to" : "deducted from";
@@ -124,7 +127,21 @@ export function PaymentAccountFields({
           {loading ? <p className="text-xs text-slate-500">Loading bank accounts…</p> : null}
           {error ? <p className="text-xs font-semibold text-rose-700">{error}</p> : null}
           {bankBlocked ? (
-            <p className="text-xs font-semibold text-rose-700">No active bank accounts configured</p>
+            <p className="text-xs font-semibold text-rose-700">
+              No active bank accounts configured.{" "}
+              {canManage ? (
+                <Link href="/travel/finance#bank-accounts" className="underline">
+                  Manage Bank Accounts
+                </Link>
+              ) : null}
+            </p>
+          ) : canManage ? (
+            <p className="text-xs text-slate-500">
+              Need another account?{" "}
+              <Link href="/travel/finance#bank-accounts" className="font-semibold text-[#0369A1] underline">
+                Manage Bank Accounts
+              </Link>
+            </p>
           ) : null}
         </Field>
       ) : null}

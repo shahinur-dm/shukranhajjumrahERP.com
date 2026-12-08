@@ -20,6 +20,7 @@ export async function GET(req: NextRequest) {
     agentId: searchParams.get("agentId") || "all",
     taskStatus: searchParams.get("taskStatus") || "all",
     serviceType: searchParams.get("serviceType") || "all",
+    taskStage: searchParams.get("taskStage") || "all",
     sortBy: searchParams.get("sortBy") || "createdAt",
     sortDir: searchParams.get("sortDir") === "asc" ? "asc" : "desc",
     page: Number(searchParams.get("page") || 1),

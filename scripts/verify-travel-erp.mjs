@@ -467,7 +467,26 @@ async function main() {
   // 9. Hajj Season, Registration, Installment Schedule & Partial Payment
   let hajjSeason;
   let hajjReg;
+  let bankAccountId;
   await test("9. Hajj season, installment schedule creation & partial installment payment reconciliation", async () => {
+    const accRes = await admin.json("/api/travel/payment-accounts");
+    if (accRes.status === 200 && accRes.body.banks?.length > 0) {
+      bankAccountId = accRes.body.banks[0].id;
+    } else {
+      const createdBank = await admin.json("/api/travel/bank-accounts", {
+        method: "POST",
+        body: JSON.stringify({
+          name: "Islami Bank Bangladesh",
+          nickname: `Main ${RUN_TAG}`,
+          accountNo: "205011223344",
+          openingBalance: 100000,
+          openingBalanceDate: "2026-01-01",
+        }),
+      });
+      assert(createdBank.status === 201 && createdBank.body.data?.id, `Bank account create failed: ${JSON.stringify(createdBank.body)}`);
+      bankAccountId = createdBank.body.data.id;
+    }
+
     const sRes = await admin.json("/api/travel/hajj/seasons", {
       method: "POST",
       body: JSON.stringify({
@@ -503,6 +522,7 @@ async function main() {
       body: JSON.stringify({
         amount: 100000,
         method: "bank",
+        bankAccountId,
         bankName: "Islami Bank",
         transactionRef: `IBBL-${RUN_TAG}`,
         idempotencyKey: `hajj-pay-${RUN_TAG}`,
@@ -611,11 +631,11 @@ async function main() {
     const pKey = `pay-dup-${RUN_TAG}`;
     const pFirst = await admin.json(`/api/travel/invoices/${ticketInvoice._id}`, {
       method: "POST",
-      body: JSON.stringify({ amount: 15000, method: "bank", bankName: "DBBL", idempotencyKey: pKey }),
+      body: JSON.stringify({ amount: 15000, method: "bank", bankAccountId, bankName: "DBBL", idempotencyKey: pKey }),
     });
     const pSecond = await admin.json(`/api/travel/invoices/${ticketInvoice._id}`, {
       method: "POST",
-      body: JSON.stringify({ amount: 15000, method: "bank", bankName: "DBBL", idempotencyKey: pKey }),
+      body: JSON.stringify({ amount: 15000, method: "bank", bankAccountId, bankName: "DBBL", idempotencyKey: pKey }),
     });
     assert(pFirst.status === 201 && pSecond.status === 200 && pSecond.body.data.deduplicated === true, "Invoice payment idempotency failed");
 
@@ -664,6 +684,7 @@ async function main() {
         vendorBillId: airlineBill._id,
         amount: 20000,
         method: "bank",
+        bankAccountId,
         bankName: "City Bank",
         idempotencyKey: vpKey,
       }),
@@ -674,6 +695,7 @@ async function main() {
         vendorBillId: airlineBill._id,
         amount: 20000,
         method: "bank",
+        bankAccountId,
         bankName: "City Bank",
         idempotencyKey: vpKey,
       }),

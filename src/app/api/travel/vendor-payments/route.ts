@@ -52,11 +52,36 @@ export async function POST(req: NextRequest) {
 
   try {
     const result = await runInTransaction(async (txSession) => {
-      const bill = await VendorBill.findById(vendorBillId).session(txSession || null);
-      if (!bill || bill.isVoided) throw new Error("bill_not_found");
-      if (amount > roundMoney(bill.outstandingAmount) + 0.001) {
-        throw new Error("payment_exceeds_outstanding");
-      }
+      const existingBill = (await VendorBill.findOne({ _id: vendorBillId, isVoided: false })
+        .session(txSession || null)
+        .lean()) as {
+        _id: unknown;
+        vendorId: unknown;
+        passengerId?: unknown;
+        billNo: string;
+        totalCost: number;
+        paidAmount: number;
+        outstandingAmount: number;
+      } | null;
+      if (!existingBill) throw new Error("bill_not_found");
+
+      const nextState = calcBillStatus(existingBill.totalCost, roundMoney(existingBill.paidAmount) + amount);
+      const bill = await VendorBill.findOneAndUpdate(
+        {
+          _id: vendorBillId,
+          isVoided: false,
+          outstandingAmount: { $gte: roundMoney(amount - 0.005) },
+        },
+        {
+          $set: {
+            paidAmount: nextState.paidAmount,
+            outstandingAmount: nextState.outstandingAmount,
+            status: nextState.status,
+          },
+        },
+        { new: true, session: txSession },
+      );
+      if (!bill) throw new Error("payment_exceeds_outstanding");
 
       const method = body.method === "bank" ? "bank" : "cash";
       const wallet = await resolvePaymentAccount({
@@ -100,16 +125,13 @@ export async function POST(req: NextRequest) {
         referenceType: "vendor_bill",
         referenceId: bill._id,
         referenceNo: bill.billNo,
+        transactionRef: String(body.transactionRef || "").trim(),
+        entryDate: payDate,
         note: String(body.note || "").trim() || `Payment for ${bill.billNo}`,
         actorId: session.id,
+        actorName: session.name,
         session: txSession,
       });
-
-      const nextState = calcBillStatus(bill.totalCost, roundMoney(bill.paidAmount) + amount);
-      bill.paidAmount = nextState.paidAmount;
-      bill.outstandingAmount = nextState.outstandingAmount;
-      bill.status = nextState.status;
-      await bill.save(txSession ? { session: txSession } : undefined);
 
       await recordTravelAudit({
         module: "vendor_payments",
@@ -117,7 +139,7 @@ export async function POST(req: NextRequest) {
         entityId: String(payment._id),
         action: "create",
         summary: `Paid ${amount} BDT (${paymentNo}) against vendor bill ${bill.billNo}`,
-        meta: { vendorBillId, amount, status: nextState.status },
+        meta: { vendorBillId, amount, status: nextState.status, method, accountId: String(wallet._id) },
         actorId: session.id,
         actorName: session.name,
         session: txSession,
@@ -127,7 +149,13 @@ export async function POST(req: NextRequest) {
     });
 
     return NextResponse.json({ data: result }, { status: 201 });
-  } catch (err) {
+  } catch (err: unknown) {
+    if (idempotencyKey && (err as { code?: number })?.code === 11000) {
+      const winner = await VendorPayment.findOne({ idempotencyKey }).lean();
+      if (winner) {
+        return NextResponse.json({ data: winner, deduplicated: true });
+      }
+    }
     const code = err instanceof Error ? err.message : "error";
     return NextResponse.json({ error: code, message: paymentErrorMessage(code) }, { status: 400 });
   }

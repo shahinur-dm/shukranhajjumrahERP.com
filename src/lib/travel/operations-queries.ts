@@ -533,6 +533,7 @@ export type CountryPassengerQuery = {
   agentId?: string;
   taskStatus?: string;
   serviceType?: string;
+  taskStage?: string;
   sortBy?: string;
   sortDir?: "asc" | "desc";
   page?: number;
@@ -672,6 +673,8 @@ export async function queryPassengersByCountry(params: CountryPassengerQuery) {
   const agentIdFilter = String(params.agentId || "all");
   const taskStatusFilter = String(params.taskStatus || "all").toLowerCase();
   const serviceFilter = String(params.serviceType || "all").toLowerCase();
+  const stageFilter = String(params.taskStage || "all").toLowerCase();
+  const stageIsKnown = (VALID_TASK_TYPES as readonly string[]).includes(stageFilter);
 
   const filtered = enrichedAll.filter((row) => {
     if (countryFilter !== "all" && !row.destinations.some((d) => d.countryKey === countryFilter)) {
@@ -687,6 +690,13 @@ export async function queryPassengersByCountry(params: CountryPassengerQuery) {
     if (taskStatusFilter === "all_done" && row.openTaskCount > 0) return false;
     if (taskStatusFilter === "has_rejected" && row.rejectedTaskCount === 0) return false;
     if (serviceFilter !== "all" && !row.services.includes(serviceFilter)) return false;
+    if (stageFilter !== "all") {
+      if (!stageIsKnown) return false;
+      const hasOpenStage = (tasksByPax.get(row.passengerId) || []).some(
+        (task) => task.taskType === stageFilter && (task.status === "pending" || task.status === "in_progress"),
+      );
+      if (!hasOpenStage) return false;
+    }
 
     if (q) {
       const haystack = [

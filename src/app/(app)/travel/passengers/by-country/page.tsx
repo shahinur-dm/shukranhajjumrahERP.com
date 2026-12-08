@@ -84,6 +84,7 @@ function ByCountryInner() {
   const [q, setQ] = useState(() => searchParams.get("q") || "");
   const [nationality, setNationality] = useState("all");
   const [expiryStatus, setExpiryStatus] = useState("all");
+  const [taskStage, setTaskStage] = useState("all");
   const [clientType, setClientType] = useState("all");
   const [agentId, setAgentId] = useState("all");
   const [taskStatus, setTaskStatus] = useState("all");
@@ -103,6 +104,7 @@ function ByCountryInner() {
       if (q.trim()) sp.set("q", q.trim());
       if (nationality !== "all") sp.set("nationality", nationality);
       if (expiryStatus !== "all") sp.set("expiryStatus", expiryStatus);
+      if (taskStage !== "all") sp.set("taskStage", taskStage);
       if (clientType !== "all") sp.set("clientType", clientType);
       if (agentId !== "all") sp.set("agentId", agentId);
       if (taskStatus !== "all") sp.set("taskStatus", taskStatus);
@@ -118,7 +120,7 @@ function ByCountryInner() {
       }
       return sp.toString();
     },
-    [country, q, nationality, expiryStatus, clientType, agentId, taskStatus, serviceType, sortBy, sortDir, page],
+    [country, q, nationality, expiryStatus, taskStage, clientType, agentId, taskStatus, serviceType, sortBy, sortDir, page],
   );
 
   const loadData = useCallback(async () => {
@@ -148,6 +150,7 @@ function ByCountryInner() {
     setQ("");
     setNationality("all");
     setExpiryStatus("all");
+    setTaskStage("all");
     setClientType("all");
     setAgentId("all");
     setTaskStatus("all");
@@ -393,17 +396,29 @@ function ByCountryInner() {
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
           <select
             className="gp-input"
-            value={expiryStatus}
-            aria-label="Filter by passport expiry"
+            value={expiryStatus !== "all" ? expiryStatus : taskStage !== "all" ? `stage:${taskStage}` : "all"}
+            aria-label="Filter by passport validity or processing stage"
             onChange={(e) => {
-              setExpiryStatus(e.target.value);
+              const value = e.target.value;
               setPage(1);
+              if (value.startsWith("stage:")) {
+                setTaskStage(value.slice(6));
+                setExpiryStatus("all");
+                return;
+              }
+              setExpiryStatus(value);
+              setTaskStage("all");
             }}
           >
             <option value="all">All Passport Validity</option>
             <option value="valid">Valid (&gt;6m)</option>
             <option value="expiring_soon">Expiring Soon (&lt;6m)</option>
             <option value="expired">Expired</option>
+            <option value="stage:medical">Medical</option>
+            <option value="stage:ttc">TTC</option>
+            <option value="stage:finger">Finger</option>
+            <option value="stage:clearance">Clearance</option>
+            <option value="stage:ticket">Ticket</option>
           </select>
 
           <select

@@ -219,8 +219,11 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
         referenceType: "invoice",
         referenceId: created._id,
         referenceNo: invoiceNo,
+        transactionRef: input.initialPayment.transactionRef || "",
+        entryDate: payDate,
         note: input.initialPayment.note || `Payment for ${invoiceNo}`,
         actorId: input.actorId,
+        actorName: input.actorName,
         session,
       });
 
@@ -315,114 +318,149 @@ export async function recordTravelPaymentAtomic(input: {
   const amount = roundMoney(input.amount);
   if (amount <= 0) throw new Error("invalid_amount");
 
-  return runInTransaction(async (session?: ClientSession) => {
-    const invoice = await TravelInvoice.findById(input.invoiceId).session(session || null);
-    if (!invoice || invoice.isVoided) throw new Error("invoice_not_found");
-    if (amount > roundMoney(invoice.outstandingAmount) + 0.001) {
-      throw new Error("payment_exceeds_outstanding");
-    }
+  try {
+    return await runInTransaction(async (session?: ClientSession) => {
+      const existingInv = await TravelInvoice.findOne({ _id: input.invoiceId, isVoided: false })
+        .session(session || null)
+        .lean() as {
+        _id: unknown;
+        invoiceNo: string;
+        passengerId: unknown;
+        clientType: "direct" | "agent" | "walk_in";
+        agentId?: unknown;
+        hajjRegistrationId?: unknown;
+        subtotal: number;
+        discount: number;
+        tax: number;
+        paidAmount: number;
+        outstandingAmount: number;
+      } | null;
+      if (!existingInv) throw new Error("invoice_not_found");
 
-    const wallet = await resolvePaymentAccount({
-      method: input.method,
-      bankAccountId: input.bankAccountId,
-      session,
-    });
-    const receiptNo = await nextTravelCode("travel_receipt_no", "SHU-RCP", session);
-    const payDate = input.paymentDate ? new Date(input.paymentDate) : new Date();
-    const walletSnap = input.method === "bank" ? paymentAccountSnapshot(wallet) : null;
+      const nextCalc = calcInvoiceAmounts({
+        subtotal: existingInv.subtotal,
+        discount: existingInv.discount,
+        tax: existingInv.tax,
+        paidAmount: roundMoney(existingInv.paidAmount) + amount,
+      });
 
-    const [payment] = await TravelPayment.create(
-      [
+      // Atomic outstanding check & update prevents over-collection under concurrent submissions
+      const invoice = await TravelInvoice.findOneAndUpdate(
         {
-          receiptNo,
-          invoiceId: invoice._id,
-          passengerId: invoice.passengerId,
-          clientType: invoice.clientType,
-          agentId: invoice.agentId || undefined,
-          amount,
-          method: input.method,
-          bankAccountId: walletSnap?.bankAccountId,
-          bankName: walletSnap?.bankName || "",
-          bankAccount: walletSnap?.bankAccount || "",
-          transactionRef: input.transactionRef || "",
-          paymentDate: payDate,
-          note: input.note || "",
-          idempotencyKey: input.idempotencyKey || undefined,
-          createdBy: input.actorId,
+          _id: input.invoiceId,
+          isVoided: false,
+          outstandingAmount: { $gte: roundMoney(amount - 0.005) },
         },
-      ],
-      session ? { session } : undefined,
-    );
-
-    await postAccountMovement({
-      account: wallet,
-      direction: "in",
-      amount,
-      sourceType: "travel_invoice_payment",
-      sourceId: payment._id,
-      sourceNo: receiptNo,
-      referenceType: "invoice",
-      referenceId: invoice._id,
-      referenceNo: invoice.invoiceNo,
-      note: input.note || `Payment for ${invoice.invoiceNo}`,
-      actorId: input.actorId,
-      session,
-    });
-
-    const nextCalc = calcInvoiceAmounts({
-      subtotal: invoice.subtotal,
-      discount: invoice.discount,
-      tax: invoice.tax,
-      paidAmount: roundMoney(invoice.paidAmount) + amount,
-    });
-
-    invoice.paidAmount = nextCalc.paidAmount;
-    invoice.outstandingAmount = nextCalc.outstandingAmount;
-    invoice.paymentStatus = nextCalc.paymentStatus;
-    await invoice.save(session ? { session } : undefined);
-
-    await AgentLedgerEntry.create(
-      [
         {
-          agentId: invoice.agentId || undefined,
-          clientType: invoice.clientType,
-          passengerId: invoice.passengerId,
-          invoiceId: invoice._id,
-          paymentId: payment._id,
-          entryType: "payment",
-          debit: 0,
-          credit: amount,
-          referenceNo: receiptNo,
-          note: input.note || `Payment for ${invoice.invoiceNo}`,
-          entryDate: payDate,
-          idempotencyKey: `pay-ledger-${payment._id}`,
-          createdBy: input.actorId,
+          $set: {
+            paidAmount: nextCalc.paidAmount,
+            outstandingAmount: nextCalc.outstandingAmount,
+            paymentStatus: nextCalc.paymentStatus,
+          },
         },
-      ],
-      session ? { session } : undefined,
-    );
+        { new: true, session },
+      );
+      if (!invoice) throw new Error("payment_exceeds_outstanding");
 
-    if (invoice.hajjRegistrationId) {
-      const reg = await HajjRegistration.findById(invoice.hajjRegistrationId).session(session || null);
-      if (reg) {
-        await applyPaymentToHajjInstallments(reg, amount, receiptNo, payDate, session);
+      const wallet = await resolvePaymentAccount({
+        method: input.method,
+        bankAccountId: input.bankAccountId,
+        session,
+      });
+      const receiptNo = await nextTravelCode("travel_receipt_no", "SHU-RCP", session);
+      const payDate = input.paymentDate ? new Date(input.paymentDate) : new Date();
+      const walletSnap = input.method === "bank" ? paymentAccountSnapshot(wallet) : null;
+
+      const [payment] = await TravelPayment.create(
+        [
+          {
+            receiptNo,
+            invoiceId: invoice._id,
+            passengerId: invoice.passengerId,
+            clientType: invoice.clientType,
+            agentId: invoice.agentId || undefined,
+            amount,
+            method: input.method,
+            bankAccountId: walletSnap?.bankAccountId,
+            bankName: walletSnap?.bankName || "",
+            bankAccount: walletSnap?.bankAccount || "",
+            transactionRef: String(input.transactionRef || "").trim(),
+            paymentDate: payDate,
+            note: input.note || "",
+            idempotencyKey: input.idempotencyKey || undefined,
+            createdBy: input.actorId,
+          },
+        ],
+        session ? { session } : undefined,
+      );
+
+      await postAccountMovement({
+        account: wallet,
+        direction: "in",
+        amount,
+        sourceType: "travel_invoice_payment",
+        sourceId: payment._id,
+        sourceNo: receiptNo,
+        referenceType: "invoice",
+        referenceId: invoice._id,
+        referenceNo: invoice.invoiceNo,
+        transactionRef: String(input.transactionRef || "").trim(),
+        entryDate: payDate,
+        note: input.note || `Payment for ${invoice.invoiceNo}`,
+        actorId: input.actorId,
+        actorName: input.actorName,
+        session,
+      });
+
+      await AgentLedgerEntry.create(
+        [
+          {
+            agentId: invoice.agentId || undefined,
+            clientType: invoice.clientType,
+            passengerId: invoice.passengerId,
+            invoiceId: invoice._id,
+            paymentId: payment._id,
+            entryType: "payment",
+            debit: 0,
+            credit: amount,
+            referenceNo: receiptNo,
+            note: input.note || `Payment via ${input.method}`,
+            entryDate: payDate,
+            idempotencyKey: `pay-ledger-${payment._id}`,
+            createdBy: input.actorId,
+          },
+        ],
+        session ? { session } : undefined,
+      );
+
+      if (invoice.hajjRegistrationId) {
+        const reg = await HajjRegistration.findById(invoice.hajjRegistrationId).session(session || null);
+        if (reg) {
+          await applyPaymentToHajjInstallments(reg, amount, receiptNo, payDate, session);
+        }
       }
-    }
 
-    await recordTravelAudit({
-      module: "payments",
-      entityType: "TravelPayment",
-      entityId: String(payment._id),
-      action: "create",
-      summary: `Recorded ${amount} BDT payment (${receiptNo}) for ${invoice.invoiceNo}`,
-      meta: { invoiceId: String(invoice._id), amount, method: input.method },
-      actorId: input.actorId,
-      actorName: input.actorName,
-      session,
+      await recordTravelAudit({
+        module: "payments",
+        entityType: "TravelPayment",
+        entityId: String(payment._id),
+        action: "create",
+        summary: `Recorded ${amount} BDT payment (${receiptNo}) for ${invoice.invoiceNo}`,
+        meta: { invoiceId: String(invoice._id), amount, method: input.method, accountId: String(wallet._id) },
+        actorId: input.actorId,
+        actorName: input.actorName,
+        session,
+      });
+
+      return { payment: payment.toObject(), invoice: invoice.toObject(), deduplicated: false };
     });
-
-    return { payment: payment.toObject(), invoice: invoice.toObject(), deduplicated: false };
-  });
+  } catch (err: unknown) {
+    if (input.idempotencyKey && (err as { code?: number })?.code === 11000) {
+      const winner = await TravelPayment.findOne({ idempotencyKey: input.idempotencyKey }).lean();
+      if (winner) return { payment: winner, deduplicated: true };
+    }
+    throw err;
+  }
 }
 
 export async function applyPaymentToHajjInstallments(

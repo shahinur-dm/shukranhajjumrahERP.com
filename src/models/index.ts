@@ -458,18 +458,28 @@ const StockAdjustmentSchema = new Schema(
 
 const AccountSchema = new Schema(
   {
-    name: { type: String, required: true },
+    name: { type: String, required: true, trim: true },
+    nickname: { type: String, default: "", trim: true },
     type: {
       type: String,
       enum: ["cash", "bank", "bkash", "nagad", "rocket", "other"],
       default: "cash",
     },
-    accountNo: String,
+    accountNo: { type: String, default: "", trim: true },
     openingBalance: { type: Number, default: 0 },
+    openingBalanceDate: { type: Date, default: null },
     balance: { type: Number, default: 0 },
     isActive: { type: Boolean, default: true },
+    isSystem: { type: Boolean, default: false },
+    businessKey: { type: String, default: "shukran", index: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+    updatedBy: { type: Schema.Types.ObjectId, ref: "User" },
   },
   { timestamps: true },
+);
+AccountSchema.index(
+  { businessKey: 1, type: 1, isSystem: 1 },
+  { unique: true, partialFilterExpression: { type: "cash", isSystem: true } },
 );
 
 /** Movement history for payment accounts (cash drawers and bank accounts). */
@@ -482,21 +492,25 @@ const AccountLedgerEntrySchema = new Schema(
     balanceAfter: { type: Number, required: true },
     sourceType: {
       type: String,
-      enum: ["travel_invoice_payment", "travel_vendor_payment"],
+      enum: ["opening_balance", "travel_invoice_payment", "travel_vendor_payment", "payment_reversal"],
       required: true,
     },
     sourceId: { type: Schema.Types.ObjectId, required: true, index: true },
     sourceNo: { type: String, default: "" },
-    referenceType: { type: String, enum: ["invoice", "vendor_bill"], required: true },
+    transactionRef: { type: String, default: "" },
+    referenceType: { type: String, enum: ["opening", "invoice", "vendor_bill"], required: true },
     referenceId: { type: Schema.Types.ObjectId },
     referenceNo: { type: String, default: "" },
     note: { type: String, default: "" },
     entryDate: { type: Date, default: Date.now, index: true },
     idempotencyKey: { type: String, unique: true, sparse: true },
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+    actorName: { type: String, default: "" },
   },
   { timestamps: true },
 );
+AccountLedgerEntrySchema.index({ accountId: 1, entryDate: 1, createdAt: 1, _id: 1 });
+AccountLedgerEntrySchema.index({ sourceType: 1, sourceId: 1 }, { unique: true });
 
 /** Chart of Accounts (GL) — separate from payment wallets */
 const LedgerAccountSchema = new Schema(

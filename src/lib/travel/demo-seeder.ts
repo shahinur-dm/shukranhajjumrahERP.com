@@ -301,11 +301,65 @@ export async function runShukranDemoSeed(opts: DemoSeedOptions = {}) {
 
   // Ensure Accounts & Roles
   if ((await Account.countDocuments()) === 0) {
-    await Account.insertMany([
-      { name: "Main Cash Drawer", type: "cash", accountNo: "CASH-HQ", balance: 650000, isActive: true },
-      { name: "Islami Bank Bangladesh PLC", type: "bank", accountNo: "IBBL-2050-001", balance: 2450000, isActive: true },
-      { name: "Dutch-Bangla Bank PLC", type: "bank", accountNo: "DBBL-1104-002", balance: 1120000, isActive: true },
+    const seededAccs = await Account.insertMany([
+      {
+        name: "Cash in Hand",
+        nickname: "System Cash",
+        type: "cash",
+        accountNo: "CASH-IN-HAND",
+        openingBalance: 650000,
+        openingBalanceDate: new Date(),
+        balance: 650000,
+        isActive: true,
+        isSystem: true,
+        businessKey: "shukran",
+      },
+      {
+        name: "Islami Bank Bangladesh PLC",
+        nickname: "Main IBBL",
+        type: "bank",
+        accountNo: "IBBL-2050-001",
+        openingBalance: 2450000,
+        openingBalanceDate: new Date(),
+        balance: 2450000,
+        isActive: true,
+        isSystem: false,
+        businessKey: "shukran",
+      },
+      {
+        name: "Dutch-Bangla Bank PLC",
+        nickname: "DBBL Operations",
+        type: "bank",
+        accountNo: "DBBL-1104-002",
+        openingBalance: 1120000,
+        openingBalanceDate: new Date(),
+        balance: 1120000,
+        isActive: true,
+        isSystem: false,
+        businessKey: "shukran",
+      },
     ]);
+    const { AccountLedgerEntry } = await import("@/models");
+    await AccountLedgerEntry.insertMany(
+      seededAccs.map((a) => ({
+        accountId: a._id,
+        accountName: a.name,
+        direction: "in",
+        amount: a.openingBalance,
+        balanceAfter: a.openingBalance,
+        sourceType: "opening_balance",
+        sourceId: a._id,
+        sourceNo: "OPENING",
+        transactionRef: "OPENING",
+        referenceType: "opening",
+        referenceId: a._id,
+        referenceNo: "OPENING",
+        note: "Opening balance",
+        entryDate: a.openingBalanceDate || new Date(),
+        idempotencyKey: `opening:${String(a._id)}`,
+        actorName: "System Seeder",
+      })),
+    );
   }
   if ((await LedgerAccount.countDocuments()) === 0) {
     await LedgerAccount.insertMany([

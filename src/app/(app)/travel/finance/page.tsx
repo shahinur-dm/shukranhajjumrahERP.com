@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useLocale } from "next-intl";
 import { CreditCard, Plus, Printer } from "lucide-react";
 import { AlertBanner, EmptyState, Field, Modal, PageHeader } from "@/components/ui";
+import { BankCashAccountsPanel } from "@/components/travel/BankCashAccountsPanel";
 import { PaymentAccountFields } from "@/components/travel/PaymentAccountFields";
 import { fmtDate, moneyTk, newIdempotencyKey, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
 
@@ -79,6 +80,7 @@ export default function TravelFinancePage() {
   const [payForm, setPayForm] = useState({ amount: "", method: "cash" as "cash" | "bank", bankAccountId: "", transactionRef: "", note: "" });
   const [payKey, setPayKey] = useState("");
   const [payError, setPayError] = useState("");
+  const [accountsRefreshKey, setAccountsRefreshKey] = useState(0);
 
   const [expModal, setExpModal] = useState(false);
   const [expForm, setExpForm] = useState({ title: "", category: "Office & Admin", amount: "", method: "cash", note: "" });
@@ -160,6 +162,7 @@ export default function TravelFinancePage() {
       if (!res.ok) throw new Error(json.message || json.error || "Failed");
       setPayBill(null);
       setBanner({ tone: "success", message: "Vendor payment recorded cleanly." });
+      setAccountsRefreshKey((n) => n + 1);
       await load();
     } catch (err) {
       setPayError(err instanceof Error ? err.message : "Payment could not be saved.");
@@ -303,6 +306,8 @@ export default function TravelFinancePage() {
           </div>
         </div>
       ) : null}
+
+      <BankCashAccountsPanel refreshKey={accountsRefreshKey} />
 
       <div className="flex flex-wrap gap-2 no-print">
         {(["bills", "expenses", "refunds", "audit"] as const).map((t) => (
@@ -500,7 +505,7 @@ export default function TravelFinancePage() {
             {payError ? <p className="text-xs font-semibold text-rose-700">{payError}</p> : null}
             <div className="flex justify-end gap-2">
               <button type="button" className="gp-btn gp-btn-ghost" disabled={busy} onClick={() => setPayBill(null)}>Cancel</button>
-              <button type="submit" disabled={busy} className="gp-btn gp-btn-primary">{busy ? "Processing..." : "Pay Vendor"}</button>
+              <button type="submit" disabled={busy || (payForm.method === "bank" && !payForm.bankAccountId)} className="gp-btn gp-btn-primary">{busy ? "Processing..." : "Pay Vendor"}</button>
             </div>
           </form>
         ) : null}

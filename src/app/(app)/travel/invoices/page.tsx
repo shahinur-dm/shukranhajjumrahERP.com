@@ -157,6 +157,10 @@ export default function SmartDynamicInvoicesPage() {
 
   async function submitInvoice(e: FormEvent) {
     e.preventDefault();
+    if (Number(initPayAmt || 0) > 0 && initPayMethod === "bank" && !initAccountId) {
+      setBanner({ tone: "error", message: "Select an active bank account for bank payment." });
+      return;
+    }
     setSaving(true);
     try {
       const res = await fetch("/api/travel/invoices", {
@@ -501,7 +505,17 @@ export default function SmartDynamicInvoicesPage() {
                     {createAccounts.loading ? <p className="text-xs text-slate-500">Loading bank accounts…</p> : null}
                     {createAccounts.error ? <p className="text-xs font-semibold text-rose-700">{createAccounts.error}</p> : null}
                     {!createAccounts.loading && !createAccounts.error && createAccounts.banks.length === 0 ? (
-                      <p className="text-xs font-semibold text-rose-700">No active bank accounts configured</p>
+                      <p className="text-xs font-semibold text-rose-700">
+                        No active bank accounts configured.{" "}
+                        {createAccounts.canManage ? (
+                          <Link href="/travel/finance#bank-accounts" className="underline">Manage Bank Accounts</Link>
+                        ) : null}
+                      </p>
+                    ) : createAccounts.canManage ? (
+                      <p className="text-xs text-slate-500">
+                        Need another account?{" "}
+                        <Link href="/travel/finance#bank-accounts" className="font-semibold text-[#0369A1] underline">Manage Bank Accounts</Link>
+                      </p>
                     ) : null}
                   </Field>
                   <Field label="Transaction Ref *"><input className="gp-input" required value={transactionRef} onChange={(e) => setTransactionRef(e.target.value)} /></Field>
@@ -522,7 +536,7 @@ export default function SmartDynamicInvoicesPage() {
 
           <div className="flex justify-end gap-2">
             <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setCreateOpen(false)}>Cancel</button>
-            <button type="submit" disabled={saving} className="gp-btn gp-btn-primary">{saving ? "Creating..." : "Create Invoice"}</button>
+            <button type="submit" disabled={saving || (Number(initPayAmt || 0) > 0 && initPayMethod === "bank" && !initAccountId)} className="gp-btn gp-btn-primary">{saving ? "Creating..." : "Create Invoice"}</button>
           </div>
         </form>
       </Modal>
@@ -556,7 +570,7 @@ export default function SmartDynamicInvoicesPage() {
             {payError ? <p className="text-xs font-semibold text-rose-700">{payError}</p> : null}
             <div className="flex justify-end gap-2">
               <button type="button" className="gp-btn gp-btn-ghost" disabled={paying} onClick={() => setPayInv(null)}>Cancel</button>
-              <button type="submit" disabled={paying} className="gp-btn gp-btn-primary">{paying ? "Saving..." : "Record Payment"}</button>
+              <button type="submit" disabled={paying || (payMethod === "bank" && !payAccountId)} className="gp-btn gp-btn-primary">{paying ? "Saving..." : "Record Payment"}</button>
             </div>
           </form>
         ) : null}

@@ -20,14 +20,15 @@ export async function GET(req: NextRequest) {
 
   await connectDB();
   const accounts = await listPaymentAccounts();
+  const canManage = hasTravelPermission(session.role, "travel:finance.manage");
   const accountId = req.nextUrl.searchParams.get("accountId") || "";
   if (accountId && mongoose.isValidObjectId(accountId)) {
     const ledger = await AccountLedgerEntry.find({ accountId })
       .sort({ entryDate: -1, createdAt: -1 })
       .limit(20)
-      .select("direction amount balanceAfter sourceType sourceNo referenceNo note entryDate")
+      .select("direction amount balanceAfter sourceType sourceNo transactionRef referenceNo note entryDate")
       .lean();
-    return NextResponse.json({ ...accounts, ledger });
+    return NextResponse.json({ ...accounts, canManage, ledger });
   }
-  return NextResponse.json(accounts);
+  return NextResponse.json({ ...accounts, canManage });
 }
