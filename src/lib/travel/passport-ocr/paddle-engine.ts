@@ -312,8 +312,18 @@ async function recognizeLocked(
   if (!sessionsPromise) sessionsPromise = loadSessions();
   const sessions = await sessionsPromise;
   const rgb = rgbFromRgba(rgba, width, height);
-  const sharpMod = await import("sharp");
-  const sharp = (sharpMod.default ?? sharpMod) as typeof import("sharp");
+  const sharp = require("sharp") as (
+    input: Buffer,
+    options: { raw: { width: number; height: number; channels: number } },
+  ) => {
+    resize(
+      width: number,
+      height: number,
+      options: { fit: "fill" },
+    ): {
+      removeAlpha(): { raw(): { toBuffer(): Promise<Buffer> } };
+    };
+  };
   const { rw, rh } = detSize(width, height, 960);
   const tDet = performance.now();
   const resized = await sharp(Buffer.from(rgb), { raw: { width, height, channels: 3 } })
