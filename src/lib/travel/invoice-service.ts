@@ -2,6 +2,7 @@ import mongoose, { type ClientSession } from "mongoose";
 import { runInTransaction } from "@/lib/db";
 import { nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
 import { calcBillStatus, calcInvoiceAmounts, roundMoney } from "@/lib/travel/money";
+import { paymentAccountSnapshot, postAccountMovement, resolvePaymentAccount } from "@/lib/travel/payment-accounts";
 import {
   AgentLedgerEntry,
   HajjRegistration,
@@ -34,6 +35,7 @@ export type CreateInvoiceInput = {
   initialPayment?: {
     amount: number;
     method: "cash" | "bank";
+    bankAccountId?: string;
     bankName?: string;
     bankAccount?: string;
     transactionRef?: string;
@@ -178,6 +180,13 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
       const payDate = input.initialPayment.paymentDate
         ? new Date(input.initialPayment.paymentDate)
         : invoiceDate;
+      const payMethod = input.initialPayment.method || "cash";
+      const wallet = await resolvePaymentAccount({
+        method: payMethod,
+        bankAccountId: input.initialPayment.bankAccountId,
+        session,
+      });
+      const walletSnap = payMethod === "bank" ? paymentAccountSnapshot(wallet) : null;
       const [payDoc] = await TravelPayment.create(
         [
           {
@@ -187,9 +196,10 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
             clientType,
             agentId: resolvedAgentId || undefined,
             amount: calc.paidAmount,
-            method: input.initialPayment.method || "cash",
-            bankName: input.initialPayment.bankName || "",
-            bankAccount: input.initialPayment.bankAccount || "",
+            method: payMethod,
+            bankAccountId: walletSnap?.bankAccountId,
+            bankName: walletSnap?.bankName || "",
+            bankAccount: walletSnap?.bankAccount || "",
             transactionRef: input.initialPayment.transactionRef || "",
             paymentDate: payDate,
             note: input.initialPayment.note || "",
@@ -199,6 +209,20 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
         ],
         session ? { session } : undefined,
       );
+      await postAccountMovement({
+        account: wallet,
+        direction: "in",
+        amount: calc.paidAmount,
+        sourceType: "travel_invoice_payment",
+        sourceId: payDoc._id,
+        sourceNo: receiptNo,
+        referenceType: "invoice",
+        referenceId: created._id,
+        referenceNo: invoiceNo,
+        note: input.initialPayment.note || `Payment for ${invoiceNo}`,
+        actorId: input.actorId,
+        session,
+      });
 
       await AgentLedgerEntry.create(
         [
@@ -273,6 +297,7 @@ export async function recordTravelPaymentAtomic(input: {
   invoiceId: string;
   amount: number;
   method: "cash" | "bank";
+  bankAccountId?: string;
   bankName?: string;
   bankAccount?: string;
   transactionRef?: string;
@@ -297,8 +322,14 @@ export async function recordTravelPaymentAtomic(input: {
       throw new Error("payment_exceeds_outstanding");
     }
 
+    const wallet = await resolvePaymentAccount({
+      method: input.method,
+      bankAccountId: input.bankAccountId,
+      session,
+    });
     const receiptNo = await nextTravelCode("travel_receipt_no", "SHU-RCP", session);
     const payDate = input.paymentDate ? new Date(input.paymentDate) : new Date();
+    const walletSnap = input.method === "bank" ? paymentAccountSnapshot(wallet) : null;
 
     const [payment] = await TravelPayment.create(
       [
@@ -310,8 +341,9 @@ export async function recordTravelPaymentAtomic(input: {
           agentId: invoice.agentId || undefined,
           amount,
           method: input.method,
-          bankName: input.bankName || "",
-          bankAccount: input.bankAccount || "",
+          bankAccountId: walletSnap?.bankAccountId,
+          bankName: walletSnap?.bankName || "",
+          bankAccount: walletSnap?.bankAccount || "",
           transactionRef: input.transactionRef || "",
           paymentDate: payDate,
           note: input.note || "",
@@ -321,6 +353,21 @@ export async function recordTravelPaymentAtomic(input: {
       ],
       session ? { session } : undefined,
     );
+
+    await postAccountMovement({
+      account: wallet,
+      direction: "in",
+      amount,
+      sourceType: "travel_invoice_payment",
+      sourceId: payment._id,
+      sourceNo: receiptNo,
+      referenceType: "invoice",
+      referenceId: invoice._id,
+      referenceNo: invoice.invoiceNo,
+      note: input.note || `Payment for ${invoice.invoiceNo}`,
+      actorId: input.actorId,
+      session,
+    });
 
     const nextCalc = calcInvoiceAmounts({
       subtotal: invoice.subtotal,

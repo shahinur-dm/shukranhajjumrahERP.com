@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useLocale } from "next-intl";
 import { CreditCard, Eye, FileDown, Plus, Printer, Search } from "lucide-react";
 import { AlertBanner, EmptyState, Field, Modal, PageHeader, TableSkeleton } from "@/components/ui";
+import { PaymentAccountFields, usePaymentAccounts } from "@/components/travel/PaymentAccountFields";
 import { fmtDate, moneyTk, newIdempotencyKey, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
 
 type PurposeOption = {
@@ -75,8 +76,7 @@ export default function SmartDynamicInvoicesPage() {
 
   const [initPayAmt, setInitPayAmt] = useState("0");
   const [initPayMethod, setInitPayMethod] = useState<"cash" | "bank">("cash");
-  const [bankName, setBankName] = useState("");
-  const [bankAccount, setBankAccount] = useState("");
+  const [initAccountId, setInitAccountId] = useState("");
   const [transactionRef, setTransactionRef] = useState("");
 
   const [vendorId, setVendorId] = useState("");
@@ -85,10 +85,12 @@ export default function SmartDynamicInvoicesPage() {
   const [payInv, setPayInv] = useState<InvoiceRow | null>(null);
   const [payAmt, setPayAmt] = useState("");
   const [payMethod, setPayMethod] = useState<"cash" | "bank">("cash");
-  const [payBank, setPayBank] = useState("");
+  const [payAccountId, setPayAccountId] = useState("");
   const [payRef, setPayRef] = useState("");
   const [payKey, setPayKey] = useState("");
   const [paying, setPaying] = useState(false);
+  const [payError, setPayError] = useState("");
+  const createAccounts = usePaymentAccounts(createOpen);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -145,8 +147,7 @@ export default function SmartDynamicInvoicesPage() {
     setNotes("");
     setInitPayAmt("0");
     setInitPayMethod("cash");
-    setBankName("");
-    setBankAccount("");
+    setInitAccountId("");
     setTransactionRef("");
     setVendorId("");
     setVendorCost("");
@@ -179,8 +180,7 @@ export default function SmartDynamicInvoicesPage() {
               ? {
                   amount: Number(initPayAmt),
                   method: initPayMethod,
-                  bankName,
-                  bankAccount,
+                  bankAccountId: initPayMethod === "bank" ? initAccountId : undefined,
                   transactionRef,
                 }
               : undefined,
@@ -205,7 +205,12 @@ export default function SmartDynamicInvoicesPage() {
   async function submitPayment(e: FormEvent) {
     e.preventDefault();
     if (!payInv) return;
+    if (payMethod === "bank" && !payAccountId) {
+      setPayError("Select a bank account.");
+      return;
+    }
     setPaying(true);
+    setPayError("");
     try {
       const res = await fetch(`/api/travel/invoices/${payInv._id}`, {
         method: "POST",
@@ -213,7 +218,7 @@ export default function SmartDynamicInvoicesPage() {
         body: JSON.stringify({
           amount: Number(payAmt),
           method: payMethod,
-          bankName: payBank,
+          bankAccountId: payMethod === "bank" ? payAccountId : undefined,
           transactionRef: payRef,
           idempotencyKey: payKey,
         }),
@@ -224,7 +229,7 @@ export default function SmartDynamicInvoicesPage() {
       setBanner({ tone: "success", message: "Payment allocated cleanly." });
       await load();
     } catch (err) {
-      setBanner({ tone: "error", message: err instanceof Error ? err.message : "Error" });
+      setPayError(err instanceof Error ? err.message : "Payment could not be saved.");
     } finally {
       setPaying(false);
     }
@@ -352,8 +357,9 @@ export default function SmartDynamicInvoicesPage() {
                             setPayInv(inv);
                             setPayAmt(String(inv.outstandingAmount));
                             setPayMethod("cash");
-                            setPayBank("");
+                            setPayAccountId("");
                             setPayRef("");
+                            setPayError("");
                             setPayKey(newIdempotencyKey("pay"));
                           }}
                         >
@@ -478,15 +484,27 @@ export default function SmartDynamicInvoicesPage() {
             <div className="gp-form-grid">
               <Field label="Paid Now (BDT)"><input type="number" min="0" step="0.01" max={totalNet} className="gp-input" value={initPayAmt} onChange={(e) => setInitPayAmt(e.target.value)} /></Field>
               <Field label="Payment Method">
-                <select className="gp-input" value={initPayMethod} onChange={(e) => setInitPayMethod(e.target.value as "cash" | "bank")}>
+                <select className="gp-input" value={initPayMethod} onChange={(e) => { setInitPayMethod(e.target.value as "cash" | "bank"); setInitAccountId(""); }}>
                   <option value="cash">Cash</option>
                   <option value="bank">Bank</option>
                 </select>
               </Field>
               {initPayMethod === "bank" ? (
                 <>
-                  <Field label="Bank Name"><input className="gp-input" value={bankName} onChange={(e) => setBankName(e.target.value)} /></Field>
-                  <Field label="Transaction Ref / Account"><input className="gp-input" value={transactionRef} onChange={(e) => setTransactionRef(e.target.value)} /></Field>
+                  <Field label="Bank Account *">
+                    <select className="gp-input" required value={initAccountId} onChange={(e) => setInitAccountId(e.target.value)}>
+                      <option value="">Select bank account</option>
+                      {createAccounts.banks.map((bank) => (
+                        <option key={bank.id} value={bank.id}>{bank.label}</option>
+                      ))}
+                    </select>
+                    {createAccounts.loading ? <p className="text-xs text-slate-500">Loading bank accounts…</p> : null}
+                    {createAccounts.error ? <p className="text-xs font-semibold text-rose-700">{createAccounts.error}</p> : null}
+                    {!createAccounts.loading && !createAccounts.error && createAccounts.banks.length === 0 ? (
+                      <p className="text-xs font-semibold text-rose-700">No active bank accounts configured</p>
+                    ) : null}
+                  </Field>
+                  <Field label="Transaction Ref *"><input className="gp-input" required value={transactionRef} onChange={(e) => setTransactionRef(e.target.value)} /></Field>
                 </>
               ) : null}
               <Field label="Linked Vendor (Optional)">
@@ -509,25 +527,35 @@ export default function SmartDynamicInvoicesPage() {
         </form>
       </Modal>
 
-      <Modal open={Boolean(payInv)} title={payInv ? `Record Payment — ${payInv.invoiceNo}` : ""} onClose={() => setPayInv(null)} compact>
+      <Modal open={Boolean(payInv)} title={payInv ? `Record Payment — ${payInv.invoiceNo}` : ""} onClose={() => !paying && setPayInv(null)} compact>
         {payInv ? (
           <form onSubmit={submitPayment} className="space-y-3">
-            <p className="text-xs text-[#64748B]">Outstanding: <b>{moneyTk(payInv.outstandingAmount)}</b></p>
-            <Field label="Amount (BDT) *"><input type="number" step="0.01" min="0.01" max={payInv.outstandingAmount} required className="gp-input" value={payAmt} onChange={(e) => setPayAmt(e.target.value)} /></Field>
-            <Field label="Method">
-              <select className="gp-input" value={payMethod} onChange={(e) => setPayMethod(e.target.value as "cash" | "bank")}>
-                <option value="cash">Cash</option>
-                <option value="bank">Bank</option>
-              </select>
+            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2.5 text-sm">
+              <p className="font-bold text-[#0F172A]">{payInv.invoiceNo}</p>
+              <p className="text-xs text-slate-600">
+                {payInv.passengerId?.fullName || "Passenger"} · {payInv.agentId?.name || payInv.clientType}
+              </p>
+              <p className="mt-1 text-xs text-slate-600">
+                Outstanding <b className="text-[#0F172A]">{moneyTk(payInv.outstandingAmount)}</b>
+              </p>
+            </div>
+            <Field label="Amount (BDT) *">
+              <input type="number" step="0.01" min="0.01" max={payInv.outstandingAmount} required className="gp-input" value={payAmt} onChange={(e) => setPayAmt(e.target.value)} />
             </Field>
-            {payMethod === "bank" ? (
-              <>
-                <Field label="Bank Name"><input className="gp-input" required value={payBank} onChange={(e) => setPayBank(e.target.value)} /></Field>
-                <Field label="Transaction Ref"><input className="gp-input" required value={payRef} onChange={(e) => setPayRef(e.target.value)} /></Field>
-              </>
-            ) : null}
+            <PaymentAccountFields
+              enabled={Boolean(payInv)}
+              method={payMethod}
+              onMethodChange={setPayMethod}
+              bankAccountId={payAccountId}
+              onBankAccountId={setPayAccountId}
+              transactionRef={payRef}
+              onTransactionRef={setPayRef}
+              amount={Number(payAmt) || 0}
+              direction="in"
+            />
+            {payError ? <p className="text-xs font-semibold text-rose-700">{payError}</p> : null}
             <div className="flex justify-end gap-2">
-              <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setPayInv(null)}>Cancel</button>
+              <button type="button" className="gp-btn gp-btn-ghost" disabled={paying} onClick={() => setPayInv(null)}>Cancel</button>
               <button type="submit" disabled={paying} className="gp-btn gp-btn-primary">{paying ? "Saving..." : "Record Payment"}</button>
             </div>
           </form>

@@ -95,6 +95,15 @@ const TASK_CARDS = [
   { key: "ticket", label: "Air Ticket" },
 ];
 
+/** Short labels in the validity dropdown. Values are prefixed so they cannot match valid/expiring_soon/expired. */
+const STAGE_MENU_OPTIONS = [
+  { value: "stage:medical", taskType: "medical", label: "Medical" },
+  { value: "stage:ttc", taskType: "ttc", label: "TTC" },
+  { value: "stage:finger", taskType: "finger", label: "Finger" },
+  { value: "stage:clearance", taskType: "clearance", label: "Clearance" },
+  { value: "stage:ticket", taskType: "ticket", label: "Ticket" },
+] as const;
+
 function PendingWorkInner() {
   const searchParams = useSearchParams();
   const [q, setQ] = useState(() => searchParams.get("q") || "");
@@ -170,6 +179,24 @@ function PendingWorkInner() {
     }, 150);
     return () => clearTimeout(timer);
   }, [loadData]);
+
+  const validityMenuValue =
+    expiryStatus !== "all" ? expiryStatus : taskType !== "all" ? `stage:${taskType}` : "all";
+
+  function onValidityMenuChange(value: string) {
+    setPage(1);
+    const stage = STAGE_MENU_OPTIONS.find((option) => option.value === value);
+    if (stage) {
+      setTaskType(stage.taskType);
+      setExpiryStatus("all");
+      return;
+    }
+    if (value === "all" && expiryStatus === "all") {
+      setTaskType("all");
+      return;
+    }
+    setExpiryStatus(value);
+  }
 
   function resetFilters() {
     setQ("");
@@ -446,17 +473,19 @@ function PendingWorkInner() {
 
           <select
             className="gp-input"
-            value={expiryStatus}
-            aria-label="Filter by passport expiry"
-            onChange={(e) => {
-              setExpiryStatus(e.target.value);
-              setPage(1);
-            }}
+            value={validityMenuValue}
+            aria-label="Filter by passport validity or processing stage"
+            onChange={(e) => onValidityMenuChange(e.target.value)}
           >
             <option value="all">All Passport Validity</option>
             <option value="valid">Valid (&gt;6m)</option>
             <option value="expiring_soon">Expiring Soon (&lt;6m)</option>
             <option value="expired">Expired</option>
+            {STAGE_MENU_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
           </select>
         </div>
 

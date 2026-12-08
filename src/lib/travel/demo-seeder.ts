@@ -302,9 +302,9 @@ export async function runShukranDemoSeed(opts: DemoSeedOptions = {}) {
   // Ensure Accounts & Roles
   if ((await Account.countDocuments()) === 0) {
     await Account.insertMany([
-      { name: "Main Cash Drawer", type: "cash", accountNumber: "CASH-HQ", balance: 650000, isActive: true },
-      { name: "Islami Bank Bangladesh PLC", type: "bank", accountNumber: "IBBL-2050-001", balance: 2450000, isActive: true },
-      { name: "Dutch-Bangla Bank PLC", type: "bank", accountNumber: "DBBL-1104-002", balance: 1120000, isActive: true },
+      { name: "Main Cash Drawer", type: "cash", accountNo: "CASH-HQ", balance: 650000, isActive: true },
+      { name: "Islami Bank Bangladesh PLC", type: "bank", accountNo: "IBBL-2050-001", balance: 2450000, isActive: true },
+      { name: "Dutch-Bangla Bank PLC", type: "bank", accountNo: "DBBL-1104-002", balance: 1120000, isActive: true },
     ]);
   }
   if ((await LedgerAccount.countDocuments()) === 0) {

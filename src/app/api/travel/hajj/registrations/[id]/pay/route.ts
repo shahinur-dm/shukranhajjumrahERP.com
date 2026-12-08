@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { recordTravelPaymentAtomic } from "@/lib/travel/invoice-service";
+import { paymentErrorMessage } from "@/lib/travel/payment-accounts";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { HajjRegistration } from "@/models/travel";
 
@@ -28,6 +29,7 @@ export async function POST(
       invoiceId: String(reg.invoiceId),
       amount: Number(body.amount || 0),
       method: body.method === "bank" ? "bank" : "cash",
+      bankAccountId: body.method === "bank" ? String(body.bankAccountId || "") : undefined,
       bankName: body.bankName,
       bankAccount: body.bankAccount,
       transactionRef: body.transactionRef,
@@ -41,6 +43,6 @@ export async function POST(
     return NextResponse.json({ data: { ...result, registration: updatedReg } }, { status: 201 });
   } catch (err) {
     const code = err instanceof Error ? err.message : "error";
-    return NextResponse.json({ error: code, message: code }, { status: 400 });
+    return NextResponse.json({ error: code, message: paymentErrorMessage(code) }, { status: 400 });
   }
 }

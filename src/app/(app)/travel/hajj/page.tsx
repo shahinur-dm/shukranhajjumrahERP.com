@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useLocale } from "next-intl";
 import { CreditCard, Plus, Printer, UserPlus } from "lucide-react";
 import { AlertBanner, EmptyState, Field, Modal, PageHeader, TableSkeleton } from "@/components/ui";
+import { PaymentAccountFields } from "@/components/travel/PaymentAccountFields";
 import { fmtDate, moneyTk, newIdempotencyKey, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
 
 type SeasonRow = {
@@ -77,7 +78,7 @@ export default function HajjManagementPage() {
   });
 
   const [payReg, setPayReg] = useState<RegRow | null>(null);
-  const [payForm, setPayForm] = useState({ amount: "", method: "cash", bankName: "", transactionRef: "", note: "" });
+  const [payForm, setPayForm] = useState({ amount: "", method: "cash" as "cash" | "bank", bankAccountId: "", transactionRef: "", note: "" });
   const [payKey, setPayKey] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -167,7 +168,7 @@ export default function HajjManagementPage() {
         body: JSON.stringify({
           amount: Number(payForm.amount),
           method: payForm.method,
-          bankName: payForm.bankName,
+          bankAccountId: payForm.method === "bank" ? payForm.bankAccountId : undefined,
           transactionRef: payForm.transactionRef,
           note: payForm.note,
           idempotencyKey: payKey,
@@ -320,7 +321,7 @@ export default function HajjManagementPage() {
                         onClick={() => {
                           setPayReg(r);
                           setPayKey(newIdempotencyKey("hajj-pay"));
-                          setPayForm({ amount: String(r.remainingAmount), method: "cash", bankName: "", transactionRef: "", note: "" });
+                          setPayForm({ amount: String(r.remainingAmount), method: "cash", bankAccountId: "", transactionRef: "", note: "" });
                         }}
                       >
                         <CreditCard className="h-3.5 w-3.5" /> Pay
@@ -392,18 +393,17 @@ export default function HajjManagementPage() {
           <form onSubmit={submitInstallmentPay} className="space-y-3">
             <p className="text-xs text-[#64748B]">Remaining Balance: <b>{moneyTk(payReg.remainingAmount)}</b></p>
             <Field label="Amount (BDT) *"><input type="number" step="0.01" min="0.01" max={payReg.remainingAmount} required className="gp-input" value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} /></Field>
-            <Field label="Method">
-              <select className="gp-input" value={payForm.method} onChange={(e) => setPayForm({ ...payForm, method: e.target.value })}>
-                <option value="cash">Cash</option>
-                <option value="bank">Bank</option>
-              </select>
-            </Field>
-            {payForm.method === "bank" ? (
-              <>
-                <Field label="Bank Name"><input className="gp-input" required value={payForm.bankName} onChange={(e) => setPayForm({ ...payForm, bankName: e.target.value })} /></Field>
-                <Field label="Transaction Ref"><input className="gp-input" required value={payForm.transactionRef} onChange={(e) => setPayForm({ ...payForm, transactionRef: e.target.value })} /></Field>
-              </>
-            ) : null}
+            <PaymentAccountFields
+              enabled={Boolean(payReg)}
+              method={payForm.method}
+              onMethodChange={(method) => setPayForm((prev) => ({ ...prev, method, bankAccountId: method === "cash" ? "" : prev.bankAccountId }))}
+              bankAccountId={payForm.bankAccountId}
+              onBankAccountId={(bankAccountId) => setPayForm((prev) => ({ ...prev, bankAccountId }))}
+              transactionRef={payForm.transactionRef}
+              onTransactionRef={(transactionRef) => setPayForm((prev) => ({ ...prev, transactionRef }))}
+              amount={Number(payForm.amount) || 0}
+              direction="in"
+            />
             <Field label="Note"><input className="gp-input" value={payForm.note} onChange={(e) => setPayForm({ ...payForm, note: e.target.value })} /></Field>
             <div className="flex justify-end gap-2">
               <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setPayReg(null)}>Cancel</button>

@@ -472,6 +472,32 @@ const AccountSchema = new Schema(
   { timestamps: true },
 );
 
+/** Movement history for payment accounts (cash drawers and bank accounts). */
+const AccountLedgerEntrySchema = new Schema(
+  {
+    accountId: { type: Schema.Types.ObjectId, ref: "Account", required: true, index: true },
+    accountName: { type: String, default: "" },
+    direction: { type: String, enum: ["in", "out"], required: true },
+    amount: { type: Number, required: true, min: 0 },
+    balanceAfter: { type: Number, required: true },
+    sourceType: {
+      type: String,
+      enum: ["travel_invoice_payment", "travel_vendor_payment"],
+      required: true,
+    },
+    sourceId: { type: Schema.Types.ObjectId, required: true, index: true },
+    sourceNo: { type: String, default: "" },
+    referenceType: { type: String, enum: ["invoice", "vendor_bill"], required: true },
+    referenceId: { type: Schema.Types.ObjectId },
+    referenceNo: { type: String, default: "" },
+    note: { type: String, default: "" },
+    entryDate: { type: Date, default: Date.now, index: true },
+    idempotencyKey: { type: String, unique: true, sparse: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true },
+);
+
 /** Chart of Accounts (GL) — separate from payment wallets */
 const LedgerAccountSchema = new Schema(
   {
@@ -1251,6 +1277,8 @@ export const StockTransfer =
 export const StockAdjustment =
   models.StockAdjustment || model("StockAdjustment", StockAdjustmentSchema);
 export const Account = models.Account || model("Account", AccountSchema);
+export const AccountLedgerEntry =
+  models.AccountLedgerEntry || model("AccountLedgerEntry", AccountLedgerEntrySchema);
 export const LedgerAccount =
   models.LedgerAccount || model("LedgerAccount", LedgerAccountSchema);
 export const JournalEntry =

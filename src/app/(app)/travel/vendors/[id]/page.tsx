@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowLeft, CreditCard, Printer } from "lucide-react";
 import { AlertBanner, Field, Modal, PageHeader } from "@/components/ui";
+import { PaymentAccountFields } from "@/components/travel/PaymentAccountFields";
 import { fmtDate, moneyTk, newIdempotencyKey, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
 
 type VendorBillRow = {
@@ -49,7 +50,7 @@ export default function VendorLedgerPage() {
   const [banner, setBanner] = useState<{ tone: "success" | "error"; message: string } | null>(null);
 
   const [payBill, setPayBill] = useState<VendorBillRow | null>(null);
-  const [payForm, setPayForm] = useState({ amount: "", method: "cash", bankName: "", bankAccount: "", transactionRef: "", note: "" });
+  const [payForm, setPayForm] = useState({ amount: "", method: "cash" as "cash" | "bank", bankAccountId: "", transactionRef: "", note: "" });
   const [payKey, setPayKey] = useState("");
   const [paying, setPaying] = useState(false);
 
@@ -89,8 +90,7 @@ export default function VendorLedgerPage() {
           vendorBillId: payBill._id,
           amount: Number(payForm.amount),
           method: payForm.method,
-          bankName: payForm.bankName,
-          bankAccount: payForm.bankAccount,
+          bankAccountId: payForm.method === "bank" ? payForm.bankAccountId : undefined,
           transactionRef: payForm.transactionRef,
           note: payForm.note,
           idempotencyKey: payKey,
@@ -172,7 +172,7 @@ export default function VendorLedgerPage() {
                         onClick={() => {
                           setPayBill(b);
                           setPayKey(newIdempotencyKey("vp"));
-                          setPayForm({ amount: String(b.outstandingAmount), method: "cash", bankName: "", bankAccount: "", transactionRef: "", note: "" });
+                          setPayForm({ amount: String(b.outstandingAmount), method: "cash", bankAccountId: "", transactionRef: "", note: "" });
                         }}
                       >
                         <CreditCard className="h-3.5 w-3.5" /> Pay
@@ -216,18 +216,17 @@ export default function VendorLedgerPage() {
             <Field label="Amount (BDT) *">
               <input type="number" step="0.01" max={payBill.outstandingAmount} min="0.01" required className="gp-input" value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} />
             </Field>
-            <Field label="Payment Method">
-              <select className="gp-input" value={payForm.method} onChange={(e) => setPayForm({ ...payForm, method: e.target.value })}>
-                <option value="cash">Cash</option>
-                <option value="bank">Bank</option>
-              </select>
-            </Field>
-            {payForm.method === "bank" ? (
-              <>
-                <Field label="Bank Name"><input className="gp-input" required value={payForm.bankName} onChange={(e) => setPayForm({ ...payForm, bankName: e.target.value })} /></Field>
-                <Field label="Transaction Ref"><input className="gp-input" required value={payForm.transactionRef} onChange={(e) => setPayForm({ ...payForm, transactionRef: e.target.value })} /></Field>
-              </>
-            ) : null}
+            <PaymentAccountFields
+              enabled={Boolean(payBill)}
+              method={payForm.method}
+              onMethodChange={(method) => setPayForm((prev) => ({ ...prev, method, bankAccountId: method === "cash" ? "" : prev.bankAccountId }))}
+              bankAccountId={payForm.bankAccountId}
+              onBankAccountId={(bankAccountId) => setPayForm((prev) => ({ ...prev, bankAccountId }))}
+              transactionRef={payForm.transactionRef}
+              onTransactionRef={(transactionRef) => setPayForm((prev) => ({ ...prev, transactionRef }))}
+              amount={Number(payForm.amount) || 0}
+              direction="out"
+            />
             <Field label="Note"><input className="gp-input" value={payForm.note} onChange={(e) => setPayForm({ ...payForm, note: e.target.value })} /></Field>
             <div className="flex justify-end gap-2">
               <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setPayBill(null)}>Cancel</button>

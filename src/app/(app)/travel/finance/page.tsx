@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useLocale } from "next-intl";
 import { CreditCard, Plus, Printer } from "lucide-react";
 import { AlertBanner, EmptyState, Field, Modal, PageHeader } from "@/components/ui";
+import { PaymentAccountFields } from "@/components/travel/PaymentAccountFields";
 import { fmtDate, moneyTk, newIdempotencyKey, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
 
 type FinanceSummary = {
@@ -75,8 +76,9 @@ export default function TravelFinancePage() {
   const [billForm, setBillForm] = useState({ vendorId: "", passengerId: "", serviceType: "air_ticket", totalCost: "", description: "" });
 
   const [payBill, setPayBill] = useState<VendorBillRow | null>(null);
-  const [payForm, setPayForm] = useState({ amount: "", method: "cash", bankName: "", transactionRef: "", note: "" });
+  const [payForm, setPayForm] = useState({ amount: "", method: "cash" as "cash" | "bank", bankAccountId: "", transactionRef: "", note: "" });
   const [payKey, setPayKey] = useState("");
+  const [payError, setPayError] = useState("");
 
   const [expModal, setExpModal] = useState(false);
   const [expForm, setExpForm] = useState({ title: "", category: "Office & Admin", amount: "", method: "cash", note: "" });
@@ -134,7 +136,12 @@ export default function TravelFinancePage() {
   async function submitVendorPayment(e: FormEvent) {
     e.preventDefault();
     if (!payBill) return;
+    if (payForm.method === "bank" && !payForm.bankAccountId) {
+      setPayError("Select a bank account.");
+      return;
+    }
     setBusy(true);
+    setPayError("");
     try {
       const res = await fetch("/api/travel/vendor-payments", {
         method: "POST",
@@ -143,7 +150,7 @@ export default function TravelFinancePage() {
           vendorBillId: payBill._id,
           amount: Number(payForm.amount),
           method: payForm.method,
-          bankName: payForm.bankName,
+          bankAccountId: payForm.method === "bank" ? payForm.bankAccountId : undefined,
           transactionRef: payForm.transactionRef,
           note: payForm.note,
           idempotencyKey: payKey,
@@ -155,7 +162,7 @@ export default function TravelFinancePage() {
       setBanner({ tone: "success", message: "Vendor payment recorded cleanly." });
       await load();
     } catch (err) {
-      setBanner({ tone: "error", message: err instanceof Error ? err.message : "Error" });
+      setPayError(err instanceof Error ? err.message : "Payment could not be saved.");
     } finally {
       setBusy(false);
     }
@@ -350,7 +357,8 @@ export default function TravelFinancePage() {
                           onClick={() => {
                             setPayBill(b);
                             setPayKey(newIdempotencyKey("vp"));
-                            setPayForm({ amount: String(b.outstandingAmount), method: "cash", bankName: "", transactionRef: "", note: "" });
+                            setPayError("");
+                            setPayForm({ amount: String(b.outstandingAmount), method: "cash", bankAccountId: "", transactionRef: "", note: "" });
                           }}
                         >
                           <CreditCard className="h-3.5 w-3.5" /> Pay
@@ -462,25 +470,36 @@ export default function TravelFinancePage() {
       </Modal>
 
       {/* Pay Vendor Bill Modal */}
-      <Modal open={Boolean(payBill)} title={payBill ? `Pay Vendor Bill ${payBill.billNo}` : ""} onClose={() => setPayBill(null)} compact>
+      <Modal open={Boolean(payBill)} title={payBill ? `Pay Vendor Bill ${payBill.billNo}` : ""} onClose={() => !busy && setPayBill(null)} compact>
         {payBill ? (
           <form onSubmit={submitVendorPayment} className="space-y-3">
-            <p className="text-xs text-[#64748B]">Vendor: <b>{payBill.vendorId?.name}</b> · Outstanding: <b>{moneyTk(payBill.outstandingAmount)}</b></p>
-            <Field label="Amount (BDT) *"><input type="number" step="0.01" min="0.01" max={payBill.outstandingAmount} required className="gp-input" value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} /></Field>
-            <Field label="Method">
-              <select className="gp-input" value={payForm.method} onChange={(e) => setPayForm({ ...payForm, method: e.target.value })}>
-                <option value="cash">Cash</option>
-                <option value="bank">Bank</option>
-              </select>
+            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2.5 text-sm">
+              <p className="font-bold text-[#0F172A]">{payBill.billNo}</p>
+              <p className="text-xs text-slate-600">
+                {payBill.vendorId?.name || "Vendor"}
+                {payBill.passengerId?.fullName ? ` · ${payBill.passengerId.fullName}` : ""}
+              </p>
+              <p className="mt-1 text-xs text-slate-600">
+                Outstanding <b className="text-[#0F172A]">{moneyTk(payBill.outstandingAmount)}</b>
+              </p>
+            </div>
+            <Field label="Amount (BDT) *">
+              <input type="number" step="0.01" min="0.01" max={payBill.outstandingAmount} required className="gp-input" value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} />
             </Field>
-            {payForm.method === "bank" ? (
-              <>
-                <Field label="Bank Name"><input className="gp-input" required value={payForm.bankName} onChange={(e) => setPayForm({ ...payForm, bankName: e.target.value })} /></Field>
-                <Field label="Transaction Ref"><input className="gp-input" required value={payForm.transactionRef} onChange={(e) => setPayForm({ ...payForm, transactionRef: e.target.value })} /></Field>
-              </>
-            ) : null}
+            <PaymentAccountFields
+              enabled={Boolean(payBill)}
+              method={payForm.method}
+              onMethodChange={(method) => setPayForm((prev) => ({ ...prev, method, bankAccountId: method === "cash" ? "" : prev.bankAccountId }))}
+              bankAccountId={payForm.bankAccountId}
+              onBankAccountId={(bankAccountId) => setPayForm((prev) => ({ ...prev, bankAccountId }))}
+              transactionRef={payForm.transactionRef}
+              onTransactionRef={(transactionRef) => setPayForm((prev) => ({ ...prev, transactionRef }))}
+              amount={Number(payForm.amount) || 0}
+              direction="out"
+            />
+            {payError ? <p className="text-xs font-semibold text-rose-700">{payError}</p> : null}
             <div className="flex justify-end gap-2">
-              <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setPayBill(null)}>Cancel</button>
+              <button type="button" className="gp-btn gp-btn-ghost" disabled={busy} onClick={() => setPayBill(null)}>Cancel</button>
               <button type="submit" disabled={busy} className="gp-btn gp-btn-primary">{busy ? "Processing..." : "Pay Vendor"}</button>
             </div>
           </form>

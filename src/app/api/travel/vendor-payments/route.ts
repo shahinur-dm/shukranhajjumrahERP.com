@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectDB, runInTransaction } from "@/lib/db";
 import { ensureTravelDefaults, nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
 import { calcBillStatus, roundMoney } from "@/lib/travel/money";
+import { paymentAccountSnapshot, paymentErrorMessage, postAccountMovement, resolvePaymentAccount } from "@/lib/travel/payment-accounts";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { VendorBill, VendorPayment } from "@/models/travel";
 
@@ -57,8 +58,15 @@ export async function POST(req: NextRequest) {
         throw new Error("payment_exceeds_outstanding");
       }
 
+      const method = body.method === "bank" ? "bank" : "cash";
+      const wallet = await resolvePaymentAccount({
+        method,
+        bankAccountId: method === "bank" ? String(body.bankAccountId || "") : undefined,
+        session: txSession,
+      });
       const paymentNo = await nextTravelCode("travel_vendor_pay_no", "SHU-VP", txSession);
       const payDate = body.paymentDate ? new Date(body.paymentDate) : new Date();
+      const walletSnap = method === "bank" ? paymentAccountSnapshot(wallet) : null;
 
       const [payment] = await VendorPayment.create(
         [
@@ -68,9 +76,10 @@ export async function POST(req: NextRequest) {
             vendorBillId: bill._id,
             passengerId: bill.passengerId || undefined,
             amount,
-            method: body.method === "bank" ? "bank" : "cash",
-            bankName: String(body.bankName || "").trim(),
-            bankAccount: String(body.bankAccount || "").trim(),
+            method,
+            bankAccountId: walletSnap?.bankAccountId,
+            bankName: walletSnap?.bankName || "",
+            bankAccount: walletSnap?.bankAccount || "",
             transactionRef: String(body.transactionRef || "").trim(),
             paymentDate: payDate,
             note: String(body.note || "").trim(),
@@ -80,6 +89,21 @@ export async function POST(req: NextRequest) {
         ],
         txSession ? { session: txSession } : undefined,
       );
+
+      await postAccountMovement({
+        account: wallet,
+        direction: "out",
+        amount,
+        sourceType: "travel_vendor_payment",
+        sourceId: payment._id,
+        sourceNo: paymentNo,
+        referenceType: "vendor_bill",
+        referenceId: bill._id,
+        referenceNo: bill.billNo,
+        note: String(body.note || "").trim() || `Payment for ${bill.billNo}`,
+        actorId: session.id,
+        session: txSession,
+      });
 
       const nextState = calcBillStatus(bill.totalCost, roundMoney(bill.paidAmount) + amount);
       bill.paidAmount = nextState.paidAmount;
@@ -105,6 +129,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ data: result }, { status: 201 });
   } catch (err) {
     const code = err instanceof Error ? err.message : "error";
-    return NextResponse.json({ error: code, message: code }, { status: 400 });
+    return NextResponse.json({ error: code, message: paymentErrorMessage(code) }, { status: 400 });
   }
 }
