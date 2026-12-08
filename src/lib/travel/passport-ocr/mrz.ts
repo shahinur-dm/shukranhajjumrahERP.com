@@ -325,7 +325,49 @@ export function lookupCountryFromNationalityText(text: string): {
   if (/BRITISH\s+CITIZEN/.test(norm)) {
     return { valid: true, code: "GBR", country: "United Kingdom", nationality: "British" };
   }
+  const code = canonicalNationalityCode(text);
+  if (code && COUNTRY_ALPHA3[code]) {
+    const found = COUNTRY_ALPHA3[code]!;
+    return { valid: true, code, country: found.country, nationality: found.nationality };
+  }
   return { valid: false, code: "", country: "", nationality: "" };
+}
+
+/**
+ * Map equivalent passport nationality strings (BGD, Bangladesh, Bangladeshi)
+ * to one ISO code. Longest country or demonym match wins so INDIA does not
+ * swallow INDONESIA.
+ */
+export function canonicalNationalityCode(text: string): string {
+  const direct = String(text || "").toUpperCase().replace(/[^A-Z]/g, "");
+  if (direct.length === 3 && COUNTRY_ALPHA3[direct]) return direct;
+  const folded = direct;
+  if (folded.length < 4) return "";
+  let best = "";
+  let bestLen = 0;
+  for (const [code, info] of Object.entries(COUNTRY_ALPHA3)) {
+    const country = info.country.toUpperCase().replace(/[^A-Z]/g, "");
+    const nationality = info.nationality.toUpperCase().replace(/[^A-Z]/g, "");
+    if (country.length >= 5 && folded.includes(country) && country.length > bestLen) {
+      best = code;
+      bestLen = country.length;
+    }
+    if (nationality.length >= 5 && folded.includes(nationality) && nationality.length > bestLen) {
+      best = code;
+      bestLen = nationality.length;
+    }
+  }
+  return best;
+}
+
+export function nationalitiesEquivalent(a: string, b: string): boolean {
+  const left = String(a || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const right = String(b || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!left || !right) return false;
+  if (left === right) return true;
+  const ca = canonicalNationalityCode(a);
+  const cb = canonicalNationalityCode(b);
+  return Boolean(ca && cb && ca === cb);
 }
 
 function parseMrzDate(yymmdd: string, kind: "dob" | "expiry"): string | null {

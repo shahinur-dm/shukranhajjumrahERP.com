@@ -14,6 +14,7 @@ import {
   type SegmentedPassportLayout,
 } from "./layout";
 import { extractMrzCandidates, parseTd3Mrz, type ParsedMrz } from "./mrz";
+import { recognizePassportRgba, warmPaddleOcr } from "./paddle-engine";
 import {
   extractBioFieldsFromBoxes,
   extractNameStripFields,
@@ -122,6 +123,7 @@ export type OcrStageDiagnostics = {
   rejectedFieldCount: number;
   rejectionReasons: string[];
   failureStage?: string;
+  recognitionEngine?: string;
 };
 
 export type PassportScanResponse = {
@@ -204,7 +206,10 @@ async function getSlotWorker(slot: WorkerSlot): Promise<WorkerType> {
 }
 
 export async function warmUpOcrWorkers(): Promise<void> {
-  await Promise.allSettled(workerSlots.map((slot) => getSlotWorker(slot)));
+  await Promise.allSettled([
+    warmPaddleOcr(),
+    ...workerSlots.map((slot) => getSlotWorker(slot)),
+  ]);
 }
 
 async function runOnOcrPool<T>(fn: (worker: WorkerType) => Promise<T>): Promise<T> {
@@ -592,42 +597,76 @@ async function analyzeImagePage(
   let mrzCandidatePairs = 0;
   const rejectionReasons: string[] = [];
 
-  // Pre-warm both pool workers early if not yet ready
-  void warmUpOcrWorkers();
+  // Keep the PaddleOCR session warm. Tesseract workers start only if the MRZ fallback needs them.
+  void warmPaddleOcr();
 
-  // Stage 1: Fast Upright-First Coarse Pass (~1050px) — probe rotations in parallel ONLY if unreadable horizontally
+  // Stage 1: One layout-aware PaddleOCR pass. Tesseract full-page passes run only if that engine is unavailable.
   const tPre0 = performance.now();
   let raster = await loadOrientedRaster(imgBuf, 0);
   let paperRect = detectBrightPaperBounds(raster.rgba, raster.width, raster.height);
-
-  const coarseVariants0 = await raster.cropOcrVariants(paperRect, {
-    targetWidth: paperRect.width < 750 ? 760 : Math.min(1080, Math.max(820, paperRect.width)),
-  });
+  let paddleVisual: Awaited<ReturnType<typeof recognizePassportRgba>> | null = null;
+  try {
+    paddleVisual = await recognizePassportRgba(raster.rgba, raster.width, raster.height);
+    if (paddleVisual.sideways) {
+      orientationProbes += 1;
+      raster = await loadOrientedRaster(imgBuf, 90);
+      paperRect = detectBrightPaperBounds(raster.rgba, raster.width, raster.height);
+      const rotated = await recognizePassportRgba(raster.rgba, raster.width, raster.height);
+      if (!rotated.sideways && rotated.words.length >= paddleVisual.words.length) {
+        paddleVisual = rotated;
+      } else if (rotated.sideways) {
+        orientationProbes += 1;
+        raster = await loadOrientedRaster(imgBuf, 270);
+        paperRect = detectBrightPaperBounds(raster.rgba, raster.width, raster.height);
+        const rotated270 = await recognizePassportRgba(raster.rgba, raster.width, raster.height);
+        if (!rotated270.sideways) paddleVisual = rotated270;
+      }
+    }
+  } catch {
+    paddleVisual = null;
+  }
+  const paddleOk = Boolean(paddleVisual && !paddleVisual.sideways && paddleVisual.words.length >= 8);
   preprocessMs += Math.round(performance.now() - tPre0);
 
-  const tC0 = performance.now();
-  const coarseRes0 = await runOnOcrPool((worker) =>
-    recognizeWithBoxes(worker, coarseVariants0[0]!.buf, { psm: "3", whitelist: "" }),
-  );
-  coarseOcrMs += Math.round(performance.now() - tC0);
-  ocrPasses += 1;
+  let bestCoarseWords: OcrWordBox[] = [];
+  let bestCoarseText = embeddedPdfText;
+  let bestCoarseConf = 0;
+  let bestLayoutScore = scoreLayoutPassText(embeddedPdfText);
 
-  let bestCoarseWords = rescaleWords(
-    coarseRes0.words,
-    coarseVariants0[0]!.w,
-    coarseVariants0[0]!.h,
-    paperRect.width,
-    paperRect.height,
-  ).map((w) => ({
-    ...w,
-    x0: w.x0 + paperRect.left,
-    x1: w.x1 + paperRect.left,
-    y0: w.y0 + paperRect.top,
-    y1: w.y1 + paperRect.top,
-  }));
-  let bestCoarseText = coarseRes0.text;
-  let bestCoarseConf = coarseRes0.confidence;
-  let bestLayoutScore = scoreLayoutPassText([embeddedPdfText, coarseRes0.text].filter(Boolean).join("\n"));
+  if (paddleOk && paddleVisual) {
+    bestCoarseWords = paddleVisual.words;
+    bestCoarseText = [embeddedPdfText, paddleVisual.text].filter(Boolean).join("\n");
+    bestCoarseConf = paddleVisual.confidence;
+    bestLayoutScore = Math.max(bestLayoutScore, scoreLayoutPassText(paddleVisual.text), 80);
+    coarseOcrMs += paddleVisual.detMs + paddleVisual.recMs;
+    ocrPasses += 1;
+  } else {
+    const coarseVariants0 = await raster.cropOcrVariants(paperRect, {
+      targetWidth: paperRect.width < 750 ? 760 : Math.min(1080, Math.max(820, paperRect.width)),
+    });
+    const tC0 = performance.now();
+    const coarseRes0 = await runOnOcrPool((worker) =>
+      recognizeWithBoxes(worker, coarseVariants0[0]!.buf, { psm: "3", whitelist: "" }),
+    );
+    coarseOcrMs += Math.round(performance.now() - tC0);
+    ocrPasses += 1;
+    bestCoarseWords = rescaleWords(
+      coarseRes0.words,
+      coarseVariants0[0]!.w,
+      coarseVariants0[0]!.h,
+      paperRect.width,
+      paperRect.height,
+    ).map((w) => ({
+      ...w,
+      x0: w.x0 + paperRect.left,
+      x1: w.x1 + paperRect.left,
+      y0: w.y0 + paperRect.top,
+      y1: w.y1 + paperRect.top,
+    }));
+    bestCoarseText = [embeddedPdfText, coarseRes0.text].filter(Boolean).join("\n");
+    bestCoarseConf = coarseRes0.confidence;
+    bestLayoutScore = scoreLayoutPassText(bestCoarseText);
+  }
 
   const buildLines = (ws: OcrWordBox[], conf: number) => {
     const m = new Map<number, OcrWordBox[]>();
@@ -808,19 +847,29 @@ async function analyzeImagePage(
   };
 
   const tpParallel0 = performance.now();
+  const mrzAlreadyGood = Boolean(
+    paddleOk &&
+      bestMrz?.checks.passportNumberValid &&
+      bestMrz.checks.dobValid &&
+      bestMrz.checks.expiryValid,
+  );
   const [mrzVars, bioVariants, personalVars] = await Promise.all([
-    raster.cropOcrVariants(mrzMainBand, {
-      targetWidth: isLowResScan ? 1750 : 1850,
-      gammaContrast: true,
-      redSharpen: isLowResScan,
-      skipGentle: isLowResScan,
-    }),
-    raster.cropOcrVariants(layout.bioPageRect, {
-      targetWidth: isLowResScan ? 1240 : 1340,
-      redSharpen: true,
-      skipGentle: isLowResScan,
-    }),
-    layout.personalPageRect
+    mrzAlreadyGood
+      ? Promise.resolve([])
+      : raster.cropOcrVariants(mrzMainBand, {
+          targetWidth: isLowResScan ? 1750 : 1850,
+          gammaContrast: true,
+          redSharpen: isLowResScan,
+          skipGentle: isLowResScan,
+        }),
+    paddleOk
+      ? Promise.resolve([])
+      : raster.cropOcrVariants(layout.bioPageRect, {
+          targetWidth: isLowResScan ? 1240 : 1340,
+          redSharpen: true,
+          skipGentle: isLowResScan,
+        }),
+    !paddleOk && layout.personalPageRect
       ? raster.cropOcrVariants(layout.personalPageRect, {
           targetWidth: isLowResScan ? 980 : 1140,
           gammaContrast: false,
@@ -831,10 +880,18 @@ async function analyzeImagePage(
 
   // Worker Stream A: Fast MRZ recognition, then Personal Page (if personal fields still incomplete)
   const runStreamA = async () => {
+    if (
+      paddleOk &&
+      bestMrz?.checks.passportNumberValid &&
+      bestMrz.checks.dobValid &&
+      bestMrz.checks.expiryValid
+    ) {
+      return;
+    }
     const gammaVar = mrzVars.find((v) => v.kind === "gamma") || mrzVars[0]!;
     const gentleVar = mrzVars.find((v) => v.kind === "gentle") || mrzVars[0]!;
     const mrzRedVar = mrzVars.find((v) => v.kind === "red_sharpen") || gammaVar;
-    const mrzAttempts: Array<{ buf: Buffer; wl: string }> = isLowResScan
+    const mrzAttemptsAll: Array<{ buf: Buffer; wl: string }> = isLowResScan
       ? [
           { buf: gammaVar.buf, wl: "" },
           { buf: mrzRedVar.buf, wl: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<" },
@@ -844,6 +901,7 @@ async function analyzeImagePage(
           { buf: gammaVar.buf, wl: "" },
           { buf: gammaVar.buf, wl: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<" },
         ];
+    const mrzAttempts = paddleOk ? mrzAttemptsAll.slice(0, 1) : mrzAttemptsAll;
 
     for (let attemptIdx = 0; attemptIdx < mrzAttempts.length; attemptIdx += 1) {
       const att = mrzAttempts[attemptIdx]!;
@@ -873,6 +931,7 @@ async function analyzeImagePage(
 
     // Hologram red-channel fallback on MRZ only for high-res scans if core checks still incomplete
     if (
+      !paddleOk &&
       !isLowResScan &&
       !(bestMrz?.checks.passportNumberValid && bestMrz.checks.dobValid && bestMrz.checks.expiryValid) &&
       performance.now() - tStart < SCAN_SOFT_BUDGET_MS - 5_000
@@ -939,6 +998,7 @@ async function analyzeImagePage(
   const collectedBioWords: OcrWordBox[] = [...bestCoarseWords];
 
   const runStreamB = async () => {
+    if (paddleOk) return;
     const redVar = bioVariants.find((v) => v.kind === "red_sharpen") || bioVariants[0]!;
     const gentleVar = bioVariants.find((v) => v.kind === "gentle") || bioVariants[0]!;
     const bioRunList = isLowResScan ? [redVar] : [redVar, gentleVar];
@@ -1016,6 +1076,7 @@ async function analyzeImagePage(
   );
 
   if (
+    !paddleOk &&
     !personalMatchesMrz &&
     bioNameDiffers &&
     !(isLowResScan && bioFieldsBox.givenName && bioFieldsBox.surname) &&
@@ -1196,6 +1257,7 @@ async function analyzeImagePage(
     rejectedFieldCount,
     rejectionReasons,
     failureStage: result.extractionStatus === "failed" ? "extraction_empty" : undefined,
+    recognitionEngine: paddleOk ? "paddleocr-pp-ocrv4-en" : "tesseract.js",
   };
 
   const portraitBox = {

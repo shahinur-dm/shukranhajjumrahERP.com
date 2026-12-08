@@ -369,7 +369,12 @@ export default function TravelPassengersPage() {
         dateOfBirth: pick(prev.dateOfBirth, f.dateOfBirth),
         passportExpiryDate: pick(prev.passportExpiryDate, f.passportExpiryDate),
         passportIssueDate: pick(prev.passportIssueDate, f.passportIssueDate),
-        gender: mode === "overwrite_all" || !prev.fullName.trim() ? f.gender || prev.gender : prev.gender,
+        gender:
+          candidate.result.reviewMetadata?.gender?.status &&
+          candidate.result.reviewMetadata.gender.status !== "not_detected" &&
+          (mode === "overwrite_all" || !prev.fullName.trim())
+            ? f.gender || prev.gender
+            : prev.gender,
         nationality: pickNationality(prev.nationality, f.nationality),
         address: pick(prev.address, f.address),
         givenName: pick(prev.givenName, f.givenName),

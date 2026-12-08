@@ -3,6 +3,7 @@ import type { ParsedMrz } from "./mrz";
 import {
   isValidIsoCountryCode,
   lookupCountryFromNationalityText,
+  nationalitiesEquivalent,
   mapIsoCountryCode,
 } from "./mrz";
 
@@ -125,6 +126,23 @@ export function parseFlexiblePassportDate(
     .trim();
   if (!s) return null;
 
+  // Printed dates sometimes have no spaces: "14MAY1988"
+  const compact = s.replace(/[^A-Z0-9]/g, "");
+  const mCompact = compact.match(
+    /(\d{1,2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC)(\d{4})/,
+  );
+  if (mCompact) {
+    const dd = Number(mCompact[1]);
+    const mm = MONTHS[mCompact[2]!];
+    const yyyy = Number(mCompact[3]);
+    if (mm && dd >= 1 && dd <= 31 && yyyy >= 1900 && yyyy <= 2100) {
+      return {
+        iso: `${yyyy}-${mm}-${String(dd).padStart(2, "0")}`,
+        ambiguous: false,
+      };
+    }
+  }
+
   // e.g. "11 JAN 2026" or "14 MAY/MAI 1988" (handles O->0, I->1 in digits)
   const mText = s.match(
     /(\d{1,2})\s+([A-Z]{3,4})(?:\/[A-Z]{2,5})?\s+(\d{4})/,
@@ -209,10 +227,20 @@ function cleanHumanName(v: string): string {
     .trim();
 }
 
+function isFragmentedOcrName(v: string): boolean {
+  const tokens = v.toUpperCase().replace(/[^A-Z\s]/g, " ").trim().split(/\s+/).filter(Boolean);
+  if (tokens.length < 2) return false;
+  const short = tokens.filter((token) => token.length <= 2).length;
+  return short >= Math.ceil(tokens.length * 0.6);
+}
+
 function isPlausibleHumanName(v: string): boolean {
   if (!v || v.length < 2) return false;
   if (/\d/.test(v)) return false;
   if (!/[A-Za-z]{2,}/.test(v)) return false;
+  if (isFragmentedOcrName(v)) return false;
+  const tokens = v.toUpperCase().replace(/[^A-Z\s]/g, " ").trim().split(/\s+/).filter(Boolean);
+  if (tokens.length >= 2 && tokens.every((token) => token.length <= 2)) return false;
   return true;
 }
 
@@ -351,7 +379,11 @@ export function extractBioFieldsFromBoxes(
     const cy = (w.y0 + w.y1) / 2;
     const ww = w.x1 - w.x0;
     const wh = w.y1 - w.y0;
-    if (cy > pageHeight * 0.77) return false; // Exclude bottom MRZ region
+    if (cy > pageHeight * 0.9) return false;
+    if (cy > pageHeight * 0.74) {
+      const compact = w.text.replace(/\s+/g, "");
+      if (compact.includes("<") || /^[A-Z0-9<]{18,}$/.test(compact)) return false;
+    }
     if (cx < pageWidth * 0.08 && wh > ww * 1.4) return false; // Left vertical perforation
     if (cx < pageWidth * 0.30 && cy > pageHeight * 0.19 && cy < pageHeight * 0.73) return false; // Portrait area
     if (cx > pageWidth * 0.85 && cy > pageHeight * 0.25) return false; // Far-right ghost portrait / flag emblem
@@ -530,6 +562,7 @@ export function extractBioFieldsFromBoxes(
     // Remove accidental leading/trailing date fragment if column boundary drifted
     let auth = values.issuingAuthority
       .replace(/\b\d{1,2}\s+(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s+\d{4}\b/gi, "")
+      .replace(/\bDIPI([A-Z]{3,16})\b/g, "DIP/$1")
       .replace(/[^\w\s/\-,.]/g, " ");
     auth = cleanLabelValue(auth);
     if (auth.length >= 3 && !isDateLikeString(auth)) out.issuingAuthority = auth;
@@ -712,9 +745,145 @@ function extractInlineOrNextLine(
       return trimmed;
     }
     const nextLine = lines[i + 1]?.trim() || "";
-    if (nextLine && !stopLabels.test(nextLine)) {
+    if (
+      nextLine &&
+      !stopLabels.test(nextLine) &&
+      !/(?:address|telephone|phone|mobile)/i.test(nextLine)
+    ) {
       return cleanLineFallbackValue(nextLine);
     }
+  }
+  return "";
+}
+
+function lettersOnly(value: string): string {
+  return value.toUpperCase().replace(/[^A-Z]/g, "");
+}
+
+function normalizeCapturedPhone(raw: string): string {
+  let compact = raw.trim().replace(/[^\d+oO]/g, "");
+  if (/^[oO]880/.test(compact)) compact = `+${compact.slice(1)}`;
+  if (/^8801\d{9}$/.test(compact)) compact = `+${compact}`;
+  if (/^\+8801\d{9}$/.test(compact)) return compact;
+  if (/^01[3-9]\d{8}$/.test(compact)) return compact;
+  if (/^\+\d{8,15}$/.test(compact)) return compact;
+  return "";
+}
+
+function isPhoneLine(line: string): boolean {
+  const compact = line.replace(/[^\d+oO]/g, "");
+  return /^(?:\+|o|O)?8801\d{9}$/.test(compact) || /^01[3-9]\d{8}$/.test(compact);
+}
+
+function looksLikeAddressLine(line: string): boolean {
+  return /\d/.test(line) && /[A-Za-z]/.test(line) && line.replace(/[^A-Za-z0-9]/g, "").length >= 6;
+}
+
+/**
+ * Bangladesh personal-data pages often print Permanent Address and the
+ * emergency block without reliable label spacing. Read those blocks from
+ * label anchors and stop before the next address or telephone.
+ */
+export function extractSecondaryContactBlocks(rawText: string): Partial<OcrExtractedFields> {
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const out: Partial<OcrExtractedFields> = {};
+  const headerIdx = lines.findIndex((line) => /personal\s*da+ta/i.test(line));
+  if (headerIdx >= 0) {
+    const nameLine = lines.slice(headerIdx + 1).find((line) => /^[A-Za-z]{6,}$/.test(line.replace(/[^A-Za-z]/g, "")) && !/address|telephone|guardian/i.test(line));
+    if (nameLine && /^[A-Za-z]+$/.test(nameLine.replace(/[^A-Za-z]/g, ""))) {
+      out.personalFullNameRaw = nameLine.replace(/[^A-Za-z]/g, "");
+    }
+  }
+  const addressIdx = lines.findIndex((line) =>
+    /(?:p?ermanent|manent)\s*address/i.test(line),
+  );
+  if (addressIdx < 0) return out;
+
+  const addressLine = lines[addressIdx]!;
+  const inline = addressLine.replace(/^.*?(?:p?ermanent|manent)\s*address\s*:?\s*/i, "").trim();
+  const permanentParts: string[] = [];
+  if (inline && !isPhoneLine(inline)) permanentParts.push(inline);
+  let cursor = addressIdx + 1;
+  let closedLocality = /DHAKA\b|\b\d{4}\b/i.test(inline);
+  for (; cursor < lines.length; cursor++) {
+    const line = lines[cursor]!;
+    if (isPhoneLine(line)) break;
+    if (/^(?:emergency|telephone|phone|relationship)\b/i.test(line)) break;
+    if (
+      closedLocality &&
+      looksLikeAddressLine(line) &&
+      /^\d{1,4}[./-]/.test(line)
+    ) {
+      break;
+    }
+    if (!/\d/.test(line) && line.replace(/[^A-Za-z]/g, "").length < 8) continue;
+    permanentParts.push(line);
+    if (/DHAKA\b/i.test(line) || /\b\d{4}\b/.test(line)) closedLocality = true;
+  }
+  const permanent = permanentParts.join(", ").replace(/\s+/g, " ").replace(/,\s*,/g, ", ").trim();
+  if (permanent.length >= 8) out.permanentAddress = permanent;
+
+  const emergencyParts: string[] = [];
+  for (; cursor < lines.length; cursor++) {
+    const line = lines[cursor]!;
+    if (isPhoneLine(line)) {
+      const phone = normalizeCapturedPhone(line);
+      if (phone) out.emergencyPhone = phone;
+      break;
+    }
+    if (/^(?:telephone|phone|mobile)\b/i.test(line)) continue;
+    if (looksLikeAddressLine(line) || /DHAKA|ROAD|FLAT|HOUSE|TOWER/i.test(line)) {
+      emergencyParts.push(line);
+    }
+  }
+  const emergency = emergencyParts.join(", ").replace(/\s+/g, " ").trim();
+  if (emergency.length >= 8) out.emergencyAddress = emergency;
+
+  return out;
+}
+
+function namesEqualIgnoringFiller(printed: string, mrz: string): string {
+  const left = lettersOnly(printed);
+  const right = lettersOnly(mrz);
+  if (!left || !right || left === right) return preferSpacedName(printed, mrz);
+  const shorter = left.length < right.length ? left : right;
+  const longer = left.length < right.length ? right : left;
+  const keep = left.length < right.length ? printed : mrz;
+  if (longer.length !== shorter.length + 1 || shorter.length < 6) return "";
+  let i = 0;
+  let skipped = "";
+  for (const ch of longer) {
+    if (i < shorter.length && ch === shorter[i]) {
+      i += 1;
+    } else if (!skipped && "KLA".includes(ch)) {
+      skipped = ch;
+    } else {
+      return "";
+    }
+  }
+  return i === shorter.length && skipped ? keep : "";
+}
+
+function reconcileGivenName(mrzGiven: string, personalFull: string, surname: string): string {
+  const stemSource = lettersOnly(personalFull);
+  const surnameLetters = lettersOnly(surname);
+  if (!stemSource || !surnameLetters || !stemSource.endsWith(surnameLetters)) return "";
+  if (stemSource.length <= surnameLetters.length + 2) return "";
+  const stem = stemSource.slice(0, stemSource.length - surnameLetters.length);
+  const words = mrzGiven.trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return "";
+  const compact = lettersOnly(words.join(""));
+  if (compact === stem) return words.join(" ");
+  if (
+    (compact === `${stem}K` || compact === `${stem}L` || compact === `${stem}A`) &&
+    words[words.length - 1]!.length > 2
+  ) {
+    const trimmed = [...words];
+    trimmed[trimmed.length - 1] = trimmed[trimmed.length - 1]!.slice(0, -1);
+    return trimmed.join(" ");
   }
   return "";
 }
@@ -850,7 +1019,7 @@ export function parseOcrLabeledFields(rawText: string): OcrExtractedFields {
         ? "other"
         : "";
 
-  return {
+  const out: OcrExtractedFields = {
     fullNameRaw: isPlausibleHumanName(fullNameRaw) ? fullNameRaw : "",
     personalFullNameRaw: "",
     surname: isPlausibleHumanName(surname) ? surname : "",
@@ -877,9 +1046,19 @@ export function parseOcrLabeledFields(rawText: string): OcrExtractedFields {
     emergencyRel,
     emergencyAddress: "",
     emergencyPhone:
-      emergencyPhoneRaw.replace(/[^+0-9]/g, "").trim() ||
+      normalizeCapturedPhone(emergencyPhoneRaw) ||
       (/EMERGENCY[\s\S]{0,400}(\+?\d{10,15}|\b01\d{9}\b)/i.exec(rawText)?.[1] || ""),
   };
+
+  const secondary = extractSecondaryContactBlocks(rawText);
+  if (secondary.personalFullNameRaw) out.personalFullNameRaw = secondary.personalFullNameRaw;
+  if (secondary.permanentAddress) out.permanentAddress = secondary.permanentAddress;
+  if (secondary.emergencyAddress) out.emergencyAddress = secondary.emergencyAddress;
+  if (secondary.emergencyPhone) out.emergencyPhone = secondary.emergencyPhone;
+  if (out.legalGuardianName && /address|\d{3,}|road|dhaka/i.test(out.legalGuardianName)) {
+    out.legalGuardianName = "";
+  }
+  return out;
 }
 
 /**
@@ -898,7 +1077,9 @@ export function extractVisualFallbackFields(opts: {
 
   // 1. Chronological unambiguous DD MMM YYYY dates from Bio page (DOB < IssueDate < ExpiryDate)
   const dateMatches = Array.from(
-    bioText.toUpperCase().matchAll(/\b(\d{1,2}\s+(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC)\s+\d{4})\b/g),
+    bioText
+      .toUpperCase()
+      .matchAll(/\b(\d{1,2}\s*(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC)\s*\d{4})\b/g),
   );
   const parsedDates: Array<{ iso: string }> = [];
   const seenIso = new Set<string>();
@@ -938,9 +1119,9 @@ export function extractVisualFallbackFields(opts: {
 
   // 2. Issuing authority (e.g. DIP/DHAKA) from Bio text
   if (!out.issuingAuthority) {
-    const dipMatch = bioText.toUpperCase().match(/\b(DIP\/[A-Z]{3,16})\b/);
+    const dipMatch = bioText.toUpperCase().match(/\bDIP\/([A-Z]{3,16})\b|\bDIPI([A-Z]{3,16})\b/);
     if (dipMatch) {
-      out.issuingAuthority = dipMatch[1]!;
+      out.issuingAuthority = `DIP/${dipMatch[1] || dipMatch[2]}`;
     }
   }
 
@@ -992,6 +1173,11 @@ export function mergeExtractedFields(
 
 function normStr(s: string) {
   return s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+function preferSpacedName(printed: string, mrz: string): string {
+  if (printed.includes(" ") || !mrz.includes(" ")) return printed;
+  return normStr(printed) === normStr(mrz) ? mrz : printed;
 }
 
 /**
@@ -1182,6 +1368,18 @@ export function mergeAndCrossValidate(opts: {
     // Strip leaked 3-letter ISO country code suffix when OCR spans into the Country Code column
     o = o.replace(/\s+(?:BGD|SAU|PAK|IND|GBR|USA|ARE|MYS|QAT|KWT|OMN)$/i, "").trim();
     const cleanMrz = Boolean(mrz?.checks.nameClean && m);
+    if (m && o && cleanMrz && isFragmentedOcrName(o)) {
+      o = "";
+    }
+    if (m && !o) {
+      reviewMetadata[key] = {
+        status: cleanMrz ? "extracted" : "needs_review",
+        source: "mrz",
+        confidence: cleanMrz ? 0.9 : 0.55,
+        note: "Printed name was unreadable. Value taken from the MRZ for confirmation.",
+      };
+      return m;
+    }
     if (m && o) {
       if (normStr(m) === normStr(o) || namesAgreeModuloChevronArtifact(m, o)) {
         reviewMetadata[key] = {
@@ -1189,7 +1387,7 @@ export function mergeAndCrossValidate(opts: {
           source: "both",
           confidence: cleanMrz ? 0.98 : 0.88,
         };
-        return o;
+        return preferSpacedName(o, m);
       }
       if (personalMatchesMrz && cleanMrz) {
         reviewMetadata[key] = {
@@ -1214,7 +1412,16 @@ export function mergeAndCrossValidate(opts: {
     return resolveText(key, m, o, cleanMrz, true);
   }
 
-  const givenName = resolveNamePart("givenName", mrz?.givenName, ocr.givenName);
+  const reconciledGiven = reconcileGivenName(
+    mrz?.givenName || "",
+    ocr.personalFullNameRaw || ocr.fullNameRaw || "",
+    mrz?.surname || ocr.surname || "",
+  );
+  const givenName = resolveNamePart(
+    "givenName",
+    reconciledGiven || mrz?.givenName,
+    reconciledGiven || ocr.givenName,
+  );
   const surname = resolveNamePart("surname", mrz?.surname, ocr.surname);
 
   // Full name cross-check across Personal Data Name, Bio Given+Surname, and clean MRZ Name
@@ -1225,9 +1432,17 @@ export function mergeAndCrossValidate(opts: {
   const mrzFull = mrzFullClean;
 
   let fullName = "";
-  if (mrzFull && ocrFull) {
+  const fillerResolved = mrzFull && ocrFull ? namesEqualIgnoringFiller(ocrFull, mrzFull) : "";
+  if (mrzFull && ocrFull && fillerResolved) {
+    fullName = fillerResolved;
+    reviewMetadata.fullName = {
+      status: "validated",
+      source: "both",
+      confidence: 0.96,
+    };
+  } else if (mrzFull && ocrFull) {
     if (normStr(mrzFull) === normStr(ocrFull) || namesAgreeModuloChevronArtifact(mrzFull, ocrFull)) {
-      fullName = ocrFull;
+      fullName = preferSpacedName(ocrFull, mrzFull);
       reviewMetadata.fullName = {
         status: "validated",
         source: "both",
@@ -1461,8 +1676,8 @@ export function mergeAndCrossValidate(opts: {
   const ocrNat = ocrNatInfo.valid ? ocrNatInfo.nationality : ocr.nationality;
 
   let nationality = "";
-  if (mrzNat && ocrNat) {
-    if (normStr(mrzNat) === normStr(ocrNat)) {
+    if (mrzNat && ocrNat) {
+    if (normStr(mrzNat) === normStr(ocrNat) || nationalitiesEquivalent(mrzNat, ocrNat)) {
       nationality = ocrNat;
       reviewMetadata.nationality = { status: "validated", source: "both", confidence: 0.98 };
     } else {

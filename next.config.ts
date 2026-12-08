@@ -11,6 +11,8 @@ const nextConfig: NextConfig = {
     "@tesseract.js-data/eng",
     "pdfjs-dist",
     "@napi-rs/canvas",
+    "onnxruntime-node",
+    "paddle-ocr-onnx-models",
   ],
   outputFileTracingIncludes: {
     "/api/travel/passengers/scan-passport": [
@@ -24,6 +26,11 @@ const nextConfig: NextConfig = {
       "./node_modules/tesseract.js-core/**/*",
       "./node_modules/@tesseract.js-data/eng/**/*",
       "./node_modules/pdfjs-dist/legacy/build/**/*",
+      "./node_modules/onnxruntime-node/dist/**/*",
+      "./node_modules/onnxruntime-node/bin/napi-v6/linux/x64/**/*",
+      "./node_modules/paddle-ocr-onnx-models/models/ch_PP-OCRv4_det_infer.onnx",
+      "./node_modules/paddle-ocr-onnx-models/models/en_PP-OCRv4_rec.onnx",
+      "./src/lib/travel/passport-ocr/assets/en_dict.txt",
     ],
   },
 };
