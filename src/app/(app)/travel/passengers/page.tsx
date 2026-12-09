@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { AlertBanner, EmptyState, Field, Modal, PageHeader, TableSkeleton } from "@/components/ui";
 import { fmtDate, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
+import DestinationCountryCombobox from "@/components/travel/DestinationCountryCombobox";
 import PassportScannerSection, {
   type AdditionalPassportItem,
   type FieldMetadata,
@@ -58,6 +59,7 @@ type PassengerRow = {
   ageCategory: "adult" | "child" | "infant";
   gender: string;
   nationality: string;
+  destinationCountry?: string;
   mobile: string;
   address?: string;
   passportIssueDate?: string;
@@ -109,6 +111,7 @@ const EMPTY_FORM = {
   dateOfBirth: "",
   gender: "male",
   nationality: "Bangladeshi",
+  destinationCountry: "",
   mobile: "",
   address: "",
   passportIssueDate: "",
@@ -284,6 +287,7 @@ export default function TravelPassengersPage() {
       dateOfBirth: row.dateOfBirth ? row.dateOfBirth.slice(0, 10) : "",
       gender: row.gender || "male",
       nationality: row.nationality || "Bangladeshi",
+      destinationCountry: row.destinationCountry || "",
       mobile: row.mobile || "",
       address: row.address || "",
       passportIssueDate: row.passportIssueDate ? row.passportIssueDate.slice(0, 10) : "",
@@ -947,6 +951,12 @@ export default function TravelPassengersPage() {
             }
           >
             <input className="gp-input" value={form.nationality} onChange={(e) => updateField("nationality", e.target.value)} />
+          </Field>
+          <Field label={bn ? "গন্তব্য দেশ" : "Destination Country"}>
+            <DestinationCountryCombobox
+              value={form.destinationCountry}
+              onChange={(countryKey) => updateField("destinationCountry", countryKey)}
+            />
           </Field>
           <Field label={bn ? "মোবাইল নম্বর *" : "Mobile Number *"}>
             <input className="gp-input" required value={form.mobile} onChange={(e) => updateField("mobile", e.target.value)} />

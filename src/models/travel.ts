@@ -87,6 +87,7 @@ const PassengerSchema = new Schema(
     ageCategory: { type: String, enum: ["adult", "child", "infant"], required: true },
     gender: { type: String, enum: ["male", "female", "other"], required: true, default: "male" },
     nationality: { type: String, default: "Bangladeshi", trim: true },
+    destinationCountry: { type: String, default: "", trim: true },
     mobile: { type: String, required: true, trim: true },
     address: { type: String, default: "" },
     passportIssueDate: { type: Date },

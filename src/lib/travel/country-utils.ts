@@ -334,6 +334,42 @@ export function countryFromRoute(route?: string | null): NormalizedCountry | nul
   return null;
 }
 
+export function listCanonicalCountries(): NormalizedCountry[] {
+  return CANONICAL_COUNTRIES.map((entry) => ({
+    countryKey: entry.countryName.toLowerCase(),
+    countryName: entry.countryName,
+    isoCode: entry.isoCode,
+    isKnown: true,
+  }));
+}
+
+/** Filter the shared destination list by name, ISO code, or existing alias. */
+export function searchCanonicalCountries(query: string): NormalizedCountry[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return listCanonicalCountries();
+  const hits: NormalizedCountry[] = [];
+  for (const entry of CANONICAL_COUNTRIES) {
+    const haystack = [entry.countryName, entry.isoCode, ...entry.aliases];
+    if (haystack.some((part) => part.toLowerCase().includes(q))) {
+      hits.push({
+        countryKey: entry.countryName.toLowerCase(),
+        countryName: entry.countryName,
+        isoCode: entry.isoCode,
+        isKnown: true,
+      });
+    }
+  }
+  return hits;
+}
+
+/** Accept only a country already in the shared destination list. */
+export function canonicalDestination(raw?: string | null): NormalizedCountry | null {
+  const norm = normalizeCountryName(raw);
+  if (!norm.isKnown) return null;
+  const listed = CANONICAL_COUNTRIES.some((entry) => entry.countryName === norm.countryName);
+  return listed ? norm : null;
+}
+
 export function unknownDestinationCountry(): NormalizedCountry {
   return UNKNOWN_COUNTRY;
 }

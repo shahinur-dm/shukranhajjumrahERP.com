@@ -3,6 +3,7 @@ import {
   countryFromRoute,
   normalizeCountryName,
   saudiArabiaDestination,
+  canonicalDestination,
   unknownDestinationCountry,
   type NormalizedCountry,
 } from "@/lib/travel/country-utils";
@@ -113,13 +114,24 @@ export async function loadPassengerDestinationContext(
     regFilter.passengerId = { $in: activePassengerIds };
   }
 
-  const [invoices, umrahMembers, hajjRegs] = await Promise.all([
+  const passengerFilter: Record<string, unknown> = {
+    isDeleted: false,
+    destinationCountry: { $nin: [null, ""] },
+  };
+  if (activePassengerIds && activePassengerIds.length > 0) {
+    passengerFilter._id = { $in: activePassengerIds };
+  }
+
+  const [invoices, umrahMembers, hajjRegs, assignedPassengers] = await Promise.all([
     TravelInvoice.find(invFilter)
       .select("passengerId purposeCode serviceDetails invoiceDate")
       .sort({ invoiceDate: -1 })
       .lean() as Promise<LeanInvoice[]>,
     UmrahGroupMember.find(regFilter).select("passengerId").lean() as Promise<{ passengerId: unknown }[]>,
     HajjRegistration.find(regFilter).select("passengerId").lean() as Promise<{ passengerId: unknown }[]>,
+    Passenger.find(passengerFilter).select("_id destinationCountry").lean() as Promise<
+      { _id: unknown; destinationCountry?: string }[]
+    >,
   ]);
 
   const mapByKey = new Map<string, Map<string, NormalizedCountry>>();
@@ -147,6 +159,11 @@ export async function loadPassengerDestinationContext(
     }
     set.add(kind);
   };
+
+  for (const passenger of assignedPassengers) {
+    const country = canonicalDestination(passenger.destinationCountry);
+    if (country) addDest(String(passenger._id), country);
+  }
 
   const saudi = saudiArabiaDestination();
 

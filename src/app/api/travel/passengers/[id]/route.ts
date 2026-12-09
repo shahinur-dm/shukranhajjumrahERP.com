@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { ensureTravelDefaults, recordTravelAudit } from "@/lib/travel/defaults";
+import { canonicalDestination } from "@/lib/travel/country-utils";
 import { passportExpiryStatus, resolveAgeCategory } from "@/lib/travel/money";
 import { extractOptionalPassportPayload } from "@/lib/travel/passport-ocr/payload";
 import { requireTravelPermission } from "@/lib/travel/rbac";
@@ -107,6 +108,9 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
   existing.ageCategory = ageCategory;
   existing.gender = body.gender || existing.gender;
   existing.nationality = String(body.nationality ?? existing.nationality).trim();
+  if (body.destinationCountry !== undefined) {
+    existing.destinationCountry = canonicalDestination(body.destinationCountry)?.countryKey || "";
+  }
   existing.mobile = String(body.mobile ?? existing.mobile).trim();
   existing.address = String(body.address ?? existing.address).trim();
   if (body.passportIssueDate) existing.passportIssueDate = new Date(body.passportIssueDate);

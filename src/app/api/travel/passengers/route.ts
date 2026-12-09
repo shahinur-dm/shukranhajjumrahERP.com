@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectDB, runInTransaction } from "@/lib/db";
 import { ensureTravelDefaults, nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
+import { canonicalDestination } from "@/lib/travel/country-utils";
 import { passportExpiryStatus, resolveAgeCategory } from "@/lib/travel/money";
 import { extractOptionalPassportPayload } from "@/lib/travel/passport-ocr/payload";
 import { requireTravelPermission } from "@/lib/travel/rbac";
@@ -199,6 +200,7 @@ export async function POST(req: NextRequest) {
           ageCategory,
           gender: body.gender || "male",
           nationality: String(body.nationality || "Bangladeshi").trim(),
+          destinationCountry: canonicalDestination(body.destinationCountry)?.countryKey || "",
           mobile,
           address: String(body.address || "").trim(),
           passportIssueDate: body.passportIssueDate ? new Date(body.passportIssueDate) : undefined,
