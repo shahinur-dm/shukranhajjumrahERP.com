@@ -25,6 +25,85 @@ export type StagedAgentDocument = {
 
 type SlotKey = `${StagedAgentDocument["documentType"]}:${StagedAgentDocument["documentSide"]}`;
 
+/** Keep in sync with AGENT_PHOTO_MAX_BYTES / AGENT_DOCUMENT_MAX_BYTES on the server. */
+const PHOTO_MAX_BYTES = 1.5 * 1024 * 1024;
+const DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
+
+function limitFor(docType: StagedAgentDocument["documentType"]) {
+  return docType === "PHOTO" ? PHOTO_MAX_BYTES : DOCUMENT_MAX_BYTES;
+}
+
+function replaceExtension(name: string, ext: string) {
+  return `${name.replace(/\.[^./\\]+$/, "")}${ext}`;
+}
+
+/**
+ * Phone camera photos are routinely 2–6 MB, which used to trip the server size
+ * limit. Downscale/compress oversized images in the browser so any normal photo
+ * uploads without the user having to resize it first.
+ */
+async function shrinkImageToLimit(file: File, maxBytes: number): Promise<File> {
+  const isImage = !file.type || file.type.startsWith("image/");
+  if (!isImage || file.size <= maxBytes) return file;
+
+  let source: ImageBitmap | HTMLImageElement | null = null;
+  let sourceUrl: string | null = null;
+  try {
+    if (typeof createImageBitmap === "function") {
+      source = await createImageBitmap(file);
+    } else {
+      sourceUrl = URL.createObjectURL(file);
+      source = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error("Image could not be loaded."));
+        img.src = sourceUrl as string;
+      });
+    }
+  } catch {
+    return file; // let the server return its precise reason
+  }
+
+  const naturalWidth = source.width;
+  const naturalHeight = source.height;
+  let scale = Math.min(1, 2400 / Math.max(naturalWidth, naturalHeight));
+  let best: Blob | null = null;
+
+  for (let attempt = 0; attempt < 7; attempt += 1) {
+    const width = Math.max(1, Math.round(naturalWidth * scale));
+    const height = Math.max(1, Math.round(naturalHeight * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) break;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(source as CanvasImageSource, 0, 0, width, height);
+
+    const quality = Math.max(0.45, 0.92 - attempt * 0.08);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), "image/jpeg", quality),
+    );
+    if (blob) {
+      best = blob;
+      if (blob.size <= maxBytes) break;
+    }
+    scale *= 0.78;
+  }
+
+  if (sourceUrl) URL.revokeObjectURL(sourceUrl);
+  if ("close" in (source as ImageBitmap)) {
+    (source as ImageBitmap).close?.();
+  }
+  if (!best) return file;
+
+  return new File([best], replaceExtension(file.name || "document.jpg", ".jpg"), {
+    type: "image/jpeg",
+    lastModified: Date.now(),
+  });
+}
+
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -61,10 +140,12 @@ export default function AgentDocumentFields({
     setBusySlot(key);
 
     try {
+      const prepared = await shrinkImageToLimit(file, limitFor(docType));
+
       const fd = new FormData();
       fd.append("documentType", docType);
       fd.append("documentSide", side);
-      fd.append("file", file);
+      fd.append("file", prepared);
 
       const res = await fetch("/api/travel/agents/validate-document", {
         method: "POST",
@@ -122,10 +203,10 @@ export default function AgentDocumentFields({
         </div>
 
         {existing ? (
-          <div className="flex items-center justify-between gap-2.5 rounded-lg border border-sky-200 bg-sky-50/60 p-2">
+          <div className="space-y-1.5 rounded-lg border border-sky-200 bg-sky-50/60 p-2">
             <div className="flex min-w-0 items-center gap-2.5">
               {existing.mimeType === "application/pdf" ? (
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-sky-200 bg-white text-[#0284C7]">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-sky-200 bg-white text-[#0284C7]">
                   <FileText className="h-5 w-5" />
                 </div>
               ) : (
@@ -133,18 +214,20 @@ export default function AgentDocumentFields({
                 <img
                   src={existing.dataUrl}
                   alt={existing.originalFileName}
-                  className="h-11 w-11 shrink-0 rounded-lg border border-sky-200 bg-white object-cover"
+                  className="h-10 w-10 shrink-0 rounded-lg border border-sky-200 bg-white object-cover"
                 />
               )}
-              <div className="min-w-0">
-                <p className="truncate text-xs font-bold text-[#0F172A]">{existing.originalFileName}</p>
-                <p className="text-[11px] font-medium text-emerald-700">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-bold text-[#0F172A]" title={existing.originalFileName}>
+                  {existing.originalFileName}
+                </p>
+                <p className="truncate text-[11px] font-medium text-emerald-700">
                   Attached · {formatFileSize(existing.fileSize)}
                 </p>
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="flex items-center justify-end gap-1 border-t border-sky-200/70 pt-1.5">
               <label className="gp-btn gp-btn-ghost cursor-pointer px-2 py-1 text-[11px]" title="Replace document">
                 <RefreshCw className="h-3.5 w-3.5" />
                 Replace

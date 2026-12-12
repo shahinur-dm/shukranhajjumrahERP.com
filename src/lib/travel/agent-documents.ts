@@ -1,4 +1,3 @@
-import { pathToFileURL } from "node:url";
 import path from "node:path";
 
 export const AGENT_DOC_TYPES = ["PHOTO", "ID_CARD", "PASSPORT"] as const;
@@ -47,6 +46,96 @@ function validateExtensionMatchesMime(fileName: string, sigMime: string): boolea
   if (sigMime === "image/webp") return ext === ".webp";
   if (sigMime === "application/pdf") return ext === ".pdf";
   return false;
+}
+
+export type ImageDimensions = { width: number; height: number };
+
+/**
+ * Read intrinsic pixel dimensions straight from the container headers.
+ * Pure JS on purpose: `sharp` is a native module that is unavailable in
+ * serverless runtimes, and a failed import used to be reported as a
+ * "corrupted image" even for perfectly valid uploads.
+ */
+function readJpegDimensions(buf: Buffer): ImageDimensions | null {
+  let i = 2;
+  while (i + 9 < buf.length) {
+    if (buf[i] !== 0xff) {
+      i += 1;
+      continue;
+    }
+    let marker = buf[i + 1];
+    while (marker === 0xff && i + 2 < buf.length) {
+      i += 1;
+      marker = buf[i + 1];
+    }
+    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      i += 2;
+      continue;
+    }
+    // Entropy-coded data reached without any SOF marker -> unusable JPEG.
+    if (marker === 0xd9 || marker === 0xda) return null;
+    if (i + 4 > buf.length) return null;
+    const segmentLength = buf.readUInt16BE(i + 2);
+    const isStartOfFrame =
+      marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+    if (isStartOfFrame) {
+      if (i + 9 > buf.length) return null;
+      const height = buf.readUInt16BE(i + 5);
+      const width = buf.readUInt16BE(i + 7);
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    if (segmentLength < 2) return null;
+    i += 2 + segmentLength;
+  }
+  return null;
+}
+
+function readWebpDimensions(buf: Buffer): ImageDimensions | null {
+  if (buf.length < 30) return null;
+  const chunk = buf.subarray(12, 16).toString("ascii");
+  if (chunk === "VP8X") {
+    return { width: buf.readUIntLE(24, 3) + 1, height: buf.readUIntLE(27, 3) + 1 };
+  }
+  if (chunk === "VP8L") {
+    if (buf[20] !== 0x2f) return null;
+    const bits = buf.readUInt32LE(21);
+    return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+  }
+  if (chunk === "VP8 ") {
+    if (buf[23] !== 0x9d || buf[24] !== 0x01 || buf[25] !== 0x2a) return null;
+    const width = buf.readUInt16LE(26) & 0x3fff;
+    const height = buf.readUInt16LE(28) & 0x3fff;
+    return width > 0 && height > 0 ? { width, height } : null;
+  }
+  return null;
+}
+
+export function readImageDimensions(
+  buf: Buffer,
+  mime: "image/jpeg" | "image/png" | "image/webp",
+): ImageDimensions | null {
+  if (mime === "image/jpeg") return readJpegDimensions(buf);
+  if (mime === "image/webp") return readWebpDimensions(buf);
+  if (buf.length < 24) return null;
+  if (buf.subarray(12, 16).toString("ascii") !== "IHDR") return null;
+  const width = buf.readUInt32BE(16);
+  const height = buf.readUInt32BE(20);
+  return width > 0 && height > 0 ? { width, height } : null;
+}
+
+/** Structural PDF check that works without a PDF engine (pdfjs is too heavy for serverless). */
+function assertPdfStructure(buf: Buffer) {
+  if (buf.subarray(0, 5).toString("ascii") !== "%PDF-") {
+    throw new Error("PDF file header is missing. Please upload a valid PDF.");
+  }
+  const tail = buf.subarray(Math.max(0, buf.length - 2048)).toString("latin1");
+  if (!tail.includes("%%EOF")) {
+    throw new Error("PDF file looks incomplete or corrupted. Please upload the original PDF.");
+  }
+  const matches = buf.toString("latin1").match(/\/Type\s*\/Page(?![s\w])/g);
+  if (matches && matches.length > 20) {
+    throw new Error("PDF exceeds 20 page limit.");
+  }
 }
 
 export async function validateAgentDocumentInput(input: {
@@ -123,41 +212,17 @@ export async function validateAgentDocumentInput(input: {
 
   // Deep structural validation: image dimensions OR valid PDF page structure
   if (sigMime === "application/pdf") {
-    try {
-      const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
-      const workerFile = path.resolve(
-        process.cwd(),
-        "node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs",
-      );
-      pdfjsLib.GlobalWorkerOptions.workerSrc = pathToFileURL(workerFile).href;
-      const doc = await pdfjsLib.getDocument({
-        data: new Uint8Array(buf),
-        disableFontFace: true,
-        verbosity: 0,
-      }).promise;
-      if (doc.numPages < 1 || doc.numPages > 20) {
-        throw new Error(doc.numPages < 1 ? "PDF file contains no pages." : "PDF exceeds 20 page limit.");
-      }
-    } catch (err) {
-      if (err instanceof Error && (err.message.includes("no pages") || err.message.includes("20 page"))) {
-        throw err;
-      }
-      throw new Error("Corrupted or unreadable PDF file.");
-    }
+    assertPdfStructure(buf);
   } else {
-    try {
-      const { default: sharp } = await import("sharp");
-      const meta = await sharp(buf, { failOn: "error" }).metadata();
-      const w = meta.width || 0;
-      const h = meta.height || 0;
-      if (w < 40 || h < 40 || w > 10000 || h > 10000) {
-        throw new Error("Image dimensions are invalid for identification preview.");
-      }
-    } catch (err) {
-      if (err instanceof Error && err.message.includes("dimensions")) {
-        throw err;
-      }
-      throw new Error("Corrupted or invalid image file.");
+    const dims = readImageDimensions(buf, sigMime);
+    if (!dims) {
+      throw new Error(
+        "Image file looks incomplete or corrupted. Please upload the original JPG, PNG, or WebP file.",
+      );
+    }
+    const { width: w, height: h } = dims;
+    if (w < 40 || h < 40 || w > 10000 || h > 10000) {
+      throw new Error("Image dimensions are invalid for identification preview.");
     }
   }
 
