@@ -15,6 +15,7 @@ import {
   Plane,
   Receipt,
   ShieldAlert,
+  Stethoscope,
   TrendingDown,
   TrendingUp,
   UserCheck,
@@ -66,6 +67,9 @@ export type TravelDashboardPayload = {
     passportAlerts: number;
     expiredPassports: number;
     expiringSoonPassports: number;
+    medicalAlerts?: number;
+    medicalExpired?: number;
+    medicalExpiringSoon?: number;
     pendingWorkCount?: number;
     pendingWorkPassengers?: number;
     pendingWorkOverdue?: number;
@@ -316,6 +320,17 @@ export function TravelDashboardSection({
       pastel: "#FDF2F8",
       border: "#FBCFE8",
       icon: ShieldAlert,
+    },
+    {
+      id: "medicalAlerts",
+      title: "Medical Expiry",
+      value: String(k.medicalAlerts ?? 0),
+      sub: `${k.medicalExpired ?? 0} expired · ${k.medicalExpiringSoon ?? 0} expiring <60d`,
+      href: "/travel/passengers?medicalExpiry=all_alerts",
+      accent: "#0891B2",
+      pastel: "#ECFEFF",
+      border: "#A5F3FC",
+      icon: Stethoscope,
     },
     {
       id: "pendingWork",

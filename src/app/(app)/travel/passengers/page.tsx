@@ -27,9 +27,16 @@ import PassportScannerSection, {
   type ScannedCandidate,
   type ScanPassportPayload,
 } from "@/components/travel/PassportScannerSection";
-import MedicalNameCombobox, {
-  type MedicalCenterOption,
-} from "@/components/travel/MedicalNameCombobox";
+import type { MedicalCenterOption } from "@/components/travel/MedicalNameCombobox";
+import MedicalProcessingFields, {
+  MEDICAL_STAGE_LABEL,
+  medicalExpiryTone,
+  type MedicalDocKind,
+  type MedicalDocMeta,
+  type MedicalDocsState,
+  type MedicalStage,
+  type VendorOption,
+} from "@/components/travel/MedicalProcessingFields";
 import TicketProcessingModal, {
   type TicketDocumentMeta,
   type TicketModalTaskData,
@@ -40,6 +47,14 @@ type TaskInfo = {
   assignedStaffName?: string;
   medicalCenterId?: string | null;
   medicalCenterName?: string;
+  medicalVendorId?: string | null;
+  medicalVendorName?: string;
+  medicalFee?: number;
+  medicalExpiryDate?: string | null;
+  medicalIncompleteReason?: string;
+  medicalSlip?: { fileName?: string; mimeType?: string; fileSize?: number } | null;
+  medicalCertificate?: { fileName?: string; mimeType?: string; fileSize?: number } | null;
+  medicalReport?: { fileName?: string; mimeType?: string; fileSize?: number } | null;
   pnrNumber?: string;
   ticketNumber?: string;
   flightDate?: string | null;
@@ -176,6 +191,7 @@ export default function TravelPassengersPage() {
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState("");
   const [expiry, setExpiry] = useState("");
+  const [medicalExpiry, setMedicalExpiry] = useState("");
   const [originalStatus, setOriginalStatus] = useState("");
   const [ageCategory, setAgeCategory] = useState("");
   const [banner, setBanner] = useState<{ tone: "success" | "error"; message: string } | null>(null);
@@ -196,7 +212,17 @@ export default function TravelPassengersPage() {
     medicalCenterName: string;
     processingDate: string;
     notes: string;
+    medicalVendorId: string;
+    medicalFee: string;
+    medicalExpiryDate: string;
+    medicalIncompleteReason: string;
   } | null>(null);
+  const [taskDocs, setTaskDocs] = useState<MedicalDocsState>({
+    slip: null,
+    certificate: null,
+    report: null,
+  });
+  const [vendors, setVendors] = useState<VendorOption[]>([]);
   const [taskBusy, setTaskBusy] = useState(false);
   const [medicalCenters, setMedicalCenters] = useState<MedicalCenterOption[]>([]);
   const [medicalCentersLoading, setMedicalCentersLoading] = useState(false);
@@ -217,12 +243,31 @@ export default function TravelPassengersPage() {
     }
   }, []);
 
+  const loadVendors = useCallback(async () => {
+    try {
+      const res = await fetch("/api/travel/vendors");
+      if (res.ok) {
+        const json = await res.json();
+        setVendors(
+          (json.data || []).map((v: { _id: string; name: string; category?: string }) => ({
+            _id: v._id,
+            name: v.name,
+            category: v.category,
+          })),
+        );
+      }
+    } catch {
+      // Vendor list is optional context; the modal still saves without it
+    }
+  }, []);
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const qs = new URLSearchParams({ page: String(page), limit: "20" });
       if (q.trim()) qs.set("q", q.trim());
       if (expiry) qs.set("expiry", expiry);
+      if (medicalExpiry) qs.set("medicalExpiry", medicalExpiry);
       if (originalStatus) qs.set("originalStatus", originalStatus);
       if (ageCategory) qs.set("ageCategory", ageCategory);
 
@@ -243,7 +288,16 @@ export default function TravelPassengersPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, q, expiry, originalStatus, ageCategory]);
+  }, [page, q, expiry, medicalExpiry, originalStatus, ageCategory]);
+
+  useEffect(() => {
+    // One-time deep link from the dashboard medical-expiry card.
+    const fromUrl = new URLSearchParams(window.location.search).get("medicalExpiry");
+    if (fromUrl && ["expired", "expiring_soon", "valid", "all_alerts"].includes(fromUrl)) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setMedicalExpiry(fromUrl);
+    }
+  }, []);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -520,24 +574,86 @@ export default function TravelPassengersPage() {
     }
   }
 
+  function handleMedicalDocPick(kind: MedicalDocKind, file: File | null) {
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      setBanner({ tone: "error", message: "File is larger than the 10MB limit." });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || "");
+      setTaskDocs((prev) => ({
+        ...prev,
+        [kind]: {
+          fileName: file.name,
+          mimeType: file.type || "application/octet-stream",
+          fileSize: file.size,
+          dataUrl,
+        } satisfies MedicalDocMeta,
+      }));
+    };
+    reader.onerror = () => setBanner({ tone: "error", message: "Could not read that file." });
+    reader.readAsDataURL(file);
+  }
+
   async function saveTaskUpdate(e: FormEvent) {
     e.preventDefault();
     if (!taskModal) return;
     setTaskBusy(true);
     try {
       const isMedical = taskModal.taskType === "medical";
+
+      // Medical documents upload one kind at a time; send each staged file.
+      const stagedDocs: { kind: MedicalDocKind; doc: MedicalDocMeta }[] = (
+        ["slip", "certificate", "report"] as MedicalDocKind[]
+      )
+        .map((kind) => ({ kind, doc: taskDocs[kind] }))
+        .filter((entry): entry is { kind: MedicalDocKind; doc: MedicalDocMeta } =>
+          Boolean(entry.doc),
+        );
+
+      const medicalPayload = {
+        taskType: "medical",
+        status: taskModal.status,
+        medicalCenterName: taskModal.medicalCenterName,
+        medicalVendorId: taskModal.medicalVendorId || "",
+        medicalFee: Number(taskModal.medicalFee || 0),
+        medicalExpiryDate: taskModal.medicalExpiryDate || null,
+        medicalIncompleteReason: taskModal.medicalIncompleteReason,
+        processingDate: taskModal.processingDate || null,
+        notes: taskModal.notes,
+      };
+
+      if (isMedical && stagedDocs.length > 0) {
+        for (const entry of stagedDocs) {
+          const res = await fetch(`/api/travel/passengers/${taskModal.pax._id}/tasks`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              ...medicalPayload,
+              medicalDocument: {
+                kind: entry.kind,
+                action: "attach",
+                fileName: entry.doc.fileName,
+                claimedMime: entry.doc.mimeType,
+                dataUrl: entry.doc.dataUrl,
+              },
+            }),
+          });
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(json.message || json.error || "Document upload failed");
+          }
+        }
+      }
+
       const res = await fetch(`/api/travel/passengers/${taskModal.pax._id}/tasks`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
           isMedical
-            ? {
-                taskType: "medical",
-                status: "pending",
-                medicalCenterName: taskModal.medicalCenterName,
-                processingDate: taskModal.processingDate || null,
-                notes: taskModal.notes,
-              }
+            ? medicalPayload
             : {
                 taskType: taskModal.taskType,
                 status: taskModal.status,
@@ -548,8 +664,9 @@ export default function TravelPassengersPage() {
         ),
       });
       const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Update failed");
+      if (!res.ok) throw new Error(json.message || json.error || "Update failed");
       setTaskModal(null);
+      setTaskDocs({ slip: null, certificate: null, report: null });
       setBanner({
         tone: "success",
         message: `${TASK_LABELS[taskModal.taskType].en} status updated for ${taskModal.pax.fullName}`,
@@ -684,6 +801,17 @@ export default function TravelPassengersPage() {
         </select>
         <select
           className="gp-input"
+          value={medicalExpiry}
+          onChange={(e) => { setMedicalExpiry(e.target.value); setPage(1); }}
+        >
+          <option value="">Medical Expiry: All</option>
+          <option value="all_alerts">Medical Alerts (Expired + &lt;60d)</option>
+          <option value="valid">Medical Valid (&gt;60 Days)</option>
+          <option value="expiring_soon">Medical Expiring (&lt;60d)</option>
+          <option value="expired">Medical Expired</option>
+        </select>
+        <select
+          className="gp-input"
           value={ageCategory}
           onChange={(e) => { setAgeCategory(e.target.value); setPage(1); }}
         >
@@ -784,22 +912,63 @@ export default function TravelPassengersPage() {
                               }
                               if (key === "medical") {
                                 void loadMedicalCenters();
+                                void loadVendors();
                               }
+                              setTaskDocs({ slip: null, certificate: null, report: null });
                               setTaskModal({
                                 pax: row,
                                 taskType: key,
-                                status: key === "medical" ? "pending" : t.status || "pending",
+                                status: key === "medical" ? t.status || "pending" : t.status || "pending",
                                 assignedStaffName: t.assignedStaffName || "",
                                 medicalCenterName: key === "medical" ? t.medicalCenterName || "" : "",
-                                processingDate: t.processingDate ? t.processingDate.slice(0, 10) : "",
+                                processingDate: t.processingDate ? String(t.processingDate).slice(0, 10) : "",
                                 notes: t.notes || "",
+                                medicalVendorId: key === "medical" ? t.medicalVendorId || "" : "",
+                                medicalFee:
+                                  key === "medical" && Number(t.medicalFee || 0) > 0
+                                    ? String(t.medicalFee)
+                                    : "",
+                                medicalExpiryDate:
+                                  key === "medical" && t.medicalExpiryDate
+                                    ? String(t.medicalExpiryDate).slice(0, 10)
+                                    : "",
+                                medicalIncompleteReason:
+                                  key === "medical" ? t.medicalIncompleteReason || "" : "",
                               });
                             }}
                             className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 text-[0.68rem] font-bold hover:border-[#0EA5E9] cursor-pointer"
                             title={`Update ${TASK_LABELS[key].en}`}
                           >
                             <span>{TASK_LABELS[key].en}:</span>
-                            <TravelStatusBadge status={t.status || "pending"} />
+                            {key === "medical" ? (
+                              <TravelStatusBadge
+                                status={t.status || "pending"}
+                                label={
+                                  MEDICAL_STAGE_LABEL[
+                                    (["pending", "in_progress", "completed", "rejected"].includes(
+                                      String(t.status),
+                                    )
+                                      ? String(t.status)
+                                      : "pending") as MedicalStage
+                                  ]
+                                }
+                              />
+                            ) : (
+                              <TravelStatusBadge status={t.status || "pending"} />
+                            )}
+                            {key === "medical" && t.medicalExpiryDate ? (
+                              <span
+                                className={`ml-1 text-[0.62rem] font-bold ${
+                                  medicalExpiryTone(String(t.medicalExpiryDate)).tone === "expired"
+                                    ? "text-rose-700"
+                                    : medicalExpiryTone(String(t.medicalExpiryDate)).tone === "soon"
+                                      ? "text-amber-700"
+                                      : "text-emerald-700"
+                                }`}
+                              >
+                                {medicalExpiryTone(String(t.medicalExpiryDate)).label}
+                              </span>
+                            ) : null}
                           </button>
                         );
                       })}
@@ -1217,63 +1386,69 @@ export default function TravelPassengersPage() {
         open={Boolean(taskModal)}
         title={taskModal ? `${TASK_LABELS[taskModal.taskType].en} Processing — ${taskModal.pax.fullName}` : ""}
         onClose={() => setTaskModal(null)}
-        compact
+        scrollBody
+        {...(taskModal?.taskType === "medical" ? { wide: true } : { compact: true })}
       >
         {taskModal ? (
           <form onSubmit={saveTaskUpdate} className="space-y-3">
             <p className="text-xs text-[#64748B]">
               Updating <b>{TASK_LABELS[taskModal.taskType].en}</b> status independently. Other stages remain untouched.
             </p>
-            <Field label="Status">
-              {taskModal.taskType === "medical" ? (
-                <select
-                  className="gp-input"
-                  value="pending"
-                  onChange={(e) => setTaskModal({ ...taskModal, status: e.target.value })}
-                >
-                  <option value="pending">Pending</option>
-                </select>
-              ) : (
-                <select
-                  className="gp-input"
-                  value={taskModal.status}
-                  onChange={(e) => setTaskModal({ ...taskModal, status: e.target.value })}
-                >
-                  <option value="pending">Pending</option>
-                  <option value="in_progress">In Progress</option>
-                  <option value="completed">Completed</option>
-                  <option value="rejected">Rejected / Failed</option>
-                </select>
-              )}
-            </Field>
             {taskModal.taskType === "medical" ? (
-              <Field label="Medical Name">
-                <MedicalNameCombobox
-                  value={taskModal.medicalCenterName}
-                  onChange={(val) => setTaskModal({ ...taskModal, medicalCenterName: val })}
-                  options={medicalCenters}
-                  loading={medicalCentersLoading}
-                  placeholder="Type or select medical name..."
-                />
-              </Field>
-            ) : (
-              <Field label="Assigned Staff">
-                <input
-                  className="gp-input"
-                  value={taskModal.assignedStaffName}
-                  onChange={(e) => setTaskModal({ ...taskModal, assignedStaffName: e.target.value })}
-                  placeholder="Staff name"
-                />
-              </Field>
-            )}
-            <Field label={taskModal.taskType === "medical" ? "Medical Date" : "Processing Date"}>
-              <input
-                type="date"
-                className="gp-input"
-                value={taskModal.processingDate}
-                onChange={(e) => setTaskModal({ ...taskModal, processingDate: e.target.value })}
+              <MedicalProcessingFields
+                value={{
+                  status: (["pending", "in_progress", "completed", "rejected"].includes(
+                    taskModal.status,
+                  )
+                    ? taskModal.status
+                    : "pending") as MedicalStage,
+                  medicalCenterName: taskModal.medicalCenterName,
+                  medicalVendorId: taskModal.medicalVendorId,
+                  processingDate: taskModal.processingDate,
+                  medicalFee: taskModal.medicalFee,
+                  medicalExpiryDate: taskModal.medicalExpiryDate,
+                  medicalIncompleteReason: taskModal.medicalIncompleteReason,
+                }}
+                onChange={(patch) => setTaskModal((prev) => (prev ? { ...prev, ...patch } : prev))}
+                docs={taskDocs}
+                onDocPick={handleMedicalDocPick}
+                onDocClear={(kind) => setTaskDocs((prev) => ({ ...prev, [kind]: null }))}
+                centers={medicalCenters}
+                centersLoading={medicalCentersLoading}
+                vendors={vendors}
               />
-            </Field>
+            ) : (
+              <>
+                <Field label="Status">
+                  <select
+                    className="gp-input"
+                    value={taskModal.status}
+                    onChange={(e) => setTaskModal({ ...taskModal, status: e.target.value })}
+                  >
+                    <option value="pending">Pending</option>
+                    <option value="in_progress">In Progress</option>
+                    <option value="completed">Completed</option>
+                    <option value="rejected">Rejected / Failed</option>
+                  </select>
+                </Field>
+                <Field label="Assigned Staff">
+                  <input
+                    className="gp-input"
+                    value={taskModal.assignedStaffName}
+                    onChange={(e) => setTaskModal({ ...taskModal, assignedStaffName: e.target.value })}
+                    placeholder="Staff name"
+                  />
+                </Field>
+                <Field label="Processing Date">
+                  <input
+                    type="date"
+                    className="gp-input"
+                    value={taskModal.processingDate}
+                    onChange={(e) => setTaskModal({ ...taskModal, processingDate: e.target.value })}
+                  />
+                </Field>
+              </>
+            )}
             <Field label="Notes">
               <textarea
                 rows={2}

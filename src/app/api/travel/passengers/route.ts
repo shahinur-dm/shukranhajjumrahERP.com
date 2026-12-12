@@ -49,6 +49,26 @@ export async function GET(req: NextRequest) {
     filter.passportExpiryDate = { $gt: sixMonths };
   }
 
+  const medicalExpiry = sp.get("medicalExpiry") || "";
+  if (medicalExpiry) {
+    const medicalSoon = new Date(now.getTime() + 60 * 86_400_000);
+    const medicalMatch: Record<string, unknown> = { taskType: "medical" };
+    if (medicalExpiry === "expired") {
+      medicalMatch.medicalExpiryDate = { $ne: null, $lte: now };
+    } else if (medicalExpiry === "expiring_soon") {
+      medicalMatch.medicalExpiryDate = { $gt: now, $lte: medicalSoon };
+    } else if (medicalExpiry === "valid") {
+      medicalMatch.medicalExpiryDate = { $gt: medicalSoon };
+    } else {
+      // all_alerts
+      medicalMatch.medicalExpiryDate = { $ne: null, $lte: medicalSoon };
+    }
+    const medicalPax = await PassengerTask.find(medicalMatch)
+      .select("passengerId")
+      .lean();
+    filter._id = { $in: medicalPax.map((t) => t.passengerId) };
+  }
+
   const [total, rows] = await Promise.all([
     Passenger.countDocuments(filter),
     Passenger.find(filter)
@@ -76,6 +96,14 @@ export async function GET(req: NextRequest) {
       assignedStaffName: t.assignedStaffName || "",
       medicalCenterId: t.medicalCenterId ? String(t.medicalCenterId) : null,
       medicalCenterName: t.medicalCenterName || "",
+      medicalVendorId: t.medicalVendorId ? String(t.medicalVendorId) : null,
+      medicalVendorName: t.medicalVendorName || "",
+      medicalFee: Number(t.medicalFee || 0),
+      medicalExpiryDate: t.medicalExpiryDate || null,
+      medicalIncompleteReason: t.medicalIncompleteReason || "",
+      medicalSlip: t.medicalSlip?.fileName ? t.medicalSlip : null,
+      medicalCertificate: t.medicalCertificate?.fileName ? t.medicalCertificate : null,
+      medicalReport: t.medicalReport?.fileName ? t.medicalReport : null,
       pnrNumber: t.pnrNumber || "",
       ticketNumber: t.ticketNumber || "",
       flightDate: t.flightDate || null,

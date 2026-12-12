@@ -31,6 +31,7 @@ export async function buildTravelDashboardData(opts: {
   const now = new Date();
   const sixMonthsOut = new Date(now);
   sixMonthsOut.setMonth(sixMonthsOut.getMonth() + 6);
+  const medicalSoonOut = new Date(now.getTime() + 60 * 86_400_000);
 
   const rangeStart = opts.from
     ? new Date(`${opts.from}T00:00:00.000Z`)
@@ -52,6 +53,8 @@ export async function buildTravelDashboardData(opts: {
     prevPaxCount,
     expiredPassports,
     expiringSoonPassports,
+    medicalExpired,
+    medicalExpiringSoon,
     totalAgents,
     activeAgents,
     totalVendors,
@@ -90,6 +93,19 @@ export async function buildTravelDashboardData(opts: {
     Passenger.countDocuments({ isDeleted: false, createdAt: prevRange }),
     Passenger.countDocuments({ isDeleted: false, passportExpiryDate: { $lte: now } }),
     Passenger.countDocuments({ isDeleted: false, passportExpiryDate: { $gt: now, $lte: sixMonthsOut } }),
+    PassengerTask.aggregate([
+      { $match: { taskType: "medical", medicalExpiryDate: { $ne: null, $lte: now } } },
+      { $count: "n" },
+    ]),
+    PassengerTask.aggregate([
+      {
+        $match: {
+          taskType: "medical",
+          medicalExpiryDate: { $gt: now, $lte: medicalSoonOut },
+        },
+      },
+      { $count: "n" },
+    ]),
     TravelAgent.countDocuments({ isDeleted: false }),
     TravelAgent.countDocuments({ isDeleted: false, status: "active" }),
     TravelVendor.countDocuments({ isDeleted: false }),
@@ -405,6 +421,9 @@ export async function buildTravelDashboardData(opts: {
       passportAlerts: expiredPassports + expiringSoonPassports,
       expiredPassports,
       expiringSoonPassports,
+      medicalExpired: Number(medicalExpired[0]?.n || 0),
+      medicalExpiringSoon: Number(medicalExpiringSoon[0]?.n || 0),
+      medicalAlerts: Number(medicalExpired[0]?.n || 0) + Number(medicalExpiringSoon[0]?.n || 0),
       pendingWorkCount: opsOverview.pendingWorkCount,
       pendingWorkPassengers: opsOverview.pendingWorkPassengers,
       pendingWorkOverdue: opsOverview.pendingWorkOverdue,

@@ -93,6 +93,11 @@ type LeanTask = {
   completionDate?: Date;
   dueDate?: Date;
   notes?: string;
+  medicalCenterName?: string;
+  medicalVendorName?: string;
+  medicalExpiryDate?: Date | null;
+  medicalFee?: number;
+  medicalIncompleteReason?: string;
   updatedAt?: Date;
   createdAt?: Date;
 };
@@ -409,6 +414,11 @@ export async function queryPendingWork(params: PendingWorkQuery) {
         completionDate: task.completionDate || null,
         dueDate: task.dueDate || null,
         isOverdue,
+        medicalCenterName: task.medicalCenterName || "",
+        medicalVendorName: task.medicalVendorName || "",
+        medicalExpiryDate: task.medicalExpiryDate || null,
+        medicalFee: task.medicalFee || 0,
+        medicalIncompleteReason: task.medicalIncompleteReason || "",
         notes: task.notes || "",
         updatedAt: task.updatedAt || task.createdAt || new Date(),
       };

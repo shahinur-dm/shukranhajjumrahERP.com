@@ -1,4 +1,8 @@
-import path from "node:path";
+import {
+  assertDocumentReadable,
+  detectDocumentSignature,
+  extensionMatchesMime,
+} from "@/lib/travel/document-files";
 
 export const TICKET_DOCUMENT_MAX_BYTES = Number(
   process.env.TICKET_DOCUMENT_MAX_BYTES || 10 * 1024 * 1024,
@@ -21,27 +25,8 @@ export type ValidatedTicketDocument = {
 };
 
 export function detectTicketFileSignature(buf: Buffer): TicketDocumentMime | null {
-  if (buf.length < 12) return null;
-  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
-  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return "image/png";
-  if (
-    buf.subarray(0, 4).toString("ascii") === "RIFF" &&
-    buf.subarray(8, 12).toString("ascii") === "WEBP"
-  ) {
-    return "image/webp";
-  }
-  if (buf.subarray(0, 5).toString("ascii") === "%PDF-") return "application/pdf";
-  return null;
-}
-
-function extensionMatchesMime(fileName: string, sigMime: TicketDocumentMime): boolean {
-  const ext = path.extname(fileName || "").toLowerCase();
-  if (!ext) return true;
-  if (sigMime === "image/jpeg") return ext === ".jpg" || ext === ".jpeg";
-  if (sigMime === "image/png") return ext === ".png";
-  if (sigMime === "image/webp") return ext === ".webp";
-  if (sigMime === "application/pdf") return ext === ".pdf";
-  return false;
+  const sig = detectDocumentSignature(buf);
+  return sig && ALLOWED_TICKET_MIMES.has(sig) ? sig : null;
 }
 
 export async function validateTicketDocumentInput(input: {
@@ -91,21 +76,7 @@ export async function validateTicketDocumentInput(input: {
     throw new Error("File extension does not match the detected ticket document content.");
   }
 
-  if (sigMime === "application/pdf") {
-    if (buf.length < 32) {
-      throw new Error("Uploaded PDF file appears corrupted or incomplete.");
-    }
-  } else {
-    try {
-      const sharpMod = await import("sharp");
-      const meta = await sharpMod.default(buf).metadata();
-      if (!meta.width || !meta.height) {
-        throw new Error("Invalid image dimensions.");
-      }
-    } catch {
-      throw new Error("Uploaded ticket image is unreadable or corrupted.");
-    }
-  }
+  assertDocumentReadable(buf, sigMime);
 
   const normalizedDataUrl = `data:${sigMime};base64,${buf.toString("base64")}`;
 

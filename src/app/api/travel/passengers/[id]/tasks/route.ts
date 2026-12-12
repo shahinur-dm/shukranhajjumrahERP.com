@@ -5,12 +5,47 @@ import {
   sanitizeMedicalCenterDisplayName,
   upsertMedicalCenter,
 } from "@/lib/travel/medical-centers";
+import {
+  validateMedicalDocumentInput,
+  type MedicalDocumentKind,
+} from "@/lib/travel/medical-documents";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { validateTicketDocumentInput } from "@/lib/travel/ticket-documents";
-import { PassengerTask, TicketDocument } from "@/models/travel";
+import { MedicalDocument, PassengerTask, TicketDocument, TravelVendor } from "@/models/travel";
 
 const VALID_TASKS = new Set(["medical", "ttc", "finger", "clearance", "ticket"]);
 const VALID_STATUSES = new Set(["pending", "in_progress", "completed", "rejected"]);
+
+/**
+ * Medical reuses the four task states, labelled in the UI as:
+ * pending -> "Pending", in_progress -> "Pending in Medical",
+ * completed -> "Complete", rejected -> "Incomplete".
+ */
+const MEDICAL_SLOT_BY_KIND = {
+  slip: "medicalSlip",
+  certificate: "medicalCertificate",
+  report: "medicalReport",
+} as const;
+
+type MedicalSlot = (typeof MEDICAL_SLOT_BY_KIND)[keyof typeof MEDICAL_SLOT_BY_KIND];
+
+type DocumentMeta = {
+  documentId: unknown;
+  fileName: string;
+  mimeType: string;
+  fileSize: number;
+  uploadedAt: Date | null;
+};
+
+function emptyMeta(): DocumentMeta {
+  return { documentId: null, fileName: "", mimeType: "", fileSize: 0, uploadedAt: null };
+}
+
+function parseOptionalDate(value: unknown): Date | null | undefined {
+  if (value === null || value === "" || value === undefined) return null;
+  const parsed = new Date(String(value));
+  return Number.isNaN(parsed.getTime()) ? undefined : parsed;
+}
 
 export async function PUT(
   req: NextRequest,
@@ -43,28 +78,228 @@ export async function PUT(
     task.assignedStaffId = body.assignedStaffId;
   }
 
+  // Dates and notes first, so stage validation can see them.
+  if (body.processingDate === null || body.processingDate === "") {
+    task.processingDate = undefined;
+  } else if (body.processingDate) {
+    const parsedProc = new Date(body.processingDate);
+    if (Number.isNaN(parsedProc.getTime())) {
+      return NextResponse.json({ error: "invalid_processing_date" }, { status: 400 });
+    }
+    task.processingDate = parsedProc;
+  }
+  if (body.completionDate) {
+    task.completionDate = new Date(body.completionDate);
+  } else if (status === "completed" && !task.completionDate) {
+    task.completionDate = new Date();
+  }
+  if (body.dueDate === null || body.dueDate === "") {
+    task.dueDate = undefined;
+  } else if (body.dueDate) {
+    const parsedDue = new Date(body.dueDate);
+    if (!Number.isNaN(parsedDue.getTime())) task.dueDate = parsedDue;
+  }
+  if (body.notes !== undefined) {
+    task.notes = String(body.notes || "").trim();
+  }
+
+  const createdDocIds: string[] = [];
+  const docsToDelete: string[] = [];
+
+  const cleanupCreated = async () => {
+    if (!createdDocIds.length) return;
+    await MedicalDocument.deleteMany({ _id: { $in: createdDocIds } }).catch(() => undefined);
+    await TicketDocument.deleteMany({ _id: { $in: createdDocIds } }).catch(() => undefined);
+  };
+
+  const rejectWithCleanup = async (payload: Record<string, unknown>, httpStatus = 400) => {
+    await cleanupCreated();
+    return NextResponse.json(payload, { status: httpStatus });
+  };
+
   let savedMedicalCenter = null;
-  if (taskType === "medical" && body.medicalCenterName !== undefined) {
-    const cleanedName = sanitizeMedicalCenterDisplayName(body.medicalCenterName);
-    if (cleanedName) {
-      const upserted = await upsertMedicalCenter({
-        name: cleanedName,
-        userId: session.id,
-        userName: session.name,
-      });
-      if (upserted) {
-        savedMedicalCenter = upserted.record;
-        task.medicalCenterId = upserted.record._id;
-        task.medicalCenterName = upserted.record.name;
+
+  if (taskType === "medical") {
+    if (body.medicalCenterName !== undefined) {
+      const cleanedName = sanitizeMedicalCenterDisplayName(body.medicalCenterName);
+      if (cleanedName) {
+        const upserted = await upsertMedicalCenter({
+          name: cleanedName,
+          userId: session.id,
+          userName: session.name,
+        });
+        if (upserted) {
+          savedMedicalCenter = upserted.record;
+          task.medicalCenterId = upserted.record._id;
+          task.medicalCenterName = upserted.record.name;
+        }
+      } else {
+        task.medicalCenterId = null;
+        task.medicalCenterName = "";
       }
-    } else {
-      task.medicalCenterId = null;
-      task.medicalCenterName = "";
+    }
+
+    if (body.medicalVendorId !== undefined) {
+      const vendorId = String(body.medicalVendorId || "").trim();
+      if (vendorId) {
+        const vendor = (await TravelVendor.findOne({ _id: vendorId, isDeleted: false })
+          .select("name")
+          .lean()) as { name?: string } | null;
+        if (!vendor) {
+          return NextResponse.json(
+            { error: "vendor_not_found", message: "The selected vendor could not be found." },
+            { status: 404 },
+          );
+        }
+        task.medicalVendorId = vendorId;
+        task.medicalVendorName = String(vendor.name || "");
+      } else {
+        task.medicalVendorId = null;
+        task.medicalVendorName = "";
+      }
+    }
+
+    if (body.medicalFee !== undefined) {
+      const fee = Number(body.medicalFee || 0);
+      if (!Number.isFinite(fee) || fee < 0) {
+        return NextResponse.json(
+          {
+            error: "invalid_medical_fee",
+            message: "Medical fee must be zero or a positive amount.",
+          },
+          { status: 400 },
+        );
+      }
+      task.medicalFee = Math.round(fee * 100) / 100;
+    }
+
+    if (body.medicalExpiryDate !== undefined) {
+      const expiry = parseOptionalDate(body.medicalExpiryDate);
+      if (expiry === undefined) {
+        return NextResponse.json(
+          { error: "invalid_expiry_date", message: "Please provide a valid medical expiry date." },
+          { status: 400 },
+        );
+      }
+      task.medicalExpiryDate = expiry;
+    }
+
+    if (body.medicalIncompleteReason !== undefined) {
+      task.medicalIncompleteReason = String(body.medicalIncompleteReason || "").trim().slice(0, 500);
+    }
+
+    // Slip (sent to medical) / certificate (complete) / report (incomplete) uploads
+    const docPayload = body.medicalDocument as
+      | {
+          kind?: unknown;
+          action?: unknown;
+          fileName?: unknown;
+          claimedMime?: unknown;
+          dataUrl?: unknown;
+        }
+      | undefined;
+
+    if (docPayload?.kind) {
+      const kind = String(docPayload.kind).toLowerCase() as MedicalDocumentKind;
+      if (!(kind in MEDICAL_SLOT_BY_KIND)) {
+        return NextResponse.json({ error: "invalid_document_kind" }, { status: 400 });
+      }
+      const slot: MedicalSlot = MEDICAL_SLOT_BY_KIND[kind];
+      const currentMeta = task.get(slot) as DocumentMeta | undefined;
+
+      if (docPayload.action === "remove") {
+        if (currentMeta?.documentId) docsToDelete.push(String(currentMeta.documentId));
+        task.set(slot, emptyMeta());
+      } else if (docPayload.dataUrl) {
+        let validated;
+        try {
+          validated = validateMedicalDocumentInput({
+            kind,
+            fileName: docPayload.fileName,
+            claimedMime: docPayload.claimedMime,
+            dataUrl: docPayload.dataUrl,
+          });
+        } catch (err) {
+          return NextResponse.json(
+            {
+              error: "invalid_document",
+              message: err instanceof Error ? err.message : "Invalid medical document.",
+            },
+            { status: 400 },
+          );
+        }
+
+        const created = await MedicalDocument.create({
+          passengerId: id,
+          taskId: task._id,
+          kind: validated.kind,
+          originalFileName: validated.originalFileName,
+          privateStorageKey: `medical-docs/${id}/${validated.kind}-${Date.now()}`,
+          mimeType: validated.mimeType,
+          fileSize: validated.fileSize,
+          dataUrl: validated.dataUrl,
+          uploadedBy: session.id,
+          uploadedByName: session.name,
+        });
+        createdDocIds.push(String(created._id));
+        if (currentMeta?.documentId) docsToDelete.push(String(currentMeta.documentId));
+        task.set(slot, {
+          documentId: created._id,
+          fileName: validated.originalFileName,
+          mimeType: validated.mimeType,
+          fileSize: validated.fileSize,
+          uploadedAt: new Date(),
+        });
+      }
+    }
+
+    // Stage rules
+    if (status === "in_progress") {
+      if (!task.medicalCenterName) {
+        return rejectWithCleanup({
+          error: "medical_center_required",
+          message: "Select the medical centre before marking Pending in Medical.",
+        });
+      }
+      if (!task.medicalVendorId) {
+        return rejectWithCleanup({
+          error: "medical_vendor_required",
+          message:
+            "Select the vendor arranging this medical before marking Pending in Medical.",
+        });
+      }
+      if (!task.processingDate) {
+        return rejectWithCleanup({
+          error: "medical_date_required",
+          message: "Enter the date the medical was done.",
+        });
+      }
+    }
+
+    if (status === "completed") {
+      if (!task.medicalExpiryDate) {
+        return rejectWithCleanup({
+          error: "medical_expiry_required",
+          message: "Enter the medical expiry date to mark this as Complete.",
+        });
+      }
+      if (!(task.get("medicalCertificate") as DocumentMeta | undefined)?.documentId) {
+        return rejectWithCleanup({
+          error: "medical_certificate_required",
+          message: "Upload the final medical certificate to mark this as Complete.",
+        });
+      }
+      if (!task.completionDate) task.completionDate = new Date();
+    }
+
+    if (status === "rejected" && !task.medicalIncompleteReason) {
+      return rejectWithCleanup({
+        error: "medical_reason_required",
+        message: "Write the reason why the medical is Incomplete.",
+      });
     }
   }
 
-  let createdTicketDocId = "";
-  let oldTicketDocToDelete = "";
   if (taskType === "ticket") {
     if (body.pnrNumber !== undefined) {
       task.pnrNumber = String(body.pnrNumber || "").trim().slice(0, 80);
@@ -88,7 +323,7 @@ export async function PUT(
     const ticketAction = String(body.ticketAction || "");
     if (ticketAction === "remove") {
       if (task.ticketDocumentId) {
-        oldTicketDocToDelete = String(task.ticketDocumentId);
+        docsToDelete.push(String(task.ticketDocumentId));
       }
       task.ticketDocumentId = null;
       task.ticketDocumentMeta = { fileName: "", mimeType: "", fileSize: 0, uploadedAt: null };
@@ -113,9 +348,9 @@ export async function PUT(
           uploadedBy: session.id,
           uploadedByName: session.name,
         });
-        createdTicketDocId = String(newDoc._id);
+        createdDocIds.push(String(newDoc._id));
         if (task.ticketDocumentId) {
-          oldTicketDocToDelete = String(task.ticketDocumentId);
+          docsToDelete.push(String(task.ticketDocumentId));
         }
         task.ticketDocumentId = newDoc._id;
         task.ticketDocumentMeta = {
@@ -126,36 +361,9 @@ export async function PUT(
         };
       } catch (err) {
         const message = err instanceof Error ? err.message : "Invalid ticket document.";
-        return NextResponse.json({ error: "invalid_document", message }, { status: 400 });
+        return rejectWithCleanup({ error: "invalid_document", message });
       }
     }
-  }
-
-  if (body.processingDate === null || body.processingDate === "") {
-    task.processingDate = undefined;
-  } else if (body.processingDate) {
-    const parsedProc = new Date(body.processingDate);
-    if (Number.isNaN(parsedProc.getTime())) {
-      if (createdTicketDocId) {
-        await TicketDocument.deleteOne({ _id: createdTicketDocId }).catch(() => undefined);
-      }
-      return NextResponse.json({ error: "invalid_processing_date" }, { status: 400 });
-    }
-    task.processingDate = parsedProc;
-  }
-  if (body.completionDate) {
-    task.completionDate = new Date(body.completionDate);
-  } else if (status === "completed" && !task.completionDate) {
-    task.completionDate = new Date();
-  }
-  if (body.dueDate === null || body.dueDate === "") {
-    task.dueDate = undefined;
-  } else if (body.dueDate) {
-    const parsedDue = new Date(body.dueDate);
-    if (!Number.isNaN(parsedDue.getTime())) task.dueDate = parsedDue;
-  }
-  if (body.notes !== undefined) {
-    task.notes = String(body.notes || "").trim();
   }
 
   task.history.push({
@@ -170,14 +378,17 @@ export async function PUT(
   try {
     await task.save();
   } catch (saveErr) {
-    if (createdTicketDocId) {
-      await TicketDocument.deleteOne({ _id: createdTicketDocId }).catch(() => undefined);
-    }
+    await cleanupCreated();
     throw saveErr;
   }
 
-  if (oldTicketDocToDelete && oldTicketDocToDelete !== createdTicketDocId) {
-    await TicketDocument.deleteOne({ _id: oldTicketDocToDelete, passengerId: id }).catch(() => undefined);
+  if (docsToDelete.length) {
+    await MedicalDocument.deleteMany({ _id: { $in: docsToDelete }, passengerId: id }).catch(
+      () => undefined,
+    );
+    await TicketDocument.deleteMany({ _id: { $in: docsToDelete }, passengerId: id }).catch(
+      () => undefined,
+    );
   }
 
   await recordTravelAudit({
@@ -191,8 +402,13 @@ export async function PUT(
       taskType,
       prevStatus,
       status,
-      ...(savedMedicalCenter ? { medicalCenterId: savedMedicalCenter._id, medicalCenterName: savedMedicalCenter.name } : {}),
-      ...(createdTicketDocId ? { ticketDocumentId: createdTicketDocId } : {}),
+      ...(savedMedicalCenter
+        ? { medicalCenterId: savedMedicalCenter._id, medicalCenterName: savedMedicalCenter.name }
+        : {}),
+      ...(taskType === "medical" && task.medicalVendorName
+        ? { medicalVendorName: task.medicalVendorName, medicalFee: task.medicalFee }
+        : {}),
+      ...(createdDocIds.length ? { documentIds: createdDocIds } : {}),
     },
     actorId: session.id,
     actorName: session.name,

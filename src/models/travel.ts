@@ -178,6 +178,32 @@ const PassengerTaskSchema = new Schema(
     assignedStaffName: { type: String, default: "" },
     medicalCenterId: { type: Schema.Types.ObjectId, ref: "MedicalCenter", default: null },
     medicalCenterName: { type: String, default: "" },
+    medicalVendorId: { type: Schema.Types.ObjectId, ref: "TravelVendor", default: null },
+    medicalVendorName: { type: String, default: "" },
+    medicalFee: { type: Number, default: 0, min: 0 },
+    medicalExpiryDate: { type: Date, default: null },
+    medicalIncompleteReason: { type: String, default: "", trim: true },
+    medicalSlip: {
+      documentId: { type: Schema.Types.ObjectId, ref: "MedicalDocument", default: null },
+      fileName: { type: String, default: "" },
+      mimeType: { type: String, default: "" },
+      fileSize: { type: Number, default: 0 },
+      uploadedAt: { type: Date, default: null },
+    },
+    medicalCertificate: {
+      documentId: { type: Schema.Types.ObjectId, ref: "MedicalDocument", default: null },
+      fileName: { type: String, default: "" },
+      mimeType: { type: String, default: "" },
+      fileSize: { type: Number, default: 0 },
+      uploadedAt: { type: Date, default: null },
+    },
+    medicalReport: {
+      documentId: { type: Schema.Types.ObjectId, ref: "MedicalDocument", default: null },
+      fileName: { type: String, default: "" },
+      mimeType: { type: String, default: "" },
+      fileSize: { type: Number, default: 0 },
+      uploadedAt: { type: Date, default: null },
+    },
     pnrNumber: { type: String, default: "", trim: true },
     ticketNumber: { type: String, default: "", trim: true },
     flightDate: { type: Date, default: null },
@@ -595,6 +621,23 @@ const TicketDocumentSchema = new Schema(
 );
 TicketDocumentSchema.index({ passengerId: 1, createdAt: -1 });
 
+const MedicalDocumentSchema = new Schema(
+  {
+    passengerId: { type: Schema.Types.ObjectId, ref: "Passenger", required: true, index: true },
+    taskId: { type: Schema.Types.ObjectId, ref: "PassengerTask", index: true },
+    kind: { type: String, enum: ["slip", "certificate", "report"], required: true },
+    originalFileName: { type: String, required: true, trim: true },
+    privateStorageKey: { type: String, default: "" },
+    dataUrl: { type: String, required: true },
+    mimeType: { type: String, required: true },
+    fileSize: { type: Number, required: true, min: 1 },
+    uploadedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    uploadedByName: { type: String, default: "" },
+  },
+  { timestamps: true, collection: "medical_documents" },
+);
+MedicalDocumentSchema.index({ passengerId: 1, kind: 1, createdAt: -1 });
+
 export const TravelCounter = models.TravelCounter || model("TravelCounter", TravelCounterSchema);
 export const TravelPackage = models.TravelPackage || model("TravelPackage", TravelPackageSchema);
 export const TravelSettings = models.TravelSettings || model("TravelSettings", TravelSettingsSchema);
@@ -604,6 +647,7 @@ export const Passenger = models.Passenger || model("Passenger", PassengerSchema)
 export const PassengerTask = models.PassengerTask || model("PassengerTask", PassengerTaskSchema);
 export const MedicalCenter = models.MedicalCenter || model("MedicalCenter", MedicalCenterSchema);
 export const TicketDocument = models.TicketDocument || model("TicketDocument", TicketDocumentSchema);
+export const MedicalDocument = models.MedicalDocument || model("MedicalDocument", MedicalDocumentSchema);
 export const TravelVendor = models.TravelVendor || model("TravelVendor", TravelVendorSchema);
 export const WorkPurpose = models.WorkPurpose || model("WorkPurpose", WorkPurposeSchema);
 export const UmrahGroup = models.UmrahGroup || model("UmrahGroup", UmrahGroupSchema);

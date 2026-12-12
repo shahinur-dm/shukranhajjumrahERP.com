@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { AlertBanner, EmptyState, Field, Modal, PageHeader, TableSkeleton } from "@/components/ui";
 import { fmtDate, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
+import { medicalExpiryTone } from "@/components/travel/MedicalProcessingFields";
 
 type DestinationInfo = {
   countryKey: string;
@@ -48,6 +49,11 @@ type PendingWorkRow = {
   taskLabel: string;
   status: "pending" | "in_progress" | "completed" | "rejected";
   assignedStaffName: string;
+  medicalCenterName?: string;
+  medicalVendorName?: string;
+  medicalExpiryDate?: string | null;
+  medicalFee?: number;
+  medicalIncompleteReason?: string;
   processingDate: string | null;
   completionDate: string | null;
   dueDate: string | null;
@@ -648,6 +654,30 @@ function PendingWorkInner() {
                         <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-xs font-bold text-[#0F172A]">
                           {row.taskLabel}
                         </span>
+                        {row.taskType === "medical" && row.medicalCenterName ? (
+                          <p className="mt-1 max-w-[190px] truncate text-[11px] font-semibold text-[#0284C7]" title={row.medicalCenterName}>
+                            {row.medicalCenterName}
+                          </p>
+                        ) : null}
+                        {row.taskType === "medical" && row.medicalVendorName ? (
+                          <p className="max-w-[190px] truncate text-[11px] text-slate-500" title={row.medicalVendorName}>
+                            {row.medicalVendorName}
+                          </p>
+                        ) : null}
+                        {row.taskType === "medical" && row.medicalExpiryDate ? (
+                          <p
+                            className={`mt-1 text-[11px] font-bold ${
+                              medicalExpiryTone(row.medicalExpiryDate).tone === "expired"
+                                ? "text-rose-700"
+                                : medicalExpiryTone(row.medicalExpiryDate).tone === "soon"
+                                  ? "text-amber-700"
+                                  : "text-emerald-700"
+                            }`}
+                          >
+                            Medical exp {fmtDate(row.medicalExpiryDate)} ·{" "}
+                            {medicalExpiryTone(row.medicalExpiryDate).label}
+                          </p>
+                        ) : null}
                         {row.notes ? (
                           <p className="mt-1 max-w-[180px] truncate text-[11px] text-slate-500" title={row.notes}>
                             {row.notes}
