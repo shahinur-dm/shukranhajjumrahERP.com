@@ -241,7 +241,7 @@ const TravelVendorSchema = new Schema(
     name: { type: String, required: true, trim: true },
     category: {
       type: String,
-      enum: ["airlines", "medical", "stamping", "visa_processing", "hotel", "transport", "other"],
+      enum: ["airlines", "ticket", "medical", "stamping", "visa_processing", "hotel", "transport", "other"],
       required: true,
       default: "other",
     },

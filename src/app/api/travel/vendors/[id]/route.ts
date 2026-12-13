@@ -3,6 +3,7 @@ import { connectDB } from "@/lib/db";
 import { recordTravelAudit } from "@/lib/travel/defaults";
 import { roundMoney } from "@/lib/travel/money";
 import { requireTravelPermission } from "@/lib/travel/rbac";
+import { isVendorCategory } from "@/lib/travel/vendor-categories";
 import { TravelVendor, VendorBill, VendorPayment } from "@/models/travel";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -68,7 +69,16 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
   if (!existing) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
   if (!existing.isSystem && body.name !== undefined) existing.name = String(body.name).trim();
-  if (body.category !== undefined) existing.category = body.category;
+  if (body.category !== undefined) {
+    const category = String(body.category);
+    if (!isVendorCategory(category)) {
+      return NextResponse.json(
+        { error: "invalid_category", message: "Unknown vendor category." },
+        { status: 400 },
+      );
+    }
+    existing.category = category;
+  }
   if (body.contactPerson !== undefined) existing.contactPerson = String(body.contactPerson).trim();
   if (body.phone !== undefined) existing.phone = String(body.phone).trim();
   if (body.address !== undefined) existing.address = String(body.address).trim();

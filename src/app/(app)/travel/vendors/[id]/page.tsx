@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowLeft, CreditCard, Printer } from "lucide-react";
 import { AlertBanner, Field, Modal, PageHeader } from "@/components/ui";
+import { VendorCategoryBadge } from "@/components/travel/VendorCategoryBadge";
+import { vendorCategoryLabel } from "@/lib/travel/vendor-categories";
 import { PaymentAccountFields } from "@/components/travel/PaymentAccountFields";
 import { fmtDate, moneyTk, newIdempotencyKey, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
 
@@ -113,12 +115,12 @@ export default function VendorLedgerPage() {
 
   return (
     <div className="gp-desk">
-      <TravelPrintLetterhead title={`Vendor Ledger — ${data.vendor.name}`} subtitle={`${data.vendor.vendorCode} · ${data.vendor.category}`} />
+      <TravelPrintLetterhead title={`Vendor Ledger — ${data.vendor.name}`} subtitle={`${data.vendor.vendorCode} · ${vendorCategoryLabel(data.vendor.category)}`} />
       <div className="no-print">
         <PageHeader
           kicker={`Vendor Ledger · ${data.vendor.vendorCode}`}
           title={data.vendor.name}
-          subtitle={`Category: ${data.vendor.category.replace("_", " ").toUpperCase()} · ${data.vendor.phone || "No phone"}`}
+          subtitle={`Category: ${vendorCategoryLabel(data.vendor.category).toUpperCase()} · ${data.vendor.phone || "No phone"}`}
           actions={
             <>
               <Link href="/travel/vendors" className="gp-btn gp-btn-ghost"><ArrowLeft className="h-4 w-4" /> Back</Link>
@@ -126,6 +128,9 @@ export default function VendorLedgerPage() {
             </>
           }
         />
+        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+          <VendorCategoryBadge category={data.vendor.category} />
+        </div>
       </div>
 
       {banner ? <AlertBanner tone={banner.tone} message={banner.message} onClose={() => setBanner(null)} /> : null}

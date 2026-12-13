@@ -3,6 +3,7 @@ import { connectDB } from "@/lib/db";
 import { ensureTravelDefaults, nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
 import { roundMoney } from "@/lib/travel/money";
 import { requireTravelPermission } from "@/lib/travel/rbac";
+import { isVendorCategory } from "@/lib/travel/vendor-categories";
 import { TravelVendor, VendorBill } from "@/models/travel";
 
 export async function GET(req: NextRequest) {
@@ -85,11 +86,19 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "validation_error", message: "Vendor name is required." }, { status: 400 });
   }
 
+  const category = String(body.category || "other");
+  if (!isVendorCategory(category)) {
+    return NextResponse.json(
+      { error: "invalid_category", message: "Unknown vendor category." },
+      { status: 400 },
+    );
+  }
+
   const vendorCode = await nextTravelCode("travel_vendor_code", "VND");
   const created = await TravelVendor.create({
     vendorCode,
     name,
-    category: body.category || "other",
+    category,
     isSystem: false,
     contactPerson: String(body.contactPerson || "").trim(),
     phone: String(body.phone || "").trim(),
