@@ -2,26 +2,42 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { recordTravelAudit } from "@/lib/travel/defaults";
 import { roundMoney } from "@/lib/travel/money";
-import { requireTravelPermission } from "@/lib/travel/rbac";
-import { UmrahGroup, UmrahGroupMember } from "@/models/travel";
+import { hasTravelPermission, requireTravelPermission } from "@/lib/travel/rbac";
+import {
+  FlightPassenger,
+  FlightSegment,
+  PassengerTask,
+  TravelAuditLog,
+  UmrahGroup,
+  UmrahGroupMember,
+} from "@/models/travel";
 
 type Ctx = { params: Promise<{ id: string }> };
 
 export async function GET(_req: NextRequest, ctx: Ctx) {
-  const { error } = await requireTravelPermission("travel:umrah.view");
-  if (error) return error;
+  const { session, error } = await requireTravelPermission("travel:umrah.view");
+  if (error || !session) return error!;
   await connectDB();
   const { id } = await ctx.params;
+  const isAdmin = session.role === "admin";
 
-  const group = await UmrahGroup.findOne({ _id: id, isDeleted: false }).lean() as {
+  const group = (await UmrahGroup.findOne({ _id: id, isDeleted: false }).lean()) as {
     _id: unknown;
     paxLimit?: number;
+    isActive?: boolean;
   } | null;
   if (!group) return NextResponse.json({ error: "not_found" }, { status: 404 });
+  if (group.isActive === false && !isAdmin) {
+    return NextResponse.json({ error: "not_found" }, { status: 404 });
+  }
 
   const members = await UmrahGroupMember.find({ groupId: id })
-    .populate("passengerId", "fullName passportNumber paxCode mobile ageCategory gender")
-    .populate("invoiceId", "invoiceNo totalAmount paidAmount outstandingAmount paymentStatus")
+    .populate({
+      path: "passengerId",
+      select: "fullName passportNumber passportExpiryDate paxCode mobile ageCategory gender photoName agentId",
+      populate: { path: "agentId", select: "name agentCode" },
+    })
+    .populate("invoiceId", "invoiceNo totalAmount paidAmount outstandingAmount paymentStatus dueDate")
     .sort({ assignedAt: -1 })
     .lean();
 
@@ -41,6 +57,69 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     }
   }
 
+  const passengerIds = members
+    .map((m) => {
+      const pax = m.passengerId as { _id?: unknown } | null;
+      return pax?._id ? String(pax._id) : "";
+    })
+    .filter(Boolean);
+
+  const [assignments, tasks, activity] = await Promise.all([
+    passengerIds.length
+      ? FlightPassenger.find({ passengerId: { $in: passengerIds } }).select("passengerId flightId").lean()
+      : [],
+    passengerIds.length
+      ? PassengerTask.find({ passengerId: { $in: passengerIds } })
+          .select("passengerId taskType status flightDate pnrNumber ticketNumber")
+          .lean()
+      : [],
+    TravelAuditLog.find({
+      $or: [
+        { entityType: "UmrahGroup", entityId: id },
+        ...(members.length
+          ? [{ entityType: "UmrahGroupMember", entityId: { $in: members.map((m) => String(m._id)) } }]
+          : []),
+      ],
+    })
+      .sort({ createdAt: -1 })
+      .limit(40)
+      .select("module entityType entityId action summary actorName createdAt")
+      .lean(),
+  ]);
+
+  const flightIds = [...new Set(assignments.map((a) => String(a.flightId)))];
+  const segments = flightIds.length
+    ? await FlightSegment.find({ _id: { $in: flightIds } })
+        .select("flightReference flightNumber airlineName departureAirport arrivalAirport departureLocal arrivalLocal departureAt arrivalAt status segmentType serviceType seatCapacity")
+        .lean()
+    : [];
+  const segmentMap = new Map(segments.map((s) => [String(s._id), s]));
+  const memberFlights = new Map<string, Array<Record<string, unknown>>>();
+  for (const a of assignments) {
+    const seg = segmentMap.get(String(a.flightId));
+    if (!seg) continue;
+    const pid = String(a.passengerId);
+    const list = memberFlights.get(pid) || [];
+    list.push({ ...(seg as Record<string, unknown>), passengerId: pid });
+    memberFlights.set(pid, list);
+  }
+  const taskMap = new Map<string, Array<Record<string, unknown>>>();
+  for (const t of tasks) {
+    const pid = String((t as { passengerId?: unknown }).passengerId);
+    const list = taskMap.get(pid) || [];
+    list.push(t as Record<string, unknown>);
+    taskMap.set(pid, list);
+  }
+
+  const enrichedMembers = members.map((m) => {
+    const paxId = String((m.passengerId as { _id?: unknown } | null)?._id || "");
+    return {
+      ...m,
+      flights: memberFlights.get(paxId) || [],
+      tasks: taskMap.get(paxId) || [],
+    };
+  });
+
   return NextResponse.json({
     data: {
       group,
@@ -52,7 +131,11 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
         totalCollected: roundMoney(totalCollected),
         totalOutstanding: roundMoney(totalOutstanding),
       },
-      members,
+      members: enrichedMembers,
+      flights: [...segmentMap.values()],
+      activity,
+      canManage: hasTravelPermission(session.role, "travel:umrah.manage"),
+      isAdmin,
     },
   });
 }
@@ -66,6 +149,13 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
 
   const group = await UmrahGroup.findOne({ _id: id, isDeleted: false });
   if (!group) return NextResponse.json({ error: "not_found" }, { status: 404 });
+
+  if (body.isActive !== undefined && session.role !== "admin") {
+    return NextResponse.json(
+      { error: "forbidden", message: "Only the highest administrator can activate or deactivate a group." },
+      { status: 403 },
+    );
+  }
 
   const occupied = await UmrahGroupMember.countDocuments({ groupId: id });
   if (body.paxLimit != null && Number(body.paxLimit) < occupied) {
@@ -83,6 +173,15 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
   if (body.packagePrice !== undefined) group.packagePrice = roundMoney(body.packagePrice);
   if (body.paxLimit !== undefined) group.paxLimit = Number(body.paxLimit);
   if (body.status !== undefined) group.status = body.status;
+  if (body.isActive !== undefined) group.isActive = Boolean(body.isActive);
+  if (body.airline !== undefined) group.airline = String(body.airline).trim();
+  if (body.tier !== undefined) group.tier = String(body.tier).trim();
+  if (body.makkahHotel !== undefined) group.makkahHotel = String(body.makkahHotel).trim();
+  if (body.madinahHotel !== undefined) group.madinahHotel = String(body.madinahHotel).trim();
+  if (body.makkahDistance !== undefined) group.makkahDistance = String(body.makkahDistance).trim();
+  if (body.madinahDistance !== undefined) group.madinahDistance = String(body.madinahDistance).trim();
+  if (body.foodIncluded !== undefined) group.foodIncluded = String(body.foodIncluded).trim();
+  if (body.transport !== undefined) group.transport = String(body.transport).trim();
   if (body.notes !== undefined) group.notes = String(body.notes).trim();
   await group.save();
 
@@ -90,8 +189,14 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
     module: "umrah",
     entityType: "UmrahGroup",
     entityId: id,
-    action: "update",
-    summary: `Updated Umrah group ${group.groupName}`,
+    action:
+      body.isActive === true ? "activate" : body.isActive === false ? "deactivate" : "update",
+    summary:
+      body.isActive === true
+        ? `Activated Umrah group ${group.groupName}`
+        : body.isActive === false
+          ? `Deactivated Umrah group ${group.groupName}`
+          : `Updated Umrah group ${group.groupName}`,
     actorId: session.id,
     actorName: session.name,
   });

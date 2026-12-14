@@ -19,6 +19,15 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     return NextResponse.json({ error: "passenger_required" }, { status: 400 });
   }
 
+  const group = await UmrahGroup.findById(id).select("isActive").lean() as { isActive?: boolean } | null;
+  if (!group) return NextResponse.json({ error: "group_not_found" }, { status: 404 });
+  if (group.isActive === false) {
+    return NextResponse.json(
+      { error: "group_inactive", message: "This group is inactive. Reactivate it before adding members." },
+      { status: 409 },
+    );
+  }
+
   try {
     const result = await assignPassengerToUmrahGroupAtomic({
       groupId: id,

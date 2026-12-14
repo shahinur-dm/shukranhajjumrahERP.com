@@ -76,6 +76,7 @@ export async function POST(req: NextRequest) {
     defaultPrice,
     defaultInstallments,
     status: body.status || "open",
+    quota: body.quota !== undefined && body.quota !== "" && body.quota !== null ? Number(body.quota) : null,
     notes: String(body.notes || "").trim(),
     createdBy: session.id,
   });

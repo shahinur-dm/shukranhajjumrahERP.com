@@ -169,7 +169,8 @@
     "travelHajj": "Hajj Management",
     "travelInvoices": "Smart Invoices",
     "travelFinance": "Vendor Pay & P&L",
-    "travelFlights": "Flight List"
+    "travelFlights": "Flight List",
+    "travelDueList": "Master Due List"
   },
   "auth": {
     "welcome": "Welcome",

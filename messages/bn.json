@@ -167,7 +167,8 @@
     "travelHajj": "হজ্জ ব্যবস্থাপনা",
     "travelInvoices": "স্মার্ট ইনভয়েস",
     "travelFinance": "ভেন্ডর পেমেন্ট ও লাভ-ক্ষতি",
-    "travelFlights": "Flight List"
+    "travelFlights": "Flight List",
+    "travelDueList": "Master Due List"
   },
   "auth": {
     "welcome": "স্বাগতম",

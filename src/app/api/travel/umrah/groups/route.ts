@@ -2,19 +2,21 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { ensureTravelDefaults, nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
 import { roundMoney } from "@/lib/travel/money";
-import { requireTravelPermission } from "@/lib/travel/rbac";
+import { hasTravelPermission, requireTravelPermission } from "@/lib/travel/rbac";
 import { TravelInvoice, UmrahGroup, UmrahGroupMember } from "@/models/travel";
 
 export async function GET(req: NextRequest) {
-  const { error } = await requireTravelPermission("travel:umrah.view");
-  if (error) return error;
+  const { session, error } = await requireTravelPermission("travel:umrah.view");
+  if (error || !session) return error!;
   await connectDB();
   await ensureTravelDefaults();
+  const isAdmin = session.role === "admin";
 
   const travelMonth = req.nextUrl.searchParams.get("travelMonth") || "";
   const status = req.nextUrl.searchParams.get("status") || "";
 
   const filter: Record<string, unknown> = { isDeleted: false };
+  if (!isAdmin) filter.isActive = { $ne: false };
   if (travelMonth) filter.travelMonth = travelMonth;
   if (status) filter.status = status;
 
@@ -75,7 +77,11 @@ export async function GET(req: NextRequest) {
     };
   });
 
-  return NextResponse.json({ data });
+  return NextResponse.json({
+    data,
+    isAdmin,
+    canManage: hasTravelPermission(session.role, "travel:umrah.manage"),
+  });
 }
 
 export async function POST(req: NextRequest) {
@@ -109,6 +115,7 @@ export async function POST(req: NextRequest) {
     packagePrice,
     paxLimit,
     status: body.status || "open",
+    isActive: body.isActive !== undefined ? Boolean(body.isActive) : true,
     notes: String(body.notes || "").trim(),
     createdBy: session.id,
   });

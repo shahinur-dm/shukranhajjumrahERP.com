@@ -4,7 +4,7 @@ import { ensureTravelDefaults, recordTravelAudit } from "@/lib/travel/defaults";
 import { createTravelInvoiceAtomic } from "@/lib/travel/invoice-service";
 import { roundMoney } from "@/lib/travel/money";
 import { requireTravelPermission } from "@/lib/travel/rbac";
-import { HajjRegistration, HajjSeason, Passenger, WorkPurpose } from "@/models/travel";
+import { HajjRegistration, HajjSeason, Passenger, PassengerTask, WorkPurpose } from "@/models/travel";
 
 export async function GET(req: NextRequest) {
   const { error } = await requireTravelPermission("travel:hajj.view");
@@ -20,13 +20,32 @@ export async function GET(req: NextRequest) {
   if (status) filter.status = status;
 
   const rows = await HajjRegistration.find(filter)
-    .populate("seasonId", "seasonCode seasonYear title")
-    .populate("passengerId", "fullName passportNumber paxCode mobile ageCategory")
+    .populate("seasonId", "seasonCode seasonYear title packageName quota")
+    .populate({ path: "passengerId", select: "fullName passportNumber paxCode mobile ageCategory agentId", populate: { path: "agentId", select: "name agentCode" } })
     .populate("invoiceId", "invoiceNo totalAmount paidAmount outstandingAmount paymentStatus")
     .sort({ createdAt: -1 })
     .lean();
 
-  return NextResponse.json({ data: rows });
+  const passengerIds = [...new Set(rows.map((r) => (r.passengerId as { _id?: unknown } | null)?._id).filter(Boolean).map(String))];
+  const tasks = passengerIds.length
+    ? await PassengerTask.find({ passengerId: { $in: passengerIds } })
+        .select("passengerId taskType status flightDate pnrNumber ticketNumber")
+        .lean()
+    : [];
+  const taskMap = new Map<string, Array<Record<string, unknown>>>();
+  for (const t of tasks) {
+    const pid = String((t as { passengerId?: unknown }).passengerId || "");
+    const list = taskMap.get(pid) || [];
+    list.push(t as Record<string, unknown>);
+    taskMap.set(pid, list);
+  }
+
+  const data = rows.map((r) => ({
+    ...r,
+    tasks: taskMap.get(String((r.passengerId as { _id?: unknown } | null)?._id || "")) || [],
+  }));
+
+  return NextResponse.json({ data });
 }
 
 export async function POST(req: NextRequest) {
@@ -124,6 +143,7 @@ export async function POST(req: NextRequest) {
     paidAmount: 0,
     remainingAmount: totalPackagePrice,
     status: "unpaid",
+    govtRef: String(body.govtRef || "").trim().slice(0, 120),
     installments,
     notes: String(body.notes || "").trim(),
     createdBy: session.id,
