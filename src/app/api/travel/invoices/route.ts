@@ -3,12 +3,12 @@ import { connectDB } from "@/lib/db";
 import { ensureTravelDefaults } from "@/lib/travel/defaults";
 import { createTravelInvoiceAtomic } from "@/lib/travel/invoice-service";
 import { paymentErrorMessage } from "@/lib/travel/payment-accounts";
-import { requireTravelPermission } from "@/lib/travel/rbac";
+import { hasTravelPermission, requireTravelPermission } from "@/lib/travel/rbac";
 import { TravelInvoice } from "@/models/travel";
 
 export async function GET(req: NextRequest) {
-  const { error } = await requireTravelPermission("travel:invoices.view");
-  if (error) return error;
+  const { session, error } = await requireTravelPermission("travel:invoices.view");
+  if (error || !session) return error!;
   await connectDB();
   await ensureTravelDefaults();
 
@@ -68,6 +68,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     data,
     pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
+    canApplyDiscount: hasTravelPermission(session.role, "travel:finance.manage"),
   });
 }
 

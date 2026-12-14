@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectDB, runInTransaction } from "@/lib/db";
 import { recordTravelAudit } from "@/lib/travel/defaults";
-import { recordTravelPaymentAtomic } from "@/lib/travel/invoice-service";
+import { recordTravelPaymentAtomic, recordTravelPaymentOperationAtomic } from "@/lib/travel/invoice-service";
 import { paymentErrorMessage } from "@/lib/travel/payment-accounts";
-import { requireTravelPermission } from "@/lib/travel/rbac";
+import { hasTravelPermission, requireTravelPermission } from "@/lib/travel/rbac";
 import {
   AgentLedgerEntry,
   TravelInvoice,
@@ -55,6 +55,51 @@ export async function POST(req: NextRequest, ctx: Ctx) {
   const body = await req.json();
 
   try {
+    const hasLines = Array.isArray(body.payments);
+    if (body.discount !== undefined && body.discount !== null) {
+      const rawDiscount = Number(body.discount?.value ?? 0);
+      if (!Number.isFinite(rawDiscount) || rawDiscount <= 0 || (body.discount?.type === "percent" && rawDiscount > 100)) {
+        return NextResponse.json(
+          { error: "invalid_discount", message: paymentErrorMessage("invalid_discount") },
+          { status: 400 },
+        );
+      }
+    }
+    const discountReq =
+      body.discount && Number(body.discount?.value || 0) > 0
+        ? {
+            type: body.discount.type === "percent" ? ("percent" as const) : ("fixed" as const),
+            value: Number(body.discount.value),
+            reason: String(body.discount.reason || "").trim(),
+          }
+        : null;
+
+    if (hasLines || discountReq) {
+      if (discountReq && !hasTravelPermission(session.role, "travel:finance.manage")) {
+        return NextResponse.json(
+          { error: "discount_forbidden", message: "You are not authorized to apply discounts." },
+          { status: 403 },
+        );
+      }
+      if (discountReq && !discountReq.reason) {
+        return NextResponse.json(
+          { error: "discount_reason_required", message: "A reason is required for a manual discount." },
+          { status: 400 },
+        );
+      }
+      const result = await recordTravelPaymentOperationAtomic({
+        invoiceId: id,
+        payments: hasLines ? body.payments : [],
+        discount: discountReq,
+        paymentDate: body.paymentDate,
+        note: body.note,
+        idempotencyKey: body.idempotencyKey,
+        actorId: session.id,
+        actorName: session.name,
+      });
+      return NextResponse.json({ data: result }, { status: result.deduplicated ? 200 : 201 });
+    }
+
     const result = await recordTravelPaymentAtomic({
       invoiceId: id,
       amount: Number(body.amount || 0),

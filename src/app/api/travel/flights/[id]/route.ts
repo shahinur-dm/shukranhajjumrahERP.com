@@ -237,6 +237,12 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
   }
 
   await flight.save();
+  try {
+    const { reconcileFlightReminderJobs } = await import("@/lib/travel/sms");
+    await reconcileFlightReminderJobs();
+  } catch {
+    /* reminder reconciliation must never block flight editing */
+  }
 
   const metrics = await attachFlightMetrics([flight.toObject() as unknown as Record<string, unknown>]);
   const m = metrics.get(String(flight._id));

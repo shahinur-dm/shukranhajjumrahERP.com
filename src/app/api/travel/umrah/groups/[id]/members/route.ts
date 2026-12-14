@@ -47,6 +47,23 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         { status: 409 },
       );
     }
+    if (code === "already_in_active_group") {
+      const details = (err as Error & { details?: Record<string, unknown> }).details || {};
+      return NextResponse.json(
+        {
+          error: code,
+          message: "This passenger belongs to another active Umrah group.",
+          details,
+        },
+        { status: 409 },
+      );
+    }
+    if (code === "membership_busy") {
+      return NextResponse.json(
+        { error: code, message: "Another membership operation is in progress for this passenger or group. Please retry." },
+        { status: 409 },
+      );
+    }
     if (code === "group_capacity_exceeded") {
       return NextResponse.json(
         { error: code, message: "Group Pax Limit reached. Cannot assign more passengers." },

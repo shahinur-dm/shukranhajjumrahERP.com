@@ -27,6 +27,8 @@ import {
 import { AlertBanner, EmptyState, Field, Modal, TableSkeleton } from "@/components/ui";
 import { fmtDate, moneyTk } from "@/components/travel/TravelUI";
 import { BRAND } from "@/lib/brand";
+import PassengerSearchSelect, { type ActiveMembershipLite, type PassengerLite } from "@/components/travel/PassengerSearchSelect";
+import GroupFlightsTab from "@/components/travel/group/GroupFlightsTab";
 
 type GroupRow = {
   _id: string;
@@ -78,6 +80,9 @@ type MemberRow = {
   invoiceId?: {
     _id?: string;
     invoiceNo?: string;
+    subtotal?: number;
+    discount?: number;
+    tax?: number;
     totalAmount?: number;
     paidAmount?: number;
     outstandingAmount?: number;
@@ -96,6 +101,8 @@ type DetailData = {
   activity: Array<{ _id?: string; action?: string; summary?: string; actorName?: string; createdAt?: string }>;
   canManage: boolean;
   isAdmin: boolean;
+  canViewSms?: boolean;
+  canManageSms?: boolean;
 };
 
 type PassengerOption = {
@@ -176,7 +183,8 @@ export default function UmrahGroupsPage() {
   const bn = locale === "bn";
 
   const [groups, setGroups] = useState<GroupRow[]>([]);
-  const [passengers, setPassengers] = useState<PassengerOption[]>([]);
+  const [selectedPax, setSelectedPax] = useState<PassengerLite | null>(null);
+  const [blocked, setBlocked] = useState<{ passenger: PassengerLite | null; membership: ActiveMembershipLite } | null>(null);
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState<{ tone: "success" | "error"; message: string } | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -216,18 +224,13 @@ export default function UmrahGroupsPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [gRes, pRes] = await Promise.all([
-        fetch("/api/travel/umrah/groups", { cache: "no-store" }),
-        fetch("/api/travel/passengers?limit=100", { cache: "no-store" }),
-      ]);
+      const gRes = await fetch("/api/travel/umrah/groups", { cache: "no-store" });
       const gJson = await gRes.json().catch(() => ({}));
-      const pJson = await pRes.json().catch(() => ({}));
       if (gRes.ok) {
         setGroups(gJson.data || []);
         setIsAdmin(Boolean(gJson.isAdmin));
         setCanManage(gJson.canManage !== false);
       }
-      if (pRes.ok) setPassengers(pJson.data || []);
     } catch (err) {
       setBanner({ tone: "error", message: err instanceof Error ? err.message : "Load failed" });
     } finally {
@@ -301,6 +304,8 @@ export default function UmrahGroupsPage() {
       setDetailOpen(true);
       setMemberSearch("");
       setAssignForm({ passengerId: "", packageSubOption: "", agreedPrice: String(json.data.group.packagePrice || "") });
+      setSelectedPax(null);
+      setBlocked(null);
     } catch (err) {
       setBanner({ tone: "error", message: err instanceof Error ? err.message : "Group load failed" });
     }
@@ -416,7 +421,7 @@ export default function UmrahGroupsPage() {
     }
   }
 
-  const selectedPassenger = passengers.find((p) => p._id === assignForm.passengerId);
+  const selectedPassenger = selectedPax;
   const expectedRemaining = detail ? Math.max(0, detail.group.paxLimit - detail.summary.occupiedSeats - 1) : 0;
 
   async function assignPassenger(e: FormEvent) {
@@ -438,9 +443,16 @@ export default function UmrahGroupsPage() {
         }),
       });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.message || json.error || "Could not assign passenger");
+      if (!res.ok) {
+        if (json.error === "already_in_active_group" && json.details) {
+          setBlocked({ passenger: selectedPax, membership: json.details as ActiveMembershipLite });
+          return;
+        }
+        throw new Error(json.message || json.error || "Could not assign passenger");
+      }
       setBanner({ tone: "success", message: "Passenger assigned and group invoice generated automatically." });
       setAssignForm({ passengerId: "", packageSubOption: "", agreedPrice: String(detail.group.packagePrice || "") });
+      setSelectedPax(null);
       await Promise.all([openDetail(detail.group._id, "Members"), load()]);
     } catch (err) {
       setBanner({ tone: "error", message: err instanceof Error ? err.message : "Assignment error" });
@@ -463,13 +475,24 @@ export default function UmrahGroupsPage() {
     }
   }
 
-  function memberRows(data: DetailData): Array<{ m: MemberRow; paid: number; due: number; billed: number }> {
-    return data.members.map((m) => ({
-      m,
-      billed: m.invoiceId?.totalAmount || 0,
-      paid: m.invoiceId?.paidAmount || 0,
-      due: m.invoiceId?.outstandingAmount || 0,
-    }));
+  function memberRows(data: DetailData): Array<{ m: MemberRow; original: number; discount: number; net: number; paid: number; due: number; billed: number; status: string }> {
+    return data.members.map((m) => {
+      const original = Number(m.invoiceId?.subtotal ?? m.agreedPrice ?? 0);
+      const discount = Number(m.invoiceId?.discount ?? 0);
+      const net = Number(m.invoiceId?.totalAmount ?? original);
+      const paid = Number(m.invoiceId?.paidAmount ?? 0);
+      const due = Number(m.invoiceId?.outstandingAmount ?? Math.max(0, net - paid));
+      return {
+        m,
+        original,
+        discount,
+        net,
+        paid,
+        due,
+        billed: net,
+        status: m.invoiceId?.paymentStatus || (due <= 0.004 && net > 0 ? "paid" : paid > 0 ? "partial" : "unpaid"),
+      };
+    });
   }
 
   function printManifest(data: DetailData) {
@@ -917,12 +940,20 @@ export default function UmrahGroupsPage() {
                     <div className="grid gap-2 sm:grid-cols-4">
                       <div className="sm:col-span-2">
                         <Field label="Passenger">
-                          <select className="gp-input" required value={assignForm.passengerId} onChange={(e) => setAssignForm({ ...assignForm, passengerId: e.target.value })}>
-                            <option value="">Select passenger…</option>
-                            {passengers.map((p) => (
-                              <option key={p._id} value={p._id}>{p.fullName} · {p.paxCode || "No PAX"}</option>
-                            ))}
-                          </select>
+                          <PassengerSearchSelect
+                            selectedId={assignForm.passengerId}
+                            selectedLabel={selectedPax ? `${selectedPax.fullName} · ${selectedPax.paxCode || "No PAX"}` : ""}
+                            onSelect={(p) => {
+                              setSelectedPax(p);
+                              setAssignForm((f) => ({ ...f, passengerId: p._id }));
+                            }}
+                            onClear={() => {
+                              setSelectedPax(null);
+                              setAssignForm((f) => ({ ...f, passengerId: "" }));
+                            }}
+                            onBlocked={(p, membership) => setBlocked({ passenger: p, membership })}
+                            placeholder="Search name, passport, mobile or PAX code..."
+                          />
                         </Field>
                       </div>
                       <Field label="Sub-package"><input className="gp-input" value={assignForm.packageSubOption} onChange={(e) => setAssignForm({ ...assignForm, packageSubOption: e.target.value })} placeholder="Optional" /></Field>
@@ -949,13 +980,13 @@ export default function UmrahGroupsPage() {
                 </div>
 
                 <div className="overflow-auto rounded-xl border border-[#E2E8F0]">
-                  <table className="gp-table w-full min-w-[960px]">
-                    <thead><tr><th>Member</th><th>Passport</th><th>Agent</th><th>Sub Package</th><th className="text-right">Package Amount</th><th className="text-right">Paid</th><th className="text-right">Due</th><th>Actions</th></tr></thead>
+                  <table className="gp-table w-full min-w-[1180px]">
+                    <thead><tr><th>Member</th><th>Passport</th><th>Agent</th><th>Sub Package</th><th className="text-right">Package Amount</th><th className="text-right">Discount</th><th className="text-right">Net Payable</th><th className="text-right">Paid</th><th className="text-right">Due</th><th>Status</th><th>Actions</th></tr></thead>
                     <tbody>
                       {visibleMembers.length === 0 ? (
-                        <tr><td colSpan={8} className="px-3 py-6 text-center text-xs text-[#64748B]">No members match the current search.</td></tr>
+                        <tr><td colSpan={11} className="px-3 py-6 text-center text-xs text-[#64748B]">No members match the current search.</td></tr>
                       ) : (
-                        visibleMembers.map(({ m, paid, due }) => (
+                        visibleMembers.map(({ m, original, discount, net, paid, due, status }) => (
                           <tr key={m._id} className="hover:bg-[#F8FAFC]">
                             <td>
                               <div className="flex items-center gap-2">
@@ -974,9 +1005,17 @@ export default function UmrahGroupsPage() {
                             </td>
                             <td className="text-xs">{typeof m.passengerId?.agentId === "object" && m.passengerId?.agentId ? (m.passengerId.agentId.name || "—") : "Direct"}</td>
                             <td className="text-xs">{m.packageSubOption || "—"}</td>
-                            <td className="gp-money text-right text-xs">{moneyTk(m.agreedPrice || 0)}</td>
+                            <td className="gp-money text-right text-xs">
+                              {moneyTk(original)}
+                              {m.invoiceId?.subtotal == null ? <div className="text-[9px] text-[#94A3B8]">agreed price</div> : null}
+                            </td>
+                            <td className="gp-money text-right text-xs text-[#6D28D9]">{moneyTk(discount)}</td>
+                            <td className="gp-money text-right text-xs">{moneyTk(net)}</td>
                             <td className="gp-money text-right text-xs text-emerald-700">{moneyTk(paid)}</td>
                             <td className="gp-money text-right text-xs font-extrabold text-rose-700">{moneyTk(due)}</td>
+                            <td>
+                              <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[0.62rem] font-extrabold uppercase ${due <= 0.004 && net > 0 ? "border-emerald-200 bg-emerald-50 text-emerald-700" : paid > 0 ? "border-amber-200 bg-amber-50 text-amber-800" : "border-rose-200 bg-rose-50 text-rose-700"}`}>{status}</span>
+                            </td>
                             <td>
                               <div className="flex items-center gap-1">
                                 {m.invoiceId?._id ? (
@@ -993,7 +1032,7 @@ export default function UmrahGroupsPage() {
                     </tbody>
                   </table>
                 </div>
-                <p className="text-[10px] text-[#64748B]">Agreed member prices and issued invoices are shown separately; historical billing is not recalculated when the group price changes.</p>
+                <p className="text-[10px] text-[#64748B]">Figures come from the linked invoice of each member: Package Amount = original agreed amount, Discount = approved discounts, Net Payable = package minus discount, Paid = actual posted payments, Due = remaining receivable. Historical billing is never recalculated when the group price changes.</p>
               </div>
             ) : null}
 
@@ -1075,28 +1114,22 @@ export default function UmrahGroupsPage() {
             ) : null}
 
             {activeTab === "Flights" ? (
-              detail.flights.length === 0 ? (
-                <EmptyState title="No flights assigned" message="No member of this group is currently assigned to a flight segment. Assign passengers from the existing Flight List module." />
-              ) : (
-                <div className="overflow-auto rounded-xl border border-[#E2E8F0]">
-                  <table className="gp-table w-full min-w-[720px]">
-                    <thead><tr><th>Flight</th><th>Airline</th><th>Route</th><th>Departure</th><th>Arrival</th><th>Type</th><th>Status</th></tr></thead>
-                    <tbody>
-                      {detail.flights.map((f, i) => (
-                        <tr key={String(f._id || i)}>
-                          <td className="text-xs font-bold">{String(f.flightNumber || "")} <span className="font-mono text-[10px] text-[#64748B]">{String(f.flightReference || "")}</span></td>
-                          <td className="text-xs">{String(f.airlineName || "")}</td>
-                          <td className="text-xs">{String(f.departureAirport || "")} → {String(f.arrivalAirport || "")}</td>
-                          <td className="text-xs">{f.departureAt ? new Date(String(f.departureAt)).toLocaleString("en-GB", { timeZone: "Asia/Dhaka" }) : "—"}</td>
-                          <td className="text-xs">{f.arrivalAt ? new Date(String(f.arrivalAt)).toLocaleString("en-GB", { timeZone: "Asia/Dhaka" }) : "—"}</td>
-                          <td className="text-xs uppercase">{String(f.segmentType || "")}</td>
-                          <td className="text-xs uppercase">{String(f.status || "")}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )
+              <GroupFlightsTab
+                groupId={detail.group._id}
+                groupName={detail.group.groupName}
+                groupCode={detail.group.groupCode}
+                members={detail.members
+                  .map((m) => ({ passengerId: String(m.passengerId?._id || ""), fullName: String(m.passengerId?.fullName || ""), paxCode: m.passengerId?.paxCode || "" }))
+                  .filter((m) => m.passengerId)}
+                flights={detail.flights}
+                canManage={detail.canManage}
+                canViewSms={Boolean(detail.canViewSms)}
+                canManageSms={Boolean(detail.canManageSms)}
+                onRefresh={async () => {
+                  await openDetail(detail.group._id, "Flights");
+                }}
+                onMessage={(tone, message) => setBanner({ tone, message })}
+              />
             ) : null}
 
             {activeTab === "Activity" ? (
@@ -1116,6 +1149,41 @@ export default function UmrahGroupsPage() {
                 </ol>
               )
             ) : null}
+          </div>
+        ) : null}
+      </Modal>
+
+      {/* Blocked membership warning */}
+      <Modal open={Boolean(blocked)} title="Passenger Already Assigned" onClose={() => setBlocked(null)} compact>
+        {blocked ? (
+          <div className="space-y-3">
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
+              <p className="font-extrabold">{blocked.passenger?.fullName || "This passenger"} belongs to another active Umrah group.</p>
+              <p className="mt-0.5">A passenger cannot hold two active group memberships at the same time. The existing membership is preserved — nothing was changed, refunded or invoiced.</p>
+            </div>
+            <dl className="grid grid-cols-[130px_1fr] gap-x-2 gap-y-1.5 rounded-xl border border-[#E2E8F0] bg-white p-3 text-xs">
+              <dt className="text-[#64748B]">Current group</dt><dd className="font-bold text-[#0F172A]">{blocked.membership.groupName}</dd>
+              <dt className="text-[#64748B]">Group reference</dt><dd className="font-mono">{blocked.membership.groupCode}</dd>
+              <dt className="text-[#64748B]">Travel period</dt><dd>{blocked.membership.travelMonth} · {blocked.membership.departureDate ? fmtDate(blocked.membership.departureDate) : "—"} → {blocked.membership.returnDate ? fmtDate(blocked.membership.returnDate) : "—"}</dd>
+              <dt className="text-[#64748B]">Membership status</dt><dd className="uppercase">{blocked.membership.groupStatus}</dd>
+              <dt className="text-[#64748B]">Passport</dt><dd className="font-mono">{blocked.passenger?.passportNumber || "—"}</dd>
+              <dt className="text-[#64748B]">PAX code</dt><dd>{blocked.passenger?.paxCode || "—"}</dd>
+            </dl>
+            <p className="text-[11px] text-[#64748B]">If the passenger genuinely needs to move to another future group, cancel/complete the existing membership first (subject to the existing refund/invoice rules) or use the existing authorized transfer handling. This screen never silently removes a passenger from another group.</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setBlocked(null)}>Cancel</button>
+              <button
+                type="button"
+                className="gp-btn gp-btn-primary"
+                onClick={() => {
+                  const target = blocked.membership.groupId;
+                  setBlocked(null);
+                  void openDetail(target, "Members");
+                }}
+              >
+                View Existing Group
+              </button>
+            </div>
           </div>
         ) : null}
       </Modal>

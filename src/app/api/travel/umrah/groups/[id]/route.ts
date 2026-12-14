@@ -37,7 +37,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
       select: "fullName passportNumber passportExpiryDate paxCode mobile ageCategory gender photoName agentId",
       populate: { path: "agentId", select: "name agentCode" },
     })
-    .populate("invoiceId", "invoiceNo totalAmount paidAmount outstandingAmount paymentStatus dueDate")
+    .populate("invoiceId", "invoiceNo subtotal discount tax totalAmount paidAmount outstandingAmount paymentStatus dueDate")
     .sort({ assignedAt: -1 })
     .lean();
 
@@ -88,19 +88,41 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
   ]);
 
   const flightIds = [...new Set(assignments.map((a) => String(a.flightId)))];
-  const segments = flightIds.length
-    ? await FlightSegment.find({ _id: { $in: flightIds } })
-        .select("flightReference flightNumber airlineName departureAirport arrivalAirport departureLocal arrivalLocal departureAt arrivalAt status segmentType serviceType seatCapacity")
-        .lean()
-    : [];
-  const segmentMap = new Map(segments.map((s) => [String(s._id), s]));
+  const [linkedFlights, assignedFlights] = await Promise.all([
+    FlightSegment.find({ umrahGroupId: id })
+      .select("flightReference flightNumber airlineName departureAirport arrivalAirport departureLocal arrivalLocal departureAt arrivalAt status segmentType serviceType seatCapacity umrahGroupId notes updatedAt")
+      .lean(),
+    flightIds.length
+      ? FlightSegment.find({ _id: { $in: flightIds } })
+          .select("flightReference flightNumber airlineName departureAirport arrivalAirport departureLocal arrivalLocal departureAt arrivalAt status segmentType serviceType seatCapacity umrahGroupId notes updatedAt")
+          .lean()
+      : [],
+  ]);
+  const segmentMap = new Map<string, Record<string, unknown>>();
+  for (const s of [...(linkedFlights as Array<Record<string, unknown>>), ...(assignedFlights as Array<Record<string, unknown>>)]) {
+    segmentMap.set(String(s._id), s);
+  }
+  const allFlightIds = [...segmentMap.keys()];
+  const flightCounts = new Map<string, number>();
+  await Promise.all(
+    allFlightIds.map(async (fid) => {
+      flightCounts.set(fid, await FlightPassenger.countDocuments({ flightId: fid }));
+    }),
+  );
+  const groupAssignmentsByFlight = new Map<string, string[]>();
+  for (const a of assignments) {
+    const fid = String(a.flightId);
+    const arr = groupAssignmentsByFlight.get(fid) || [];
+    arr.push(String(a.passengerId));
+    groupAssignmentsByFlight.set(fid, arr);
+  }
   const memberFlights = new Map<string, Array<Record<string, unknown>>>();
   for (const a of assignments) {
     const seg = segmentMap.get(String(a.flightId));
     if (!seg) continue;
     const pid = String(a.passengerId);
     const list = memberFlights.get(pid) || [];
-    list.push({ ...(seg as Record<string, unknown>), passengerId: pid });
+    list.push({ ...seg, passengerId: pid });
     memberFlights.set(pid, list);
   }
   const taskMap = new Map<string, Array<Record<string, unknown>>>();
@@ -132,10 +154,22 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
         totalOutstanding: roundMoney(totalOutstanding),
       },
       members: enrichedMembers,
-      flights: [...segmentMap.values()],
+      flights: allFlightIds.map((fid) => {
+        const seg = segmentMap.get(fid) || {};
+        const groupPassengerIds = (groupAssignmentsByFlight.get(fid) || []).filter((pid) => passengerIds.includes(pid));
+        return {
+          ...seg,
+          assignedCount: flightCounts.get(fid) || 0,
+          groupAssignedCount: groupPassengerIds.length,
+          groupPassengerIds,
+          linkedToGroup: seg.umrahGroupId ? String(seg.umrahGroupId) === id : false,
+        };
+      }),
       activity,
       canManage: hasTravelPermission(session.role, "travel:umrah.manage"),
       isAdmin,
+      canViewSms: ["admin", "manager"].includes(session.role),
+      canManageSms: session.role === "admin",
     },
   });
 }

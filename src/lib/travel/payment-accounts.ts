@@ -95,6 +95,11 @@ const PAYMENT_ERROR_MESSAGES: Record<string, string> = {
   balance_mismatch: "Account balance verification against the ledger failed. Transaction rolled back.",
   invoice_not_found: "Invoice was not found.",
   bill_not_found: "Vendor bill was not found.",
+  invalid_discount: "Enter a valid discount (positive amount, percentage up to 100%).",
+  discount_reason_required: "A reason is required for a manual discount.",
+  discount_exceeds_outstanding: "Discount cannot exceed the current outstanding amount.",
+  payment_required: "A discount without a payment must settle the remaining balance. Add a payment line or discount the full outstanding.",
+  discount_forbidden: "You are not authorized to apply discounts.",
 };
 
 export function paymentErrorMessage(code: string) {

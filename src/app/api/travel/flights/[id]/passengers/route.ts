@@ -125,6 +125,12 @@ export async function POST(req: NextRequest, ctx: Ctx) {
   }
 
   const totalAssigned = await FlightPassenger.countDocuments({ flightId: id });
+  try {
+    const { reconcileFlightReminderJobs } = await import("@/lib/travel/sms");
+    await reconcileFlightReminderJobs();
+  } catch {
+    /* reminder reconciliation must never block passenger assignment */
+  }
   return NextResponse.json({
     data: {
       assigned: toAdd.length,
@@ -171,6 +177,12 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
         },
       },
     );
+  }
+  try {
+    const { reconcileFlightReminderJobs } = await import("@/lib/travel/sms");
+    await reconcileFlightReminderJobs();
+  } catch {
+    /* reminder reconciliation must never block passenger removal */
   }
   return NextResponse.json({ data: { removed: result.deletedCount } });
 }

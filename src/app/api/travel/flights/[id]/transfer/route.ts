@@ -126,6 +126,13 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     },
   );
 
+  try {
+    const { reconcileFlightReminderJobs } = await import("@/lib/travel/sms");
+    await reconcileFlightReminderJobs();
+  } catch {
+    /* reminder reconciliation must never block passenger transfer */
+  }
+
   return NextResponse.json({
     data: { transferred: moving.length, addedToTarget: toAdd.length, alreadyOnTarget: moving.length - toAdd.length, removed },
   });

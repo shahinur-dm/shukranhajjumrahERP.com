@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useLocale } from "next-intl";
 import { CreditCard, Eye, FileDown, Plus, Printer, Search } from "lucide-react";
 import { AlertBanner, EmptyState, Field, Modal, PageHeader, TableSkeleton } from "@/components/ui";
-import { PaymentAccountFields, usePaymentAccounts } from "@/components/travel/PaymentAccountFields";
+import { usePaymentAccounts } from "@/components/travel/PaymentAccountFields";
+import RecordPaymentModal from "@/components/travel/RecordPaymentModal";
 import { fmtDate, moneyTk, newIdempotencyKey, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
 
 type PurposeOption = {
@@ -31,6 +32,9 @@ type InvoiceRow = {
   agentId?: { _id: string; name: string };
   clientType: string;
   serviceDetails: Record<string, unknown>;
+  subtotal?: number;
+  discount?: number;
+  tax?: number;
   totalAmount: number;
   paidAmount: number;
   outstandingAmount: number;
@@ -83,13 +87,7 @@ export default function SmartDynamicInvoicesPage() {
   const [vendorCost, setVendorCost] = useState("");
 
   const [payInv, setPayInv] = useState<InvoiceRow | null>(null);
-  const [payAmt, setPayAmt] = useState("");
-  const [payMethod, setPayMethod] = useState<"cash" | "bank">("cash");
-  const [payAccountId, setPayAccountId] = useState("");
-  const [payRef, setPayRef] = useState("");
-  const [payKey, setPayKey] = useState("");
-  const [paying, setPaying] = useState(false);
-  const [payError, setPayError] = useState("");
+  const [canApplyDiscount, setCanApplyDiscount] = useState(false);
   const createAccounts = usePaymentAccounts(createOpen);
 
   const load = useCallback(async () => {
@@ -109,7 +107,11 @@ export default function SmartDynamicInvoicesPage() {
         fetch("/api/travel/vendors"),
         fetch("/api/travel/umrah/groups"),
       ]);
-      if (invRes.ok) setRows((await invRes.json()).data || []);
+      if (invRes.ok) {
+        const ij = await invRes.json();
+        setRows(ij.data || []);
+        setCanApplyDiscount(Boolean(ij.canApplyDiscount));
+      }
       if (purRes.ok) setPurposes((await purRes.json()).data || []);
       if (paxRes.ok) setPassengers((await paxRes.json()).data || []);
       if (agRes.ok) setAgents((await agRes.json()).data || []);
@@ -203,39 +205,6 @@ export default function SmartDynamicInvoicesPage() {
       setBanner({ tone: "error", message: err instanceof Error ? err.message : "Error" });
     } finally {
       setSaving(false);
-    }
-  }
-
-  async function submitPayment(e: FormEvent) {
-    e.preventDefault();
-    if (!payInv) return;
-    if (payMethod === "bank" && !payAccountId) {
-      setPayError("Select a bank account.");
-      return;
-    }
-    setPaying(true);
-    setPayError("");
-    try {
-      const res = await fetch(`/api/travel/invoices/${payInv._id}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          amount: Number(payAmt),
-          method: payMethod,
-          bankAccountId: payMethod === "bank" ? payAccountId : undefined,
-          transactionRef: payRef,
-          idempotencyKey: payKey,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.message || json.error || "Payment failed");
-      setPayInv(null);
-      setBanner({ tone: "success", message: "Payment allocated cleanly." });
-      await load();
-    } catch (err) {
-      setPayError(err instanceof Error ? err.message : "Payment could not be saved.");
-    } finally {
-      setPaying(false);
     }
   }
 
@@ -357,15 +326,7 @@ export default function SmartDynamicInvoicesPage() {
                         <button
                           type="button"
                           className="gp-btn gp-btn-primary text-xs"
-                          onClick={() => {
-                            setPayInv(inv);
-                            setPayAmt(String(inv.outstandingAmount));
-                            setPayMethod("cash");
-                            setPayAccountId("");
-                            setPayRef("");
-                            setPayError("");
-                            setPayKey(newIdempotencyKey("pay"));
-                          }}
+                          onClick={() => setPayInv(inv)}
                         >
                           <CreditCard className="h-3.5 w-3.5" /> Pay
                         </button>
@@ -541,40 +502,17 @@ export default function SmartDynamicInvoicesPage() {
         </form>
       </Modal>
 
-      <Modal open={Boolean(payInv)} title={payInv ? `Record Payment — ${payInv.invoiceNo}` : ""} onClose={() => !paying && setPayInv(null)} compact>
-        {payInv ? (
-          <form onSubmit={submitPayment} className="space-y-3">
-            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2.5 text-sm">
-              <p className="font-bold text-[#0F172A]">{payInv.invoiceNo}</p>
-              <p className="text-xs text-slate-600">
-                {payInv.passengerId?.fullName || "Passenger"} · {payInv.agentId?.name || payInv.clientType}
-              </p>
-              <p className="mt-1 text-xs text-slate-600">
-                Outstanding <b className="text-[#0F172A]">{moneyTk(payInv.outstandingAmount)}</b>
-              </p>
-            </div>
-            <Field label="Amount (BDT) *">
-              <input type="number" step="0.01" min="0.01" max={payInv.outstandingAmount} required className="gp-input" value={payAmt} onChange={(e) => setPayAmt(e.target.value)} />
-            </Field>
-            <PaymentAccountFields
-              enabled={Boolean(payInv)}
-              method={payMethod}
-              onMethodChange={setPayMethod}
-              bankAccountId={payAccountId}
-              onBankAccountId={setPayAccountId}
-              transactionRef={payRef}
-              onTransactionRef={setPayRef}
-              amount={Number(payAmt) || 0}
-              direction="in"
-            />
-            {payError ? <p className="text-xs font-semibold text-rose-700">{payError}</p> : null}
-            <div className="flex justify-end gap-2">
-              <button type="button" className="gp-btn gp-btn-ghost" disabled={paying} onClick={() => setPayInv(null)}>Cancel</button>
-              <button type="submit" disabled={paying || (payMethod === "bank" && !payAccountId)} className="gp-btn gp-btn-primary">{paying ? "Saving..." : "Record Payment"}</button>
-            </div>
-          </form>
-        ) : null}
-      </Modal>
+      <RecordPaymentModal
+        open={Boolean(payInv)}
+        invoice={payInv}
+        canApplyDiscount={canApplyDiscount}
+        onClose={() => setPayInv(null)}
+        onPaid={(message) => {
+          setPayInv(null);
+          setBanner({ tone: "success", message });
+          void load();
+        }}
+      />
     </div>
   );
 }

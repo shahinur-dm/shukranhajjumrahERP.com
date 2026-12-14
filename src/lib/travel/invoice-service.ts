@@ -1,6 +1,8 @@
 import mongoose, { type ClientSession } from "mongoose";
 import { runInTransaction } from "@/lib/db";
 import { nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
+import { acquireOperationLock, releaseOperationLock } from "@/lib/travel/operation-locks";
+import { ActiveMembershipError, findActiveUmrahMemberships } from "@/lib/travel/umrah-membership";
 import { calcBillStatus, calcInvoiceAmounts, roundMoney } from "@/lib/travel/money";
 import { paymentAccountSnapshot, postAccountMovement, resolvePaymentAccount } from "@/lib/travel/payment-accounts";
 import {
@@ -497,6 +499,341 @@ export async function applyPaymentToHajjInstallments(
   await reg.save(session ? { session } : undefined);
 }
 
+export type PaymentLineInput = {
+  method: "cash" | "bank";
+  amount: number;
+  bankAccountId?: string;
+  transactionRef?: string;
+};
+
+export type DiscountInput = {
+  type: "fixed" | "percent";
+  value: number;
+  reason?: string;
+};
+
+/**
+ * Records one logical payment operation: one or more Cash/Bank allocations and
+ * optionally an authorised discount, all inside a single transaction.
+ * Emits ONE receipt with per-account ledger movements (one per allocation) so
+ * Cash in Hand and the selected bank account are credited correctly.
+ */
+export async function recordTravelPaymentOperationAtomic(input: {
+  invoiceId: string;
+  payments: PaymentLineInput[];
+  discount?: DiscountInput | null;
+  paymentDate?: string;
+  note?: string;
+  idempotencyKey?: string;
+  actorId: string;
+  actorName: string;
+}) {
+  if (input.idempotencyKey) {
+    const existing = await TravelPayment.findOne({ idempotencyKey: input.idempotencyKey }).lean();
+    if (existing) return { payment: existing, invoice: null, discountApplied: 0, deduplicated: true };
+  }
+
+  const lines = (input.payments || [])
+    .map((line) => ({
+      method: line.method === "bank" ? ("bank" as const) : ("cash" as const),
+      amount: roundMoney(line.amount),
+      bankAccountId: line.bankAccountId ? String(line.bankAccountId) : "",
+      transactionRef: String(line.transactionRef || "").trim(),
+    }))
+    .filter((line) => line.amount > 0);
+  for (const line of lines) {
+    if (!Number.isFinite(line.amount) || line.amount <= 0) throw new Error("invalid_amount");
+    if (line.method === "bank" && !line.bankAccountId) throw new Error("bank_account_required");
+  }
+  const paymentsTotal = roundMoney(lines.reduce((sum, line) => sum + line.amount, 0));
+
+  const discountReq = input.discount && Number(input.discount.value || 0) > 0 ? input.discount : null;
+  if (discountReq) {
+    const v = roundMoney(discountReq.value);
+    if (!Number.isFinite(v) || v <= 0) throw new Error("invalid_discount");
+    if (discountReq.type === "percent" && v > 100) throw new Error("invalid_discount");
+    if (!String(discountReq.reason || "").trim()) throw new Error("discount_reason_required");
+  }
+  if (paymentsTotal <= 0 && !discountReq) throw new Error("invalid_amount");
+
+  const payDate = input.paymentDate ? new Date(input.paymentDate) : new Date();
+
+  try {
+    return await runInTransaction(async (session?: ClientSession) => {
+      const existingInv = await TravelInvoice.findOne({ _id: input.invoiceId, isVoided: false })
+        .session(session || null)
+        .lean() as {
+        _id: unknown;
+        invoiceNo: string;
+        passengerId: unknown;
+        clientType: "direct" | "agent" | "walk_in";
+        agentId?: unknown;
+        hajjRegistrationId?: unknown;
+        subtotal: number;
+        discount: number;
+        tax: number;
+        paidAmount: number;
+        outstandingAmount: number;
+      } | null;
+      if (!existingInv) throw new Error("invoice_not_found");
+
+      const outstanding = roundMoney(existingInv.outstandingAmount);
+      let discountAmount = 0;
+      if (discountReq) {
+        const raw =
+          discountReq.type === "percent"
+            ? roundMoney((outstanding * Number(discountReq.value)) / 100)
+            : roundMoney(Number(discountReq.value));
+        if (raw > roundMoney(outstanding + 0.005)) throw new Error("discount_exceeds_outstanding");
+        discountAmount = Math.max(0, raw);
+        if (discountAmount <= 0) throw new Error("invalid_discount");
+      }
+
+      if (roundMoney(paymentsTotal + discountAmount) > roundMoney(outstanding + 0.005)) {
+        throw new Error("payment_exceeds_outstanding");
+      }
+      // A discount without any payment line must settle the remaining balance.
+      if (paymentsTotal <= 0 && roundMoney(outstanding - discountAmount) > 0.005) {
+        throw new Error("payment_required");
+      }
+
+      const nextCalc = calcInvoiceAmounts({
+        subtotal: existingInv.subtotal,
+        discount: roundMoney(Number(existingInv.discount || 0) + discountAmount),
+        tax: existingInv.tax,
+        paidAmount: roundMoney(Number(existingInv.paidAmount || 0) + paymentsTotal),
+      });
+
+      const discountEntry = discountReq
+        ? {
+            type: discountReq.type,
+            value: Number(discountReq.value),
+            amount: discountAmount,
+            reason: String(discountReq.reason || "").trim(),
+            appliedBy: input.actorId,
+            appliedByName: input.actorName,
+            appliedAt: payDate,
+          }
+        : null;
+
+      const invoiceDoc = await TravelInvoice.findOneAndUpdate(
+        {
+          _id: input.invoiceId,
+          isVoided: false,
+          outstandingAmount: { $gte: roundMoney(paymentsTotal + discountAmount - 0.005) },
+        },
+        {
+          $set: {
+            totalAmount: nextCalc.totalAmount,
+            discount: nextCalc.discount,
+            paidAmount: nextCalc.paidAmount,
+            outstandingAmount: nextCalc.outstandingAmount,
+            paymentStatus: nextCalc.paymentStatus,
+          },
+          ...(discountEntry ? { $push: { discountHistory: discountEntry } } : {}),
+        },
+        { new: true, session },
+      );
+      if (!invoiceDoc) throw new Error("payment_exceeds_outstanding");
+      const invoice = invoiceDoc as unknown as {
+        _id: unknown;
+        invoiceNo: string;
+        passengerId: unknown;
+        clientType: "direct" | "agent" | "walk_in";
+        agentId?: unknown;
+        hajjRegistrationId?: unknown;
+      };
+
+      let payment: Record<string, unknown> | null = null;
+      let receiptNo = "";
+
+      if (paymentsTotal > 0) {
+        const resolved: Array<{
+          method: "cash" | "bank";
+          amount: number;
+          bankAccountId: string;
+          transactionRef: string;
+          wallet: Awaited<ReturnType<typeof resolvePaymentAccount>>;
+        }> = [];
+        for (const line of lines) {
+          const wallet = await resolvePaymentAccount({
+            method: line.method,
+            bankAccountId: line.method === "bank" ? line.bankAccountId : undefined,
+            session,
+          });
+          resolved.push({ ...line, wallet });
+        }
+
+        receiptNo = await nextTravelCode("travel_receipt_no", "SHU-RCP", session);
+        const single = resolved.length === 1;
+        const operationId = input.idempotencyKey || `op-${receiptNo}`;
+        const allocations = resolved.map((line) => {
+          const snap = line.method === "bank" ? paymentAccountSnapshot(line.wallet) : null;
+          return {
+            lineId: new mongoose.Types.ObjectId(),
+            method: line.method,
+            amount: line.amount,
+            bankAccountId: snap?.bankAccountId || null,
+            bankName: snap?.bankName || "",
+            bankAccount: snap?.bankAccount || "",
+            transactionRef: line.transactionRef,
+          };
+        });
+
+        const [created] = await TravelPayment.create(
+          [
+            {
+              receiptNo,
+              invoiceId: invoice._id,
+              passengerId: invoice.passengerId,
+              clientType: invoice.clientType,
+              agentId: invoice.agentId || undefined,
+              amount: paymentsTotal,
+              method: single ? allocations[0].method : "split",
+              operationId,
+              allocations: allocations as never,
+              bankAccountId: single && allocations[0].method === "bank" ? allocations[0].bankAccountId : undefined,
+              bankName: single ? allocations[0].bankName : "",
+              bankAccount: single ? allocations[0].bankAccount : "",
+              transactionRef: single
+                ? allocations[0].transactionRef
+                : allocations.map((a) => a.transactionRef).filter(Boolean).join(" | "),
+              paymentDate: payDate,
+              note: input.note || "",
+              idempotencyKey: input.idempotencyKey || undefined,
+              createdBy: input.actorId,
+            },
+          ],
+          session ? { session } : undefined,
+        );
+        payment = created.toObject() as unknown as Record<string, unknown>;
+
+        for (let i = 0; i < resolved.length; i += 1) {
+          const line = resolved[i];
+          const allocation = allocations[i];
+          await postAccountMovement({
+            account: line.wallet,
+            direction: "in",
+            amount: line.amount,
+            sourceType: "travel_invoice_payment",
+            sourceId: single ? created._id : allocation.lineId,
+            sourceNo: receiptNo,
+            referenceType: "invoice",
+            referenceId: invoice._id,
+            referenceNo: invoice.invoiceNo,
+            transactionRef: line.transactionRef,
+            entryDate: payDate,
+            note: input.note || `Payment for ${invoice.invoiceNo}`,
+            actorId: input.actorId,
+            actorName: input.actorName,
+            session,
+          });
+        }
+
+        await AgentLedgerEntry.create(
+          [
+            {
+              agentId: invoice.agentId || undefined,
+              clientType: invoice.clientType,
+              passengerId: invoice.passengerId,
+              invoiceId: invoice._id,
+              paymentId: created._id,
+              entryType: "payment",
+              debit: 0,
+              credit: paymentsTotal,
+              referenceNo: receiptNo,
+              note: input.note || `Payment via ${single ? resolved[0].method : "split"}`,
+              entryDate: payDate,
+              idempotencyKey: `pay-ledger-${created._id}`,
+              createdBy: input.actorId,
+            },
+          ],
+          session ? { session } : undefined,
+        );
+
+        if (invoice.hajjRegistrationId) {
+          const reg = await HajjRegistration.findById(invoice.hajjRegistrationId).session(session || null);
+          if (reg) await applyPaymentToHajjInstallments(reg, paymentsTotal, receiptNo, payDate, session);
+        }
+
+        await recordTravelAudit({
+          module: "payments",
+          entityType: "TravelPayment",
+          entityId: String(created._id),
+          action: "create",
+          summary: `Recorded ${paymentsTotal} BDT payment (${receiptNo}) for ${invoice.invoiceNo}${resolved.length > 1 ? ` via ${resolved.length} methods` : ""}`,
+          meta: {
+            invoiceId: String(invoice._id),
+            amount: paymentsTotal,
+            allocations: resolved.map((line) => ({ method: line.method, amount: line.amount, accountId: String(line.wallet._id) })),
+          },
+          actorId: input.actorId,
+          actorName: input.actorName,
+          session,
+        });
+      }
+
+      if (discountEntry) {
+        const operationKey = input.idempotencyKey || `disc-${String(invoice._id)}-${String(receiptNo || payDate.getTime())}`;
+        await AgentLedgerEntry.create(
+          [
+            {
+              agentId: invoice.agentId || undefined,
+              clientType: invoice.clientType,
+              passengerId: invoice.passengerId,
+              invoiceId: invoice._id,
+              entryType: "adjustment",
+              debit: 0,
+              credit: discountAmount,
+              referenceNo: receiptNo || invoice.invoiceNo,
+              note: `Discount: ${discountEntry.reason}`,
+              entryDate: payDate,
+              idempotencyKey: `disc-ledger-${operationKey}`,
+              createdBy: input.actorId,
+            },
+          ],
+          session ? { session } : undefined,
+        );
+
+        if (invoice.hajjRegistrationId) {
+          const reg = await HajjRegistration.findById(invoice.hajjRegistrationId).session(session || null);
+          if (reg) {
+            reg.remainingAmount = Math.max(0, roundMoney(Number(reg.remainingAmount || 0) - discountAmount));
+            reg.status = reg.remainingAmount <= 0 ? "paid" : reg.paidAmount > 0 ? "partial" : "unpaid";
+            await reg.save(session ? { session } : undefined);
+          }
+        }
+
+        await recordTravelAudit({
+          module: "payments",
+          entityType: "TravelInvoice",
+          entityId: String(invoice._id),
+          action: "discount",
+          summary: `Applied discount ${discountAmount} BDT on ${invoice.invoiceNo} (${discountEntry.type} ${discountEntry.value}${discountEntry.type === "percent" ? "%" : " BDT"}) — ${discountEntry.reason}`,
+          meta: { invoiceId: String(invoice._id), discountAmount, reason: discountEntry.reason, type: discountEntry.type, value: discountEntry.value },
+          actorId: input.actorId,
+          actorName: input.actorName,
+          session,
+        });
+      }
+
+      return {
+        payment,
+        invoice: invoiceDoc.toObject(),
+        discountApplied: discountAmount,
+        paymentsTotal,
+        deduplicated: false,
+      };
+    });
+  } catch (err: unknown) {
+    if (input.idempotencyKey && (err as { code?: number })?.code === 11000) {
+      const winner = await TravelPayment.findOne({ idempotencyKey: input.idempotencyKey }).lean();
+      if (winner) return { payment: winner, invoice: null, discountApplied: 0, deduplicated: true };
+    }
+    throw err;
+  }
+}
+
 export async function assignPassengerToUmrahGroupAtomic(input: {
   groupId: string;
   passengerId: string;
@@ -506,7 +843,7 @@ export async function assignPassengerToUmrahGroupAtomic(input: {
   actorId: string;
   actorName: string;
 }) {
-  const group = await UmrahGroup.findOne({ _id: input.groupId, isDeleted: false }).lean() as {
+  const group = (await UmrahGroup.findOne({ _id: input.groupId, isDeleted: false }).lean()) as {
     _id: mongoose.Types.ObjectId;
     groupName: string;
     groupCode: string;
@@ -517,7 +854,7 @@ export async function assignPassengerToUmrahGroupAtomic(input: {
   } | null;
   if (!group) throw new Error("group_not_found");
 
-  const passenger = await Passenger.findOne({ _id: input.passengerId, isDeleted: false }).lean() as {
+  const passenger = (await Passenger.findOne({ _id: input.passengerId, isDeleted: false }).lean()) as {
     _id: mongoose.Types.ObjectId;
     fullName: string;
     clientType?: "agent" | "direct" | "walk_in";
@@ -525,76 +862,93 @@ export async function assignPassengerToUmrahGroupAtomic(input: {
   } | null;
   if (!passenger) throw new Error("passenger_not_found");
 
-  const dup = await UmrahGroupMember.findOne({
-    groupId: group._id,
-    passengerId: passenger._id,
-  }).lean();
-  if (dup) throw new Error("duplicate_group_member");
+  // A passenger may hold only one live membership across active Umrah groups.
+  const existing = (await findActiveUmrahMemberships([String(passenger._id)], String(group._id)))[0];
+  if (existing) throw new ActiveMembershipError(existing);
 
-  const occupied = await UmrahGroupMember.countDocuments({ groupId: group._id });
-  if (occupied >= Number(group.paxLimit || 0)) {
-    throw new Error("group_capacity_exceeded");
+  // Serialize membership + capacity checks per group and per passenger.
+  const groupLock = await acquireOperationLock(`umrah:group:${String(group._id)}`, { waitMs: 4000 });
+  if (!groupLock) throw new Error("membership_busy");
+  const paxLock = await acquireOperationLock(`umrah:passenger:${String(passenger._id)}`, { waitMs: 4000 });
+  if (!paxLock) {
+    await releaseOperationLock(groupLock);
+    throw new Error("membership_busy");
   }
 
-  const umrahPurpose = await WorkPurpose.findOne({ code: "umrah" }).lean() as {
-    _id: mongoose.Types.ObjectId;
-    name: string;
-  } | null;
-  if (!umrahPurpose) throw new Error("umrah_purpose_missing");
+  try {
+    // Re-validate under locks (concurrency-safe).
+    const conflict = (await findActiveUmrahMemberships([String(passenger._id)], String(group._id)))[0];
+    if (conflict) throw new ActiveMembershipError(conflict);
 
-  const price = roundMoney(
-    input.agreedPrice != null ? input.agreedPrice : group.packagePrice,
-  );
-  const idempotencyKey = `umrah-grp-${group._id}-pax-${passenger._id}`;
+    const dup = await UmrahGroupMember.findOne({
+      groupId: group._id,
+      passengerId: passenger._id,
+    }).lean();
+    if (dup) throw new Error("duplicate_group_member");
 
-  // Create/reuse idempotent invoice first or inside transaction
-  const invResult = await createTravelInvoiceAtomic({
-    purposeId: String(umrahPurpose._id),
-    passengerId: String(passenger._id),
-    clientType: passenger.clientType || "direct",
-    agentId: passenger.agentId ? String(passenger.agentId) : undefined,
-    umrahGroupId: String(group._id),
-    serviceDetails: {
-      umrahPackage: group.packageName,
+    const occupied = await UmrahGroupMember.countDocuments({ groupId: group._id });
+    if (occupied >= Number(group.paxLimit || 0)) {
+      throw new Error("group_capacity_exceeded");
+    }
+
+    const umrahPurpose = (await WorkPurpose.findOne({ code: "umrah" }).lean()) as {
+      _id: mongoose.Types.ObjectId;
+      name: string;
+    } | null;
+    if (!umrahPurpose) throw new Error("umrah_purpose_missing");
+
+    const price = roundMoney(input.agreedPrice != null ? input.agreedPrice : group.packagePrice);
+    const idempotencyKey = `umrah-grp-${group._id}-pax-${passenger._id}`;
+
+    const invResult = await createTravelInvoiceAtomic({
+      purposeId: String(umrahPurpose._id),
+      passengerId: String(passenger._id),
+      clientType: passenger.clientType || "direct",
+      agentId: passenger.agentId ? String(passenger.agentId) : undefined,
+      umrahGroupId: String(group._id),
+      serviceDetails: {
+        umrahPackage: group.packageName,
+        packageSubOption: input.packageSubOption || "",
+        groupName: group.groupName,
+        groupCode: group.groupCode,
+        travelDate: group.departureDate ? new Date(group.departureDate).toISOString().slice(0, 10) : "",
+      },
+      subtotal: price,
+      notes: `Auto-generated for Umrah group ${group.groupCode} (${group.groupName})`,
+      idempotencyKey,
+      actorId: input.actorId,
+      actorName: input.actorName,
+    });
+
+    const member = await UmrahGroupMember.create({
+      groupId: group._id,
+      passengerId: passenger._id,
       packageSubOption: input.packageSubOption || "",
-      groupName: group.groupName,
-      groupCode: group.groupCode,
-      travelDate: group.departureDate
-        ? new Date(group.departureDate).toISOString().slice(0, 10)
-        : "",
-    },
-    subtotal: price,
-    notes: `Auto-generated for Umrah group ${group.groupCode} (${group.groupName})`,
-    idempotencyKey,
-    actorId: input.actorId,
-    actorName: input.actorName,
-  });
+      agreedPrice: price,
+      invoiceId: (invResult.invoice as { _id: mongoose.Types.ObjectId })._id,
+      notes: input.notes || "",
+      assignedBy: input.actorId,
+    });
 
-  const member = await UmrahGroupMember.create({
-    groupId: group._id,
-    passengerId: passenger._id,
-    packageSubOption: input.packageSubOption || "",
-    agreedPrice: price,
-    invoiceId: (invResult.invoice as { _id: mongoose.Types.ObjectId })._id,
-    notes: input.notes || "",
-    assignedBy: input.actorId,
-  });
+    const newOccupied = occupied + 1;
+    if (newOccupied >= group.paxLimit) {
+      await UmrahGroup.updateOne({ _id: group._id }, { $set: { status: "full" } });
+    }
 
-  const newOccupied = occupied + 1;
-  if (newOccupied >= group.paxLimit) {
-    await UmrahGroup.updateOne({ _id: group._id }, { $set: { status: "full" } });
+    await recordTravelAudit({
+      module: "umrah",
+      entityType: "UmrahGroupMember",
+      entityId: String(member._id),
+      action: "assign",
+      summary: `Assigned ${passenger.fullName} to ${group.groupCode} (Invoice linked)`,
+      meta: { groupId: String(group._id), passengerId: String(passenger._id), price },
+      actorId: input.actorId,
+      actorName: input.actorName,
+    });
+
+    return { member: member.toObject(), invoice: invResult.invoice };
+  } finally {
+    await releaseOperationLock(paxLock);
+    await releaseOperationLock(groupLock);
   }
-
-  await recordTravelAudit({
-    module: "umrah",
-    entityType: "UmrahGroupMember",
-    entityId: String(member._id),
-    action: "assign",
-    summary: `Assigned ${passenger.fullName} to ${group.groupCode} (Invoice linked)`,
-    meta: { groupId: String(group._id), passengerId: String(passenger._id), price },
-    actorId: input.actorId,
-    actorName: input.actorName,
-  });
-
-  return { member: member.toObject(), invoice: invResult.invoice };
 }

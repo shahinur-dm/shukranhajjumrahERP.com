@@ -510,6 +510,7 @@ const TravelInvoiceSchema = new Schema(
     serviceDetails: { type: Schema.Types.Mixed, default: {} },
     subtotal: { type: Number, required: true, min: 0 },
     discount: { type: Number, default: 0, min: 0 },
+    discountHistory: { type: [Schema.Types.Mixed], default: [] },
     tax: { type: Number, default: 0, min: 0 },
     totalAmount: { type: Number, required: true, min: 0 },
     paidAmount: { type: Number, default: 0, min: 0 },
@@ -537,7 +538,9 @@ const TravelPaymentSchema = new Schema(
     clientType: { type: String, enum: ["agent", "direct", "walk_in"], default: "direct" },
     agentId: { type: Schema.Types.ObjectId, ref: "TravelAgent", index: true },
     amount: { type: Number, required: true, min: 0.01 },
-    method: { type: String, enum: ["cash", "bank"], required: true, default: "cash" },
+    method: { type: String, enum: ["cash", "bank", "split"], required: true, default: "cash" },
+    operationId: { type: String, default: "", index: true },
+    allocations: { type: [Schema.Types.Mixed], default: [] },
     bankAccountId: { type: Schema.Types.ObjectId, ref: "Account" },
     bankName: { type: String, default: "" },
     bankAccount: { type: String, default: "" },
@@ -742,6 +745,82 @@ const MedicalDocumentSchema = new Schema(
 );
 MedicalDocumentSchema.index({ passengerId: 1, kind: 1, createdAt: -1 });
 
+/** Short-lived, database-backed lock used to serialize membership/capacity checks. */
+const TravelOperationLockSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    owner: { type: String, required: true },
+    expiresAt: { type: Date, required: true },
+    meta: { type: Schema.Types.Mixed, default: {} },
+  },
+  { timestamps: true, collection: "travel_operation_locks" },
+);
+TravelOperationLockSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
+/** Module-scoped Flight SMS reminder configuration (single document, key "flight"). */
+const FlightSmsSettingSchema = new Schema(
+  {
+    key: { type: String, required: true, unique: true, default: "flight" },
+    enabled: { type: Boolean, default: false },
+    outboundEnabled: { type: Boolean, default: true },
+    returnEnabled: { type: Boolean, default: true },
+    offsets: { type: [Number], default: [7, 1] },
+    sendTime: { type: String, default: "09:00" },
+    template: {
+      type: String,
+      default:
+        "Dear {passenger_name}, your flight {flight_number} is scheduled on {flight_date} at {flight_time}. Route: {route}. Please contact Shukran Hajj Umrah for reporting instructions.",
+    },
+    senderId: { type: String, default: "" },
+    lastReconciledAt: { type: Date, default: null },
+    updatedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    updatedByName: { type: String, default: "" },
+  },
+  { timestamps: true, collection: "flight_sms_settings" },
+);
+
+/** Persisted SMS reminder job / delivery record (history is read from this collection). */
+const FlightSmsJobSchema = new Schema(
+  {
+    jobKey: { type: String, required: true, unique: true },
+    flightId: { type: Schema.Types.ObjectId, ref: "FlightSegment", required: true, index: true },
+    passengerId: { type: Schema.Types.ObjectId, ref: "Passenger", required: true, index: true },
+    groupId: { type: Schema.Types.ObjectId, ref: "UmrahGroup", default: null },
+    flightVersion: { type: String, default: "" },
+    reminderType: { type: String, enum: ["outbound", "return"], required: true },
+    daysBefore: { type: Number, required: true },
+    scheduledAt: { type: Date, required: true, index: true },
+    departureAt: { type: Date, required: true },
+    flightNumber: { type: String, default: "" },
+    airline: { type: String, default: "" },
+    route: { type: String, default: "" },
+    passengerName: { type: String, default: "" },
+    mobile: { type: String, required: true },
+    mobileMasked: { type: String, default: "" },
+    message: { type: String, default: "" },
+    status: {
+      type: String,
+      enum: ["scheduled", "queued", "processing", "sent", "delivered", "failed", "cancelled", "unknown"],
+      default: "scheduled",
+      index: true,
+    },
+    attempts: { type: Number, default: 0 },
+    maxAttempts: { type: Number, default: 3 },
+    providerMessageId: { type: String, default: "" },
+    claimedAt: { type: Date, default: null },
+    claimOwner: { type: String, default: "" },
+    sentAt: { type: Date, default: null },
+    deliveredAt: { type: Date, default: null },
+    lastError: { type: String, default: "" },
+  },
+  { timestamps: true, collection: "flight_sms_jobs" },
+);
+FlightSmsJobSchema.index({ status: 1, scheduledAt: 1 });
+FlightSmsJobSchema.index({ flightId: 1, status: 1 });
+
+export const TravelOperationLock = models.TravelOperationLock || model("TravelOperationLock", TravelOperationLockSchema);
+export const FlightSmsSetting = models.FlightSmsSetting || model("FlightSmsSetting", FlightSmsSettingSchema);
+export const FlightSmsJob = models.FlightSmsJob || model("FlightSmsJob", FlightSmsJobSchema);
 export const TravelCounter = models.TravelCounter || model("TravelCounter", TravelCounterSchema);
 export const TravelPackage = models.TravelPackage || model("TravelPackage", TravelPackageSchema);
 export const TravelSettings = models.TravelSettings || model("TravelSettings", TravelSettingsSchema);

@@ -29,6 +29,13 @@ export default async function proxy(req: NextRequest) {
     return NextResponse.next();
   }
 
+  // Server-side scheduler endpoint for flight SMS reminders. It performs its own
+  // authorisation: the Vercel Cron secret (Authorization: Bearer <CRON_SECRET>)
+  // or an authenticated administrator session. Without either it refuses to run.
+  if (pathname === "/api/travel/sms/cron") {
+    return NextResponse.next();
+  }
+
   const REMOVED_STANDALONE_ROUTE =
     /^\/(services|products|stock\/adjustments|reports\/service|reports\/stock-adjustment)(\/.*)?$/.test(
       pathname,
