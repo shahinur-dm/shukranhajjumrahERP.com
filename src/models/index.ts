@@ -5,14 +5,12 @@ const UserSchema = new Schema(
     name: { type: String, required: true },
     email: { type: String, required: true, unique: true, lowercase: true },
     passwordHash: { type: String, required: true },
-    role: {
-      type: String,
-      enum: ["admin", "manager", "cashier", "accountant", "viewer"],
-      default: "cashier",
-    },
+    role: { type: String, required: true, lowercase: true, trim: true, default: "cashier" },
     phone: String,
     avatarUrl: String,
     isActive: { type: Boolean, default: true },
+    /** Incremented on admin password reset to invalidate existing sessions. */
+    sessionVersion: { type: Number, default: 0 },
     locale: { type: String, enum: ["bn", "en"], default: "bn" },
     locationIds: [{ type: Schema.Types.ObjectId, ref: "Location" }],
   },

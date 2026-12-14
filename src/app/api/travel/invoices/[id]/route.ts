@@ -4,6 +4,7 @@ import { recordTravelAudit } from "@/lib/travel/defaults";
 import { recordTravelPaymentAtomic, recordTravelPaymentOperationAtomic } from "@/lib/travel/invoice-service";
 import { paymentErrorMessage } from "@/lib/travel/payment-accounts";
 import { hasTravelPermission, requireTravelPermission } from "@/lib/travel/rbac";
+import { accessAllows, resolveUserAccess } from "@/lib/access/server";
 import {
   AgentLedgerEntry,
   TravelInvoice,
@@ -75,6 +76,22 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         : null;
 
     if (hasLines || discountReq) {
+      // Authoritative Power Separator action checks (in addition to the
+      // legacy travel role helpers below).
+      const access = await resolveUserAccess(session.id);
+      if (!access) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+      if (hasLines && !accessAllows(access, ["invoices"], "receive_payment")) {
+        return NextResponse.json(
+          { error: "payment_forbidden", message: "Your role is not allowed to receive payments." },
+          { status: 403 },
+        );
+      }
+      if (discountReq && !accessAllows(access, ["invoices"], "approve_discount")) {
+        return NextResponse.json(
+          { error: "discount_forbidden", message: "Your role is not allowed to approve discounts." },
+          { status: 403 },
+        );
+      }
       if (discountReq && !hasTravelPermission(session.role, "travel:finance.manage")) {
         return NextResponse.json(
           { error: "discount_forbidden", message: "You are not authorized to apply discounts." },

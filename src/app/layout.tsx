@@ -4,6 +4,9 @@ import { NextIntlClientProvider } from "next-intl";
 import { getLocale, getMessages } from "next-intl/server";
 import { SiteFavicon } from "@/components/SiteFavicon";
 import { BRAND } from "@/lib/brand";
+import { readSession } from "@/lib/auth";
+import { getCompanyAppearance, resolveAppearance } from "@/lib/access/server";
+import { appearanceCssVars, DEFAULT_APPEARANCE, type AppearanceState } from "@/lib/themes";
 import "./globals.css";
 
 const inter = Inter({
@@ -65,16 +68,38 @@ export default async function RootLayout({
   await getLocale();
   const messages = await getMessages();
 
+  let appearance: AppearanceState = DEFAULT_APPEARANCE;
+  try {
+    const session = await readSession();
+    if (session) {
+      appearance = (await resolveAppearance(session.id)).effective;
+    } else {
+      appearance = await getCompanyAppearance();
+    }
+  } catch {
+    appearance = DEFAULT_APPEARANCE;
+  }
+  const cssVars = appearanceCssVars(appearance) as React.CSSProperties;
+
   return (
     <html
       lang="en-GB"
       suppressHydrationWarning
+      data-theme={appearance.theme}
+      data-motion={appearance.motion ? "on" : "off"}
+      data-glass={appearance.glass ? "on" : "off"}
+      style={cssVars}
       className={`${inter.variable} ${plusJakarta.variable} ${hindSiliguri.variable} ${notoBengaliDisplay.variable} h-full`}
     >
       <body className="min-h-full antialiased" suppressHydrationWarning>
         <NextIntlClientProvider locale="en" messages={messages} timeZone="Asia/Dhaka">
+          <div className="app-motion-bg" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </div>
           <SiteFavicon />
-          {children}
+          <div className="relative z-10 min-h-full">{children}</div>
         </NextIntlClientProvider>
       </body>
     </html>

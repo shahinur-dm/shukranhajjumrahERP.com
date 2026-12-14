@@ -17,7 +17,7 @@ import {
 import { NavSidebar } from "@/components/NavSidebar";
 import { BrandLogo } from "@/components/BrandLogo";
 import { BRAND } from "@/lib/brand";
-import { navForRole, type NavItem } from "@/lib/navigation";
+import { navForPermissions, navForRole, type NavItem } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 
 const MAX_IMAGE_BYTES = 800_000;
@@ -96,6 +96,9 @@ export function AppShell({
   children,
   userName,
   role,
+  roleKey,
+  roleLabel,
+  permissions,
   logoUrl,
   avatarUrl,
   canUploadBranding,
@@ -103,6 +106,9 @@ export function AppShell({
   children: React.ReactNode;
   userName: string;
   role: string;
+  roleKey?: string;
+  roleLabel?: string;
+  permissions?: Record<string, string[]>;
   logoUrl?: string;
   avatarUrl?: string;
   canUploadBranding?: boolean;
@@ -118,9 +124,35 @@ export function AppShell({
   const [logo, setLogo] = useState(logoUrl || "");
   const [avatar, setAvatar] = useState(avatarUrl || "");
   const [imageError, setImageError] = useState("");
+  const [grants, setGrants] = useState<Record<string, string[]> | null>(permissions || null);
+  const [liveRoleLabel, setLiveRoleLabel] = useState(roleLabel || "");
+  const [liveIsAdmin, setLiveIsAdmin] = useState<boolean>(role === "admin" || Boolean(roleKey === "admin"));
   const logoInputRef = useRef<HTMLInputElement>(null);
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
+
+  // Refresh the effective permissions on navigation (immediate sync after an
+  // administrator changes roles/permissions — no re-login required).
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        const res = await fetch("/api/auth/me", { cache: "no-store" });
+        if (!res.ok) return;
+        const json = await res.json();
+        if (cancelled) return;
+        if (json?.permissions && typeof json.permissions === "object") setGrants(json.permissions);
+        if (json?.user?.roleLabel) setLiveRoleLabel(String(json.user.roleLabel));
+        setLiveIsAdmin(Boolean(json?.user?.isAdmin));
+      } catch {
+        /* keep last known permissions */
+      }
+    };
+    void refresh();
+    return () => {
+      cancelled = true;
+    };
+  }, [pathname]);
 
   useEffect(() => {
     try {
@@ -128,6 +160,7 @@ export function AppShell({
         localStorage.getItem("shukran_sidebar_collapsed") ??
         localStorage.getItem("sigma_sidebar_collapsed");
       if (saved !== null) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         setCollapsed(saved === "true");
       }
     } catch {
@@ -148,11 +181,14 @@ export function AppShell({
   };
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setLogo(logoUrl || "");
   }, [logoUrl]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setMenuOpen(false);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setUserMenuOpen(false);
   }, [pathname]);
 
@@ -162,6 +198,7 @@ export function AppShell({
   }, [menuOpen]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setAvatar(avatarUrl || "");
   }, [avatarUrl]);
 
@@ -251,11 +288,15 @@ export function AppShell({
     accountant: { bn: "অ্যাকাউন্ট্যান্ট", en: "Accountant" },
     viewer: { bn: "ভিউয়ার", en: "Viewer" },
   };
-  const roleCopy = roleLabels[role] || roleLabels.admin;
-  const adminLabel = bn ? roleCopy.bn : roleCopy.en;
+  const roleCopy = roleLabels[roleKey || role] || roleLabels[role];
+  const adminLabel = liveRoleLabel || (roleCopy ? (bn ? roleCopy.bn : roleCopy.en) : roleKey || role || "Manager");
+
+  const tree = useMemo(
+    () => (grants ? navForPermissions(grants) : navForRole(role || "admin")),
+    [grants, role],
+  );
 
   const breadcrumbs = useMemo(() => {
-    const tree = navForRole(role || "admin");
     const keys = resolveBreadcrumbs(tree, pathname);
     if (keys?.length) {
       return keys.map((k) => safeLabel(t, locale, k));
@@ -263,7 +304,7 @@ export function AppShell({
     const segs = pathname.split("/").filter(Boolean);
     if (!segs.length) return [safeLabel(t, locale, "nav.dashboard")];
     return segs.slice(0, 2).map((s) => s.replace(/-/g, " "));
-  }, [role, pathname, t, locale]);
+  }, [tree, pathname, t, locale]);
 
   const sidebarBody = (
     <>
@@ -373,6 +414,7 @@ export function AppShell({
       <Suspense fallback={null}>
         <NavSidebar
           role={role}
+          tree={tree}
           collapsed={collapsed}
           onExpandSidebar={() => setCollapsed(false)}
         />

@@ -34,6 +34,8 @@ export async function POST(req: NextRequest) {
       name: user.name,
       email: user.email,
       role: user.role,
+      roleKey: user.role,
+      sessionVersion: Number((user as { sessionVersion?: number }).sessionVersion || 0),
       locale: userLocale,
     });
 
@@ -44,6 +46,8 @@ export async function POST(req: NextRequest) {
         name: user.name,
         email: user.email,
         role: user.role,
+        roleKey: user.role,
+        sessionVersion: Number((user as { sessionVersion?: number }).sessionVersion || 0),
         locale: userLocale,
       },
     });

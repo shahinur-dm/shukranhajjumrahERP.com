@@ -380,17 +380,19 @@ function NavGroup({
 
 export function NavSidebar({
   role,
+  tree: treeProp,
   collapsed,
   onExpandSidebar,
 }: {
   role?: string;
+  tree?: NavItem[];
   collapsed?: boolean;
   onExpandSidebar?: () => void;
 }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const posMode = searchParams.get("mode");
-  const tree = navForRole(role || "admin");
+  const tree = treeProp ?? navForRole(role || "admin");
 
   return (
     <nav className="erp-nav-scroll min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 py-2">

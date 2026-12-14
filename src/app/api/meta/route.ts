@@ -3,6 +3,8 @@ import { connectDB } from "@/lib/db";
 import { readSession } from "@/lib/auth";
 import { Location, Business, Account } from "@/models";
 import { hasPermission } from "@/lib/rbac";
+import { validateImageDataUrl } from "@/lib/image-validate";
+import { accessAllows, resolveUserAccess } from "@/lib/access/server";
 
 export async function GET(req: NextRequest) {
   const session = await readSession();
@@ -142,11 +144,36 @@ export async function PUT(req: NextRequest) {
       return res;
     }
 
+    // Power Separator: business/location edits require Business Settings → Edit.
+    const metaAccess = await resolveUserAccess(session.id);
+    if (!metaAccess || !accessAllows(metaAccess, ["business-settings"], "edit")) {
+      return NextResponse.json(
+        { error: "forbidden", message: "Your role is not allowed to edit business settings." },
+        { status: 403 },
+      );
+    }
     if (!hasPermission(session.role, "manage_settings")) {
       return NextResponse.json({ error: "forbidden" }, { status: 403 });
     }
 
     if (type === "business") {
+      // Company branding can only be replaced by the highest administrator, and
+      // uploads are validated (format, magic bytes, size, dimensions).
+      if (body.logoUrl != null || body.faviconUrl != null) {
+        if (session.role !== "admin") {
+          return NextResponse.json(
+            { error: "forbidden", message: "Only an authorised administrator can change company branding." },
+            { status: 403 },
+          );
+        }
+        for (const [field, kind] of [["logoUrl", "logo"], ["faviconUrl", "favicon"]] as const) {
+          const value = body[field];
+          if (value == null || String(value).trim() === "") continue;
+          const checked = validateImageDataUrl(String(value), kind);
+          if (!checked.ok) return NextResponse.json({ error: checked.error }, { status: 400 });
+          body[field] = checked.dataUrl;
+        }
+      }
       const $set: Record<string, unknown> = {};
       for (const key of [
         "name",

@@ -1,4 +1,5 @@
 import type { LucideIcon } from "lucide-react";
+import { pageRequirement } from "@/lib/access/registry";
 import {
   LayoutDashboard,
   Users,
@@ -210,6 +211,31 @@ export function navForRole(role: string): NavItem[] {
   if (role === "cashier") return filterTree(NAV_TREE, CASHIER_HREFS);
   if (role === "accountant") return filterTree(NAV_TREE, ACCOUNTANT_HREFS);
   return NAV_TREE;
+}
+
+/**
+ * Permission-driven navigation (Power Separator). A nav item is visible when
+ * the user's effective permissions include view access for its module path.
+ * Container items are visible when at least one visible child exists.
+ */
+export function navForPermissions(grants: Record<string, string[]> | null | undefined, tree: NavItem[] = NAV_TREE): NavItem[] {
+  if (!grants) return tree;
+  const allowed = (href?: string) => {
+    if (!href) return true;
+    const modules = pageRequirement(href.split("?")[0]);
+    if (!modules) return true;
+    return modules.some((m) => (grants[m] || []).includes("view"));
+  };
+  const out: NavItem[] = [];
+  for (const item of tree) {
+    const children = item.children ? navForPermissions(grants, item.children) : undefined;
+    if (item.href && allowed(item.href)) {
+      out.push({ ...item, children: children?.length ? children : undefined });
+    } else if (children?.length) {
+      out.push({ ...item, children });
+    }
+  }
+  return out;
 }
 
 export function flattenNav(items: NavItem[] = NAV_TREE): { href: string; moduleId?: string }[] {

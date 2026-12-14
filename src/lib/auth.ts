@@ -16,6 +16,10 @@ export type SessionUser = {
   name: string;
   email: string;
   role: string;
+  /** Stable permission role key (may be a custom role); defaults to role. */
+  roleKey?: string;
+  /** Token/session generation; admin password reset invalidates older sessions. */
+  sessionVersion?: number;
   locale: "bn" | "en";
 };
 
@@ -43,11 +47,15 @@ function sessionFromJwt(payload: unknown): SessionUser | null {
     name: String(p.name || ""),
     email: String(p.email || ""),
     role: String(p.role || "viewer"),
+    roleKey: String(p.roleKey || p.role || "viewer"),
+    sessionVersion: Number(p.sessionVersion || 0),
     locale: "en",
   };
 }
 
-/** JWT + live User row. Role and isActive always come from the database. */
+const BUILTIN_ROLES = ["admin", "manager", "cashier", "accountant", "viewer"];
+
+/** JWT + live User row. Role, role key and isActive always come from the database. */
 export async function readLiveUser(): Promise<SessionUser | null> {
   const jar = await cookies();
   const token = jar.get(COOKIE)?.value;
@@ -59,13 +67,31 @@ export async function readLiveUser(): Promise<SessionUser | null> {
     const { connectDB } = await import("@/lib/db");
     const { User } = await import("@/models");
     await connectDB();
-    const user = await User.findById(jwtUser.id).select("isActive role name email locale");
+    const user = await User.findById(jwtUser.id).select("isActive role name email locale sessionVersion");
     if (!user || user.isActive === false) return null;
+    if (Number((user as { sessionVersion?: number }).sessionVersion || 0) !== Number(jwtUser.sessionVersion || 0)) {
+      return null;
+    }
+    const roleKey = String(user.role || "viewer").toLowerCase();
+    // Custom roles keep legacy helper compatibility through their stored compatRole.
+    let compatRole = roleKey;
+    if (!BUILTIN_ROLES.includes(roleKey)) {
+      try {
+        const { AccessRole } = await import("@/models/access");
+        const roleDoc = (await AccessRole.findOne({ key: roleKey }).select("compatRole").lean()) as { compatRole?: string } | null;
+        const compat = String(roleDoc?.compatRole || "viewer");
+        compatRole = ["viewer", "cashier", "accountant", "manager"].includes(compat) ? compat : "viewer";
+      } catch {
+        compatRole = "viewer";
+      }
+    }
     return {
       id: String(user._id),
       name: String(user.name || jwtUser.name),
       email: String(user.email || jwtUser.email),
-      role: String(user.role || "viewer"),
+      role: compatRole,
+      roleKey,
+      sessionVersion: Number((user as { sessionVersion?: number }).sessionVersion || 0),
       locale: "en",
     };
   } catch {
