@@ -240,9 +240,11 @@ const TravelVendorSchema = new Schema(
     vendorCode: { type: String, required: true, unique: true },
     name: { type: String, required: true, trim: true },
     category: {
+      // Built-in values (airlines, ticket, ...) or a custom category display
+      // name created by the team; validated in the vendors API.
       type: String,
-      enum: ["airlines", "ticket", "medical", "stamping", "visa_processing", "hotel", "transport", "other"],
       required: true,
+      trim: true,
       default: "other",
     },
     isSystem: { type: Boolean, default: false },
@@ -262,6 +264,21 @@ const TravelVendorSchema = new Schema(
 );
 TravelVendorSchema.index({ name: "text", vendorCode: "text", phone: "text" });
 TravelVendorSchema.index({ category: 1, status: 1 });
+
+/**
+ * Team-defined vendor categories. The eight built-in categories are not stored
+ * here; this collection only holds the extra ones typed by users, keyed by a
+ * normalized name so "Ticket", "ticket" and " TICKET " cannot duplicate.
+ */
+const VendorCategorySchema = new Schema(
+  {
+    name: { type: String, required: true, trim: true },
+    normalizedName: { type: String, required: true, unique: true, index: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+    createdByName: { type: String, default: "" },
+  },
+  { timestamps: true, collection: "vendor_categories" },
+);
 
 const WorkPurposeSchema = new Schema(
   {
@@ -649,6 +666,7 @@ export const MedicalCenter = models.MedicalCenter || model("MedicalCenter", Medi
 export const TicketDocument = models.TicketDocument || model("TicketDocument", TicketDocumentSchema);
 export const MedicalDocument = models.MedicalDocument || model("MedicalDocument", MedicalDocumentSchema);
 export const TravelVendor = models.TravelVendor || model("TravelVendor", TravelVendorSchema);
+export const VendorCategory = models.VendorCategory || model("VendorCategory", VendorCategorySchema);
 export const WorkPurpose = models.WorkPurpose || model("WorkPurpose", WorkPurposeSchema);
 export const UmrahGroup = models.UmrahGroup || model("UmrahGroup", UmrahGroupSchema);
 export const UmrahGroupMember = models.UmrahGroupMember || model("UmrahGroupMember", UmrahGroupMemberSchema);

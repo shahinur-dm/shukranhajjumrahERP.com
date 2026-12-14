@@ -3,7 +3,7 @@ import { connectDB } from "@/lib/db";
 import { recordTravelAudit } from "@/lib/travel/defaults";
 import { roundMoney } from "@/lib/travel/money";
 import { requireTravelPermission } from "@/lib/travel/rbac";
-import { isVendorCategory } from "@/lib/travel/vendor-categories";
+import { cleanupUnusedVendorCategory, resolveVendorCategory } from "@/lib/travel/vendor-category-store";
 import { TravelVendor, VendorBill, VendorPayment } from "@/models/travel";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -69,15 +69,23 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
   if (!existing) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
   if (!existing.isSystem && body.name !== undefined) existing.name = String(body.name).trim();
+  let resolvedCategory: { value: string; label: string; created: boolean } | null = null;
   if (body.category !== undefined) {
-    const category = String(body.category);
-    if (!isVendorCategory(category)) {
+    try {
+      resolvedCategory = await resolveVendorCategory(body.category, {
+        id: session.id,
+        name: session.name,
+      });
+    } catch (err) {
       return NextResponse.json(
-        { error: "invalid_category", message: "Unknown vendor category." },
+        {
+          error: "invalid_category",
+          message: err instanceof Error ? err.message : "Unknown vendor category.",
+        },
         { status: 400 },
       );
     }
-    existing.category = category;
+    existing.category = resolvedCategory.value;
   }
   if (body.contactPerson !== undefined) existing.contactPerson = String(body.contactPerson).trim();
   if (body.phone !== undefined) existing.phone = String(body.phone).trim();
@@ -87,7 +95,12 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
   if (body.status !== undefined) existing.status = body.status === "inactive" ? "inactive" : "active";
   if (body.notes !== undefined) existing.notes = String(body.notes).trim();
   existing.updatedBy = session.id as never;
-  await existing.save();
+  try {
+    await existing.save();
+  } catch (err) {
+    if (resolvedCategory?.created) await cleanupUnusedVendorCategory(resolvedCategory.value);
+    throw err;
+  }
 
   await recordTravelAudit({
     module: "vendors",

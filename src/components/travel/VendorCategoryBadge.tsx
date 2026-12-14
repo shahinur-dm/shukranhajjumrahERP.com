@@ -9,6 +9,7 @@ import {
   IdCard,
   Plane,
   Stamp,
+  Tag,
   Ticket,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -44,8 +45,29 @@ export const CATEGORY_VISUALS: Record<string, CategoryVisual> = {
   other: { icon: Building2, accent: "#475569", soft: "#F1F5F9", border: "#CBD5E1", ink: "#334155" },
 };
 
+/** Stable palette for team-created categories — the colour never changes between refreshes. */
+const CUSTOM_VISUALS: CategoryVisual[] = [
+  { icon: Tag, accent: "#0891B2", soft: "#ECFEFF", border: "#A5F3FC", ink: "#0E7490" },
+  { icon: Tag, accent: "#4F46E5", soft: "#EEF2FF", border: "#C7D2FE", ink: "#4338CA" },
+  { icon: Tag, accent: "#0D9488", soft: "#F0FDFA", border: "#99F6E4", ink: "#0F766E" },
+  { icon: Tag, accent: "#9333EA", soft: "#FAF5FF", border: "#E9D5FF", ink: "#7E22CE" },
+  { icon: Tag, accent: "#C2410C", soft: "#FFF7ED", border: "#FED7AA", ink: "#C2410C" },
+  { icon: Tag, accent: "#BE123C", soft: "#FFF1F2", border: "#FECDD3", ink: "#BE123C" },
+];
+
+function stableHash(value: string): number {
+  let hash = 0;
+  for (const ch of value) {
+    hash = (hash * 31 + (ch.codePointAt(0) || 0)) | 0;
+  }
+  return Math.abs(hash);
+}
+
 export function categoryVisual(category: string | undefined | null): CategoryVisual {
-  return CATEGORY_VISUALS[String(category || "")] || DEFAULT_VISUAL;
+  const key = String(category || "");
+  if (CATEGORY_VISUALS[key]) return CATEGORY_VISUALS[key];
+  if (!key) return DEFAULT_VISUAL;
+  return CUSTOM_VISUALS[stableHash(key.toLowerCase()) % CUSTOM_VISUALS.length];
 }
 
 export function VendorCategoryBadge({

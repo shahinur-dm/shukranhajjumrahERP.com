@@ -3,7 +3,7 @@ import { connectDB } from "@/lib/db";
 import { ensureTravelDefaults, nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
 import { roundMoney } from "@/lib/travel/money";
 import { requireTravelPermission } from "@/lib/travel/rbac";
-import { isVendorCategory } from "@/lib/travel/vendor-categories";
+import { cleanupUnusedVendorCategory, resolveVendorCategory } from "@/lib/travel/vendor-category-store";
 import { TravelVendor, VendorBill } from "@/models/travel";
 
 export async function GET(req: NextRequest) {
@@ -86,30 +86,53 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "validation_error", message: "Vendor name is required." }, { status: 400 });
   }
 
-  const category = String(body.category || "other");
-  if (!isVendorCategory(category)) {
+  const rawCategory = body.category;
+  const categoryInput =
+    rawCategory === undefined ||
+    rawCategory === null ||
+    (typeof rawCategory === "string" && rawCategory.trim() === "")
+      ? "other"
+      : rawCategory;
+
+  let resolvedCategory;
+  try {
+    resolvedCategory = await resolveVendorCategory(categoryInput, {
+      id: session.id,
+      name: session.name,
+    });
+  } catch (err) {
     return NextResponse.json(
-      { error: "invalid_category", message: "Unknown vendor category." },
+      {
+        error: "invalid_category",
+        message: err instanceof Error ? err.message : "Unknown vendor category.",
+      },
       { status: 400 },
     );
   }
 
   const vendorCode = await nextTravelCode("travel_vendor_code", "VND");
-  const created = await TravelVendor.create({
-    vendorCode,
-    name,
-    category,
-    isSystem: false,
-    contactPerson: String(body.contactPerson || "").trim(),
-    phone: String(body.phone || "").trim(),
-    address: String(body.address || "").trim(),
-    country: String(body.country || "Bangladesh").trim(),
-    paymentTerms: String(body.paymentTerms || "").trim(),
-    status: body.status === "inactive" ? "inactive" : "active",
-    notes: String(body.notes || "").trim(),
-    createdBy: session.id,
-    updatedBy: session.id,
-  });
+  let created;
+  try {
+    created = await TravelVendor.create({
+      vendorCode,
+      name,
+      category: resolvedCategory.value,
+      isSystem: false,
+      contactPerson: String(body.contactPerson || "").trim(),
+      phone: String(body.phone || "").trim(),
+      address: String(body.address || "").trim(),
+      country: String(body.country || "Bangladesh").trim(),
+      paymentTerms: String(body.paymentTerms || "").trim(),
+      status: body.status === "inactive" ? "inactive" : "active",
+      notes: String(body.notes || "").trim(),
+      createdBy: session.id,
+      updatedBy: session.id,
+    });
+  } catch (err) {
+    // Failed vendor save must not leave a newly created category behind.
+    if (resolvedCategory.created) await cleanupUnusedVendorCategory(resolvedCategory.value);
+    throw err;
+  }
 
   await recordTravelAudit({
     module: "vendors",

@@ -20,7 +20,7 @@ import {
 import { AlertBanner, EmptyState, Field, TableSkeleton } from "@/components/ui";
 import { moneyTk, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
 import { VendorCategoryBadge, categoryVisual } from "@/components/travel/VendorCategoryBadge";
-import VendorCategorySelect from "@/components/travel/VendorCategorySelect";
+import VendorCategorySelect, { type CategoryOption } from "@/components/travel/VendorCategorySelect";
 import VendorModal from "@/components/travel/VendorModal";
 import { VENDOR_CATEGORIES, vendorCategoryLabel } from "@/lib/travel/vendor-categories";
 import { cn } from "@/lib/utils";
@@ -61,6 +61,9 @@ const EMPTY_VENDOR = {
 export default function TravelVendorsPage() {
   const [rows, setRows] = useState<VendorRow[]>([]);
   const [allRows, setAllRows] = useState<VendorRow[]>([]);
+  const [categories, setCategories] = useState<CategoryOption[]>(() =>
+    VENDOR_CATEGORIES.map((c) => ({ value: c.value, label: c.label })),
+  );
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState("");
   const [category, setCategory] = useState("");
@@ -76,9 +79,10 @@ export default function TravelVendorsPage() {
       if (q.trim()) qs.set("q", q.trim());
       if (category) qs.set("category", category);
 
-      const [filteredRes, allRes] = await Promise.all([
+      const [filteredRes, allRes, catRes] = await Promise.all([
         fetch(`/api/travel/vendors?${qs}`),
         fetch("/api/travel/vendors"),
+        fetch("/api/travel/vendors/categories"),
       ]);
       const filteredJson = await filteredRes.json();
       if (!filteredRes.ok) throw new Error(filteredJson.error || "Load failed");
@@ -87,6 +91,10 @@ export default function TravelVendorsPage() {
       if (allRes.ok) {
         const allJson = await allRes.json();
         setAllRows(allJson.data || []);
+      }
+      if (catRes.ok) {
+        const catJson = await catRes.json();
+        if (Array.isArray(catJson.data) && catJson.data.length) setCategories(catJson.data);
       }
     } catch (err) {
       setBanner({ tone: "error", message: err instanceof Error ? err.message : "Error" });
@@ -284,7 +292,7 @@ export default function TravelVendorsPage() {
                 {allRows.length}
               </span>
             </button>
-            {VENDOR_CATEGORIES.filter((c) => (categoryCounts[c.value] || 0) > 0).map((c) => {
+            {categories.filter((c) => (categoryCounts[c.value] || 0) > 0).map((c) => {
               const visual = categoryVisual(c.value);
               const active = category === c.value;
               return (
@@ -339,6 +347,7 @@ export default function TravelVendorsPage() {
             <VendorCategorySelect
               value={category}
               onChange={setCategory}
+              categories={categories}
               allowAll
               allLabel="All Categories"
               ariaLabel="Filter vendors by category"
@@ -502,6 +511,8 @@ export default function TravelVendorsPage() {
             <VendorCategorySelect
               value={form.category}
               onChange={(value) => setForm({ ...form, category: value })}
+              categories={categories}
+              creatable
               ariaLabel="Vendor category"
             />
           </Field>
