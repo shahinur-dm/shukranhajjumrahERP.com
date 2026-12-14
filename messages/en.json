@@ -168,7 +168,8 @@
     "travelUmrah": "Umrah Groups",
     "travelHajj": "Hajj Management",
     "travelInvoices": "Smart Invoices",
-    "travelFinance": "Vendor Pay & P&L"
+    "travelFinance": "Vendor Pay & P&L",
+    "travelFlights": "Flight List"
   },
   "auth": {
     "welcome": "Welcome",
@@ -571,5 +572,3 @@
     "addCustomRow": "Add Custom Field"
   }
 }
-
-

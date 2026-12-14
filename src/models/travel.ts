@@ -280,6 +280,89 @@ const VendorCategorySchema = new Schema(
   { timestamps: true, collection: "vendor_categories" },
 );
 
+/** Internal flight operations: one document per flight segment (outbound/return). */
+const FlightSegmentSchema = new Schema(
+  {
+    flightReference: { type: String, required: true, unique: true },
+    journeyId: { type: String, required: true, index: true },
+    journeyType: { type: String, enum: ["one_way", "round_trip"], default: "one_way" },
+    segmentType: { type: String, enum: ["outbound", "return"], default: "outbound" },
+    airlineName: { type: String, default: "", trim: true },
+    airlineVendorId: { type: Schema.Types.ObjectId, ref: "TravelVendor", default: null },
+    flightNumber: { type: String, default: "", trim: true, uppercase: true },
+    departureCountry: { type: String, default: "", trim: true },
+    departureAirport: { type: String, default: "", trim: true, uppercase: true },
+    arrivalCountry: { type: String, default: "", trim: true },
+    arrivalAirport: { type: String, default: "", trim: true, uppercase: true },
+    departureLocal: { type: String, default: "" },
+    departureTimezone: { type: String, default: "Asia/Dhaka" },
+    arrivalLocal: { type: String, default: "" },
+    arrivalTimezone: { type: String, default: "Asia/Riyadh" },
+    departureAt: { type: Date, default: null, index: true },
+    arrivalAt: { type: Date, default: null },
+    serviceType: { type: String, enum: ["hajj", "umrah", "air_ticket", "other"], default: "umrah" },
+    ticketVendorId: { type: Schema.Types.ObjectId, ref: "TravelVendor", default: null },
+    umrahGroupId: { type: Schema.Types.ObjectId, ref: "UmrahGroup", default: null },
+    hajjSeasonId: { type: Schema.Types.ObjectId, ref: "HajjSeason", default: null },
+    seatCapacity: { type: Number, default: null, min: 0 },
+    status: {
+      type: String,
+      enum: ["draft", "scheduled", "confirmed", "delayed", "departed", "arrived", "cancelled"],
+      default: "draft",
+      index: true,
+    },
+    notes: { type: String, default: "" },
+    history: [
+      {
+        action: String,
+        summary: String,
+        changedBy: { type: Schema.Types.ObjectId, ref: "User" },
+        changedByName: String,
+        changedAt: { type: Date, default: Date.now },
+        meta: { type: Schema.Types.Mixed, default: {} },
+      },
+    ],
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+    updatedBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true, collection: "flight_segments" },
+);
+FlightSegmentSchema.index({ flightNumber: 1, departureAt: 1 });
+FlightSegmentSchema.index({ departureAirport: 1, arrivalAirport: 1 });
+FlightSegmentSchema.index({ umrahGroupId: 1 });
+FlightSegmentSchema.index({ hajjSeasonId: 1 });
+FlightSegmentSchema.index({ airlineVendorId: 1 });
+FlightSegmentSchema.index({ ticketVendorId: 1 });
+
+/** Passenger ↔ flight segment assignment. The passenger record itself is never copied. */
+const FlightPassengerSchema = new Schema(
+  {
+    flightId: { type: Schema.Types.ObjectId, ref: "FlightSegment", required: true, index: true },
+    passengerId: { type: Schema.Types.ObjectId, ref: "Passenger", required: true, index: true },
+    seatOccupancy: { type: Number, default: 1, min: 0 },
+    assignedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    assignedByName: { type: String, default: "" },
+  },
+  { timestamps: true, collection: "flight_passengers" },
+);
+FlightPassengerSchema.index({ flightId: 1, passengerId: 1 }, { unique: true });
+FlightPassengerSchema.index({ passengerId: 1, flightId: 1 });
+
+const FlightDocumentSchema = new Schema(
+  {
+    flightId: { type: Schema.Types.ObjectId, ref: "FlightSegment", required: true, index: true },
+    originalFileName: { type: String, required: true, trim: true },
+    privateStorageKey: { type: String, default: "" },
+    dataUrl: { type: String, required: true },
+    mimeType: { type: String, required: true },
+    fileSize: { type: Number, required: true, min: 1 },
+    uploadedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    uploadedByName: { type: String, default: "" },
+  },
+  { timestamps: true, collection: "flight_documents" },
+);
+FlightDocumentSchema.index({ flightId: 1, createdAt: -1 });
+
 const WorkPurposeSchema = new Schema(
   {
     code: { type: String, required: true, unique: true, lowercase: true, trim: true },
@@ -667,6 +750,9 @@ export const TicketDocument = models.TicketDocument || model("TicketDocument", T
 export const MedicalDocument = models.MedicalDocument || model("MedicalDocument", MedicalDocumentSchema);
 export const TravelVendor = models.TravelVendor || model("TravelVendor", TravelVendorSchema);
 export const VendorCategory = models.VendorCategory || model("VendorCategory", VendorCategorySchema);
+export const FlightSegment = models.FlightSegment || model("FlightSegment", FlightSegmentSchema);
+export const FlightPassenger = models.FlightPassenger || model("FlightPassenger", FlightPassengerSchema);
+export const FlightDocument = models.FlightDocument || model("FlightDocument", FlightDocumentSchema);
 export const WorkPurpose = models.WorkPurpose || model("WorkPurpose", WorkPurposeSchema);
 export const UmrahGroup = models.UmrahGroup || model("UmrahGroup", UmrahGroupSchema);
 export const UmrahGroupMember = models.UmrahGroupMember || model("UmrahGroupMember", UmrahGroupMemberSchema);
