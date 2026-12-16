@@ -4,7 +4,8 @@ import { ensureTravelDefaults } from "@/lib/travel/defaults";
 import { createTravelInvoiceAtomic } from "@/lib/travel/invoice-service";
 import { paymentErrorMessage } from "@/lib/travel/payment-accounts";
 import { hasTravelPermission, requireTravelPermission } from "@/lib/travel/rbac";
-import { TravelInvoice } from "@/models/travel";
+import { validatePurposeDetails, type PurposeFieldDef } from "@/lib/travel/purpose-schema";
+import { TravelInvoice, WorkPurpose } from "@/models/travel";
 
 export async function GET(req: NextRequest) {
   const { session, error } = await requireTravelPermission("travel:invoices.view");
@@ -80,6 +81,27 @@ export async function POST(req: NextRequest) {
 
   const body = await req.json();
   try {
+    // Validate purpose-defined dynamic fields (current schema only; historical
+    // invoices are never re-validated or rewritten). Hidden/archived fields and
+    // the existing Umrah country exception are respected.
+    const purpose = await WorkPurpose.findById(String(body.purposeId || "")).lean();
+    if (purpose) {
+      const fieldErrors = validatePurposeDetails(
+        purpose.formFields as unknown as PurposeFieldDef[],
+        (body.serviceDetails || {}) as Record<string, unknown>,
+        String(purpose.code || ""),
+      );
+      if (fieldErrors.length) {
+        return NextResponse.json(
+          {
+            error: "purpose_field_validation",
+            message: fieldErrors.map((e) => e.message).join(" "),
+            fieldErrors,
+          },
+          { status: 400 },
+        );
+      }
+    }
     const res = await createTravelInvoiceAtomic({
       purposeId: String(body.purposeId || ""),
       passengerId: String(body.passengerId || ""),

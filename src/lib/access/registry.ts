@@ -338,7 +338,10 @@ export function apiRequirement(method: string, pathname: string, search: URLSear
       return { modules: ["vendors"], action: generic };
     }
     if (sec === "purposes") {
-      if (m === "GET") return { modules: ["purposes", "invoices", "umrah-groups", "hajj-management", "flight-list", "passengers", "pending-work"], action: "view" };
+      // The purpose list is also read by the Smart Invoice form (other modules
+      // need the active service list). Purpose-specific sub-APIs stay bound to
+      // the purposes module only.
+      if (m === "GET" && parts.length === 2) return { modules: ["purposes", "invoices", "umrah-groups", "hajj-management", "flight-list", "passengers", "pending-work"], action: "view" };
       return { modules: ["purposes"], action: generic };
     }
     if (sec === "pending-work") return { modules: ["pending-work"], action: generic === "view" ? "view" : "edit" };

@@ -18,6 +18,10 @@ export type ZkTecoStatus = {
   hasCommKey: boolean;
   lastSyncAt: string | null;
   lastStatus: string;
+  lastProbeAt: string | null;
+  lastProbeOk: boolean;
+  lastProbeMessage: string;
+  lastProbeLatencyMs: number | null;
   hardwareSyncState: "pending_hardware_verification" | "reachable_protocol_ready";
   protocolNotes: string;
 };
@@ -31,6 +35,10 @@ export async function getZkTecoStatus(): Promise<ZkTecoStatus> {
     zktecoEnabled?: boolean;
     zktecoLastSyncAt?: Date;
     zktecoLastStatus?: string;
+    zktecoLastProbeAt?: Date;
+    zktecoLastProbeOk?: boolean;
+    zktecoLastProbeMessage?: string;
+    zktecoLastProbeLatencyMs?: number;
   } | null;
 
   const host = String(settings?.zktecoHost || process.env.ZKTECO_HOST || "").trim();
@@ -47,6 +55,14 @@ export async function getZkTecoStatus(): Promise<ZkTecoStatus> {
     hasCommKey,
     lastSyncAt: settings?.zktecoLastSyncAt ? new Date(settings.zktecoLastSyncAt).toISOString() : null,
     lastStatus: settings?.zktecoLastStatus || "not_configured",
+    // Evidence from the latest TCP probe; never treated as a successful device sync.
+    lastProbeAt: settings?.zktecoLastProbeAt ? new Date(settings.zktecoLastProbeAt).toISOString() : null,
+    lastProbeOk: Boolean(settings?.zktecoLastProbeOk),
+    lastProbeMessage: String(settings?.zktecoLastProbeMessage || ""),
+    lastProbeLatencyMs:
+      settings?.zktecoLastProbeLatencyMs !== undefined && settings?.zktecoLastProbeLatencyMs !== null
+        ? Number(settings.zktecoLastProbeLatencyMs)
+        : null,
     hardwareSyncState: "pending_hardware_verification",
     protocolNotes:
       "Adapter prepared for ZKTeco TCP/4370 or Push SDK webhook. Live punch synchronization remains pending until physical ZKTeco device IP/credentials are verified.",

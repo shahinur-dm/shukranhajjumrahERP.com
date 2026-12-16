@@ -1,4 +1,5 @@
 import { Schema, model, models } from "mongoose";
+import { PURPOSE_FIELD_TYPES } from "@/lib/travel/purpose-schema";
 
 const TravelSettingsSchema = new Schema(
   {
@@ -16,6 +17,10 @@ const TravelSettingsSchema = new Schema(
     zktecoEnabled: { type: Boolean, default: false },
     zktecoLastSyncAt: { type: Date },
     zktecoLastStatus: { type: String, default: "not_configured" },
+    zktecoLastProbeAt: { type: Date },
+    zktecoLastProbeOk: { type: Boolean, default: false },
+    zktecoLastProbeMessage: { type: String, default: "" },
+    zktecoLastProbeLatencyMs: { type: Number },
   },
   { timestamps: true },
 );
@@ -370,21 +375,33 @@ const WorkPurposeSchema = new Schema(
     nameBn: { type: String, default: "" },
     category: {
       type: String,
-      enum: ["travel", "pilgrimage", "processing", "hospitality", "other"],
       default: "other",
+      trim: true,
+      maxlength: 60,
     },
     description: { type: String, default: "" },
     isActive: { type: Boolean, default: true, index: true },
     isSystem: { type: Boolean, default: false },
     sortOrder: { type: Number, default: 100 },
+    /** Visual preferences for the Service Directory (additive; empty = derive from category). */
+    icon: { type: String, default: "" },
+    color: { type: String, default: "" },
+    /** Incremented whenever the dynamic field schema changes. Historical invoice values are never rewritten. */
+    schemaVersion: { type: Number, default: 1 },
     formFields: [
       {
         key: { type: String, required: true },
         label: { type: String, required: true },
         labelBn: { type: String, default: "" },
-        type: { type: String, enum: ["text", "number", "date", "select", "textarea"], default: "text" },
+        type: { type: String, enum: [...PURPOSE_FIELD_TYPES], default: "text" },
         required: { type: Boolean, default: false },
         options: [{ type: String }],
+        placeholder: { type: String, default: "" },
+        helpText: { type: String, default: "" },
+        defaultValue: { type: String, default: "" },
+        /** Removed fields are retained as archived definitions so history stays understandable. */
+        archived: { type: Boolean, default: false },
+        condition: { type: Schema.Types.Mixed, default: null },
       },
     ],
   },

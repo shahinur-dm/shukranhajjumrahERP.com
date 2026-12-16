@@ -7,7 +7,9 @@ import { CreditCard, Eye, FileDown, Plus, Printer, Search } from "lucide-react";
 import { AlertBanner, EmptyState, Field, Modal, PageHeader, TableSkeleton } from "@/components/ui";
 import { usePaymentAccounts } from "@/components/travel/PaymentAccountFields";
 import RecordPaymentModal from "@/components/travel/RecordPaymentModal";
+import { DynamicPurposeFields } from "@/components/travel/DynamicPurposeFields";
 import { fmtDate, moneyTk, newIdempotencyKey, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
+import { applyPurposeFieldDefaults, type PurposeFieldDef } from "@/lib/travel/purpose-schema";
 
 type PurposeOption = {
   _id: string;
@@ -15,7 +17,7 @@ type PurposeOption = {
   name: string;
   nameBn?: string;
   isActive: boolean;
-  formFields: { key: string; label: string; type: string; required?: boolean }[];
+  formFields: PurposeFieldDef[];
 };
 
 type PaxOption = { _id: string; fullName: string; passportNumber: string; paxCode: string; clientType: string; agentId?: { _id: string } };
@@ -141,7 +143,7 @@ export default function SmartDynamicInvoicesPage() {
     setClientType("direct");
     setAgentId("");
     setUmrahGroupId("");
-    setDetails({});
+    setDetails(applyPurposeFieldDefaults(first?.formFields || []));
     setSubtotal("");
     setDiscount("0");
     setTax("0");
@@ -349,7 +351,12 @@ export default function SmartDynamicInvoicesPage() {
                 className="gp-input font-bold"
                 required
                 value={purposeId}
-                onChange={(e) => { setPurposeId(e.target.value); setDetails({}); }}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setPurposeId(nextId);
+                  const nextPurpose = purposes.find((p) => p._id === nextId);
+                  setDetails(applyPurposeFieldDefaults(nextPurpose?.formFields || []));
+                }}
               >
                 {purposes.map((p) => <option key={p._id} value={p._id}>{p.name}</option>)}
               </select>
@@ -397,40 +404,24 @@ export default function SmartDynamicInvoicesPage() {
                 {activePurpose.name} Service Details
                 {activePurpose.code === "umrah" ? " (Country field hidden per SRS)" : ""}
               </p>
-              <div className="gp-form-grid">
-                {activePurpose.code === "umrah" ? (
+              {activePurpose.code === "umrah" ? (
+                <div className="gp-form-grid">
                   <Field label="Umrah Group">
                     <select className="gp-input" value={umrahGroupId} onChange={(e) => setUmrahGroupId(e.target.value)}>
                       <option value="">-- Optional Group --</option>
                       {umrahGroups.map((g) => <option key={g._id} value={g._id}>{g.groupName} ({g.groupCode})</option>)}
                     </select>
                   </Field>
-                ) : null}
+                </div>
+              ) : null}
 
-                {(activePurpose.formFields || [])
-                  .filter((f) => !(activePurpose.code === "umrah" && (f.key === "country" || f.key === "visaCountry")))
-                  .map((f) => (
-                    <Field key={f.key} label={`${f.label}${f.required ? " *" : ""}`} className={f.type === "textarea" ? "sm:col-span-2" : ""}>
-                      {f.type === "textarea" ? (
-                        <textarea
-                          rows={2}
-                          required={f.required}
-                          className="gp-input"
-                          value={details[f.key] || ""}
-                          onChange={(e) => setDetails({ ...details, [f.key]: e.target.value })}
-                        />
-                      ) : (
-                        <input
-                          type={f.type === "date" ? "date" : f.type === "number" ? "number" : "text"}
-                          required={f.required}
-                          className="gp-input"
-                          value={details[f.key] || ""}
-                          onChange={(e) => setDetails({ ...details, [f.key]: e.target.value })}
-                        />
-                      )}
-                    </Field>
-                  ))}
-              </div>
+              <DynamicPurposeFields
+                fields={activePurpose.formFields || []}
+                values={details}
+                onChange={(key, value) => setDetails((prev) => ({ ...prev, [key]: value }))}
+                purposeCode={activePurpose.code}
+                idPrefix="invoice-purpose"
+              />
             </div>
           ) : null}
 
