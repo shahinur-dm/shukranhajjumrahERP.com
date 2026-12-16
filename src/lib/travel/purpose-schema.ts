@@ -385,7 +385,7 @@ function normalizeFieldForDiff(f: PurposeFieldDef) {
 }
 
 export function fieldsSignature(fields: PurposeFieldDef[]): string {
-  return JSON.stringify((fields || []).map((f) => ({ key: f.key, ...normalizeFieldForDiff(f) })).sort((a, b) => a.key.localeCompare(b.key)));
+  return JSON.stringify((fields || []).map((f) => ({ key: f.key, ...normalizeFieldForDiff(f) })));
 }
 
 export function conditionMatches(field: PurposeFieldDef, values: Record<string, string>, allFields: PurposeFieldDef[]): boolean {
