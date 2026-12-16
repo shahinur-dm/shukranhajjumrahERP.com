@@ -266,32 +266,30 @@ function NavGroup({
   posMode,
   collapsed,
   onExpandSidebar,
+  open,
+  onToggle,
 }: {
   item: NavItem;
   pathname: string;
   posMode?: string | null;
   collapsed?: boolean;
   onExpandSidebar?: () => void;
+  /** Controlled by NavSidebar so only one top-level group is open at a time. */
+  open: boolean;
+  onToggle: () => void;
 }) {
   const t = useTranslations();
   const locale = useLocale();
   const Icon = item.icon;
   const childActive = childIsActive(item, pathname, posMode);
-  const [isOpen, setIsOpen] = useState(() => childActive || !!item.defaultOpen);
-
-  useEffect(() => {
-    if (!childActive) return;
-    const timer = setTimeout(() => setIsOpen(true), 0);
-    return () => clearTimeout(timer);
-  }, [childActive]);
 
   const handleHeaderClick = () => {
     if (collapsed && onExpandSidebar) {
       onExpandSidebar();
-      setIsOpen(true);
+      if (!open) onToggle();
       return;
     }
-    setIsOpen((prev) => !prev);
+    onToggle();
   };
 
   const label = navLabel(t, locale, item.labelKey);
@@ -309,7 +307,7 @@ function NavGroup({
           collapsed && "justify-center px-0",
         )}
         title={label}
-        aria-expanded={isOpen}
+        aria-expanded={open}
       >
         {Icon ? (
           <Icon
@@ -327,14 +325,14 @@ function NavGroup({
             <ChevronDown
               className={cn(
                 "h-3.5 w-3.5 shrink-0 text-[#38BDF8]/80 transition-transform duration-200",
-                !isOpen && "-rotate-90",
+                !open && "-rotate-90",
               )}
             />
           </>
         )}
       </button>
 
-      {isOpen && !collapsed && (
+      {open && !collapsed && (
         <div className="ml-[1.05rem] mt-1 space-y-0.5 border-l border-[#38BDF8]/25 pl-2">
           {item.children?.map((child) => {
             if (child.children?.length) {
@@ -394,6 +392,35 @@ export function NavSidebar({
   const posMode = searchParams.get("mode");
   const tree = treeProp ?? navForRole(role || "admin");
 
+  /**
+   * Single source of truth for the top-level accordion: the labelKey of the
+   * one open group, or null when every group is closed. Nested groups keep
+   * their own independent state.
+   */
+  const [openGroupId, setOpenGroupId] = useState<string | null>(() => {
+    const active = tree.find((item) => item.children?.length && childIsActive(item, pathname, posMode));
+    if (active?.labelKey) return active.labelKey;
+    const defaultGroup = tree.find((item) => item.children?.length && item.defaultOpen);
+    return defaultGroup?.labelKey ?? null;
+  });
+
+  const activeGroupId =
+    tree.find((item) => item.children?.length && childIsActive(item, pathname, posMode))?.labelKey ?? null;
+
+  // Direct navigation/refresh to a submenu page (e.g. Flight List) opens its
+  // parent group. This only reacts to route/search changes — manually opening
+  // another group or closing this group while staying on the page is never
+  // overridden by the active route.
+  useEffect(() => {
+    if (!activeGroupId) return;
+    const timer = setTimeout(() => setOpenGroupId(activeGroupId), 0);
+    return () => clearTimeout(timer);
+  }, [activeGroupId, pathname, posMode]);
+
+  const toggleGroup = (groupId: string) => {
+    setOpenGroupId((current) => (current === groupId ? null : groupId));
+  };
+
   return (
     <nav className="erp-nav-scroll min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 py-2">
       {tree.map((item) => {
@@ -416,6 +443,8 @@ export function NavSidebar({
             posMode={posMode}
             collapsed={collapsed}
             onExpandSidebar={onExpandSidebar}
+            open={openGroupId === item.labelKey}
+            onToggle={() => toggleGroup(item.labelKey)}
           />
         );
       })}

@@ -14,7 +14,6 @@ import {
   Briefcase,
   CalendarDays,
   ScrollText,
-  Smartphone,
   Building2,
   BookOpenCheck,
   UserCheck,
@@ -39,7 +38,6 @@ export type NavItem = {
 /** Slim Sigma desk (~21 links). Hidden leftover routes still work by URL. */
 export const NAV_TREE: NavItem[] = [
   { href: "/dashboard", labelKey: "nav.dashboard", icon: LayoutDashboard },
-  { href: "/m", labelKey: "nav.fieldToday", icon: Smartphone },
   { href: "/travel/passengers", labelKey: "nav.travelPassengers", icon: BookOpenCheck },
   { href: "/travel/pending-work", labelKey: "nav.travelPendingWork", icon: ClipboardList },
   { href: "/travel/passengers/by-country", labelKey: "nav.travelByCountry", icon: Globe },
@@ -120,7 +118,6 @@ export const NAV_TREE: NavItem[] = [
 
 const VIEWER_HREFS = new Set([
   "/dashboard",
-  "/m",
   "/travel/passengers",
   "/travel/pending-work",
   "/travel/passengers/by-country",
@@ -142,7 +139,6 @@ const VIEWER_HREFS = new Set([
 
 const CASHIER_HREFS = new Set([
   "/dashboard",
-  "/m",
   "/travel/passengers",
   "/travel/pending-work",
   "/travel/passengers/by-country",
