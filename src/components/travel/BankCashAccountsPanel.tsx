@@ -15,6 +15,7 @@ type AccountRow = {
   isSystem: boolean;
   openingBalance: number;
   openingBalanceDate: string | null;
+  type: string;
 };
 
 type LedgerLine = {
@@ -37,7 +38,7 @@ export function BankCashAccountsPanel({ refreshKey = 0 }: { refreshKey?: number 
   const [error, setError] = useState("");
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState({ name: "", nickname: "", accountNo: "", openingBalance: "0", openingBalanceDate: new Date().toISOString().slice(0, 10) });
+  const [form, setForm] = useState({ name: "", nickname: "", type: "bank", accountNo: "", openingBalance: "0", openingBalanceDate: new Date().toISOString().slice(0, 10) });
   const [formError, setFormError] = useState("");
   const [ledgerAccount, setLedgerAccount] = useState<AccountRow | null>(null);
   const [lines, setLines] = useState<LedgerLine[]>([]);
@@ -101,7 +102,7 @@ export function BankCashAccountsPanel({ refreshKey = 0 }: { refreshKey?: number 
       const json = await res.json();
       if (!res.ok) throw new Error(json.message || "Could not add the bank account.");
       setOpen(false);
-      setForm({ name: "", nickname: "", accountNo: "", openingBalance: "0", openingBalanceDate: new Date().toISOString().slice(0, 10) });
+      setForm({ name: "", nickname: "", type: "bank", accountNo: "", openingBalance: "0", openingBalanceDate: new Date().toISOString().slice(0, 10) });
       await load();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "Could not add the bank account.");
@@ -147,12 +148,12 @@ export function BankCashAccountsPanel({ refreshKey = 0 }: { refreshKey?: number 
     <section id="bank-accounts" className="dash-panel space-y-3 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-sm font-extrabold text-[#0F172A]">Bank & Cash Accounts</h2>
+          <h2 className="text-sm font-extrabold text-[#0F172A]">Bank, Mobile & Cash Accounts</h2>
           <p className="text-xs text-[#64748B]">Balances used by Record Payment and Pay Vendor. Account numbers are masked.</p>
         </div>
         {canManage ? (
           <button type="button" className="gp-btn gp-btn-primary text-xs" onClick={() => { setFormError(""); setOpen(true); }}>
-            Add Bank Account
+            Add Payment Account
           </button>
         ) : null}
       </div>
@@ -211,9 +212,17 @@ export function BankCashAccountsPanel({ refreshKey = 0 }: { refreshKey?: number 
         </table>
       </div>
 
-      <Modal open={open} title="Add Bank Account" onClose={() => !saving && setOpen(false)} compact>
+      <Modal open={open} title="Add Payment Account" onClose={() => !saving && setOpen(false)} compact>
         <form onSubmit={createAccount} className="space-y-3">
-          <Field label="Bank name *"><input className="gp-input" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+          <Field label="Account type *">
+            <select className="gp-input" required value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}>
+              <option value="bank">Bank</option>
+              <option value="bkash">bKash</option>
+              <option value="nagad">Nagad</option>
+              <option value="rocket">Rocket</option>
+            </select>
+          </Field>
+          <Field label="Account name *"><input className="gp-input" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
           <Field label="Account label / nickname"><input className="gp-input" value={form.nickname} onChange={(e) => setForm({ ...form, nickname: e.target.value })} /></Field>
           <Field label="Account number *"><input className="gp-input" required value={form.accountNo} onChange={(e) => setForm({ ...form, accountNo: e.target.value })} /></Field>
           <Field label="Opening balance (BDT) *"><input type="number" min="0" step="0.01" required className="gp-input" value={form.openingBalance} onChange={(e) => setForm({ ...form, openingBalance: e.target.value })} /></Field>
@@ -221,7 +230,7 @@ export function BankCashAccountsPanel({ refreshKey = 0 }: { refreshKey?: number 
           {formError ? <p className="text-xs font-semibold text-rose-700">{formError}</p> : null}
           <div className="flex justify-end gap-2">
             <button type="button" className="gp-btn gp-btn-ghost" disabled={saving} onClick={() => setOpen(false)}>Cancel</button>
-            <button type="submit" className="gp-btn gp-btn-primary" disabled={saving}>{saving ? "Saving..." : "Add Bank Account"}</button>
+            <button type="submit" className="gp-btn gp-btn-primary" disabled={saving}>{saving ? "Saving..." : "Add Payment Account"}</button>
           </div>
         </form>
       </Modal>

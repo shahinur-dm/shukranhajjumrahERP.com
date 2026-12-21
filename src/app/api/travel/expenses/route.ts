@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { ensureTravelDefaults, nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
 import { roundMoney } from "@/lib/travel/money";
+import { normalizeTravelPaymentMethod } from "@/lib/travel/payment-methods";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { TravelExpense } from "@/models/travel";
 
@@ -51,7 +52,7 @@ export async function POST(req: NextRequest) {
     category: String(body.category || "Office & Admin").trim(),
     title,
     amount,
-    method: body.method === "bank" ? "bank" : "cash",
+    method: normalizeTravelPaymentMethod(body.method),
     referenceNo: String(body.referenceNo || "").trim(),
     expenseDate: body.expenseDate ? new Date(body.expenseDate) : new Date(),
     note: String(body.note || "").trim(),

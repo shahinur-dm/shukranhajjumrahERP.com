@@ -8,6 +8,14 @@ import {
   resolvePaymentAccount,
 } from "@/lib/travel/payment-accounts";
 import { getTravelAccountingConfig, postTravelJournal } from "@/lib/travel/accounting";
+import { normalizeTravelPaymentMethod } from "@/lib/travel/payment-methods";
+import {
+  applyShareAllocations,
+  assertShareTotalsMatchParent,
+  resolveShareAllocations,
+  type ShareAllocation,
+  type ShareLike,
+} from "@/lib/travel/passenger-shares";
 import { reverseCommissionAccrualsForInvoice } from "@/lib/travel/commission-service";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import {
@@ -50,8 +58,8 @@ export async function POST(req: NextRequest) {
   const amount = roundMoney(body.amount || 0);
   const refundType = body.refundType === "vendor_refund" ? "vendor_refund" : "customer_refund";
   if (amount <= 0) return NextResponse.json({ error: "invalid_amount" }, { status: 400 });
-  const method = body.method === "bank" ? "bank" : "cash";
-  if (method === "bank" && !String(body.bankAccountId || "").trim()) {
+  const method = normalizeTravelPaymentMethod(body.method);
+  if (method !== "cash" && !String(body.bankAccountId || "").trim()) {
     return NextResponse.json({ error: "bank_account_required" }, { status: 400 });
   }
   const config = await getTravelAccountingConfig();
@@ -79,6 +87,7 @@ export async function POST(req: NextRequest) {
       let invoiceNo = "";
       let billNo = "";
       let vendorId: unknown = undefined;
+      let refundShareAllocations: ShareAllocation[] = [];
 
       if (refundType === "customer_refund") {
         invoice = await TravelInvoice.findOne({ _id: String(body.invoiceId), isVoided: false }).session(txSession || null);
@@ -91,6 +100,29 @@ export async function POST(req: NextRequest) {
           tax: Number(invoice.tax || 0),
           paidAmount: roundMoney(Number(invoice.paidAmount || 0) - amount),
         });
+        const rawInvoiceShares = Array.isArray(invoice.passengerShares) ? invoice.passengerShares as unknown as Array<ShareLike & { toObject?: () => ShareLike }> : [];
+        const invoiceShares = rawInvoiceShares.map((share) => (typeof share.toObject === "function" ? share.toObject() : { ...share }));
+        if (invoiceShares.length) {
+          const resolvedRefund = resolveShareAllocations(invoiceShares, amount, "refund", body.passengerAllocations);
+          refundShareAllocations = resolvedRefund.allocations;
+          const updatedShares = applyShareAllocations(
+            invoiceShares.map((share) => ({ ...share })) as ShareLike[],
+            refundShareAllocations,
+            "refund",
+          );
+          assertShareTotalsMatchParent(
+            {
+              subtotal: nextCalc.subtotal,
+              discount: nextCalc.discount,
+              tax: nextCalc.tax,
+              totalAmount: nextCalc.totalAmount,
+              paidAmount: nextCalc.paidAmount,
+              outstandingAmount: nextCalc.outstandingAmount,
+            },
+            updatedShares,
+          );
+          invoice.passengerShares = updatedShares as never;
+        }
         invoice.paidAmount = nextCalc.paidAmount;
         invoice.outstandingAmount = nextCalc.outstandingAmount;
         invoice.paymentStatus = nextCalc.paymentStatus;
@@ -103,25 +135,40 @@ export async function POST(req: NextRequest) {
           session: txSession,
         });
         invoiceNo = String(invoice.invoiceNo || "");
-        await AgentLedgerEntry.create(
-          [
-            {
-              agentId: invoice.agentId || undefined,
-              clientType: invoice.clientType,
-              passengerId: invoice.passengerId,
-              invoiceId: invoice._id,
+        const refundLedgerEntries = refundShareAllocations.length
+          ? refundShareAllocations.map((allocation) => ({
+              agentId: invoice!.agentId || undefined,
+              clientType: invoice!.clientType,
+              passengerId: allocation.passengerId,
+              invoiceId: invoice!._id,
               entryType: "refund",
-              debit: amount,
+              debit: allocation.amount,
               credit: 0,
               referenceNo: refundNo,
-              note: `Payment refund: ${String(body.reason || "Customer refund")}`,
+              note: `Payment refund: ${String(body.reason || "Customer refund")} (${allocation.passengerName || "passenger share"})`,
               entryDate: refundDate,
-              idempotencyKey: `rfd-ledger-${refundNo}`,
+              idempotencyKey: `rfd-ledger-${refundNo}-${allocation.shareId}`,
               createdBy: session.id,
-            },
-          ],
-          txSession ? { session: txSession } : undefined,
-        );
+            }))
+          : [
+              {
+                agentId: invoice.agentId || undefined,
+                clientType: invoice.clientType,
+                passengerId: invoice.passengerId,
+                invoiceId: invoice._id,
+                entryType: "refund",
+                debit: amount,
+                credit: 0,
+                referenceNo: refundNo,
+                note: `Payment refund: ${String(body.reason || "Customer refund")}`,
+                entryDate: refundDate,
+                idempotencyKey: `rfd-ledger-${refundNo}`,
+                createdBy: session.id,
+              },
+            ];
+        if (refundLedgerEntries.length) {
+          await AgentLedgerEntry.create(refundLedgerEntries, txSession ? { session: txSession, ordered: true } : undefined);
+        }
       } else {
         vendorBill = await VendorBill.findOne({ _id: String(body.vendorBillId), isVoided: false }).session(txSession || null);
         if (!vendorBill) throw new Error("bill_not_found");
@@ -137,10 +184,10 @@ export async function POST(req: NextRequest) {
 
       const wallet = await resolvePaymentAccount({
         method,
-        bankAccountId: method === "bank" ? String(body.bankAccountId || "") : undefined,
+        bankAccountId: method !== "cash" ? String(body.bankAccountId || "") : undefined,
         session: txSession,
       });
-      const walletSnap = method === "bank" ? paymentAccountSnapshot(wallet) : null;
+      const walletSnap = method !== "cash" ? paymentAccountSnapshot(wallet) : null;
       const [created] = await TravelRefund.create(
         [
           {
@@ -153,6 +200,7 @@ export async function POST(req: NextRequest) {
             vendorId,
             amount,
             method,
+            ...(refundShareAllocations.length ? { passengerAllocations: refundShareAllocations } : {}),
             walletAccountId: wallet._id,
             bankAccountId: walletSnap?.bankAccountId,
             bankName: walletSnap?.bankName || "",

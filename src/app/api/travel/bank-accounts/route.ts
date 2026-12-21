@@ -35,6 +35,7 @@ export async function POST(req: NextRequest) {
     const account = await createBankAccount({
       name: String(body.name || ""),
       nickname: String(body.nickname || ""),
+      type: String(body.type || "bank"),
       accountNo: String(body.accountNo || ""),
       openingBalance: Number(body.openingBalance || 0),
       openingBalanceDate: String(body.openingBalanceDate || ""),

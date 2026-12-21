@@ -3,6 +3,8 @@ import { Account, AccountLedgerEntry } from "@/models";
 import { runInTransaction } from "@/lib/db";
 import { recordTravelAudit } from "@/lib/travel/defaults";
 import { roundMoney } from "@/lib/travel/money";
+import { normalizeTravelPaymentMethod, type TravelPaymentMethod } from "@/lib/travel/payment-methods";
+import { assertAccountingPeriodOpen } from "@/lib/travel/period-lock";
 
 export const BUSINESS_KEY = "shukran";
 const SCOPE_FILTER = { $in: [null, undefined, BUSINESS_KEY] };
@@ -13,6 +15,7 @@ export type PaymentAccountView = {
   label: string;
   accountNoMasked: string;
   balance: number;
+  type: string;
 };
 
 export type ManagedAccountView = {
@@ -26,6 +29,7 @@ export type ManagedAccountView = {
   isSystem: boolean;
   openingBalance: number;
   openingBalanceDate: string | null;
+  type: string;
 };
 
 export type AccountLedgerLine = {
@@ -72,11 +76,15 @@ type LedgerEntryDoc = {
     | "travel_vendor_payment"
     | "travel_agent_receipt"
     | "travel_commission_payout"
+    | "travel_refund"
+    | "travel_payroll_payment"
+    | "travel_office_expense"
+    | "travel_commission_recovery"
     | "payment_reversal";
   sourceId: unknown;
   sourceNo?: string;
   transactionRef?: string;
-  referenceType: "opening" | "invoice" | "vendor_bill" | "receipt" | "payout" | "refund";
+  referenceType: "opening" | "invoice" | "vendor_bill" | "receipt" | "payout" | "payroll" | "expense" | "refund";
   referenceId?: unknown;
   referenceNo?: string;
   note?: string;
@@ -85,6 +93,8 @@ type LedgerEntryDoc = {
 };
 
 const PAYMENT_ERROR_MESSAGES: Record<string, string> = {
+  accountNoRequired: "Enter a valid account number (at least 4 characters).",
+  invalid_account_type: "Select a valid account type (bank, bKash, Nagad or Rocket).",
   invalid_amount: "Enter an amount greater than zero.",
   invalid_opening_balance: "Opening balance must be a valid non-negative number.",
   invalid_opening_date: "Enter a valid effective date for the opening balance.",
@@ -199,6 +209,7 @@ export function toPaymentAccountView(account: AccountDoc): PaymentAccountView {
     label: isCash ? "Cash in Hand" : paymentAccountLabel(name, accountNo, account.nickname),
     accountNoMasked: isCash ? "CASH" : accountNo ? maskAccountNo(accountNo) : "",
     balance: roundMoney(account.balance || 0),
+    type: String(account.type || (isCash ? "cash" : "bank")),
   };
 }
 
@@ -220,6 +231,7 @@ export function toManagedAccountView(account: AccountDoc, computedBalance?: numb
     isSystem,
     openingBalance: roundMoney(account.openingBalance ?? 0),
     openingBalanceDate: effectiveDate,
+    type: String(account.type || (isSystem ? "cash" : "bank")),
   };
 }
 
@@ -433,11 +445,11 @@ async function computeLedgerTotalsByAccountIds(accountIds: unknown[]): Promise<M
 export async function listPaymentAccounts() {
   const cashAccount = await ensureCashInHandAccount();
   const bankRows = (await Account.find({
-    type: "bank",
+    type: { $in: ["bank", "bkash", "nagad", "rocket"] },
     isActive: { $ne: false },
     businessKey: SCOPE_FILTER,
   })
-    .sort({ name: 1 })
+    .sort({ type: 1, name: 1 })
     .lean()) as AccountDoc[];
 
   for (const b of bankRows) {
@@ -464,10 +476,10 @@ export async function listPaymentAccounts() {
 export async function listBankCashAccounts() {
   const cashAccount = await ensureCashInHandAccount();
   const bankRows = (await Account.find({
-    type: "bank",
+    type: { $in: ["bank", "bkash", "nagad", "rocket"] },
     businessKey: SCOPE_FILTER,
   })
-    .sort({ isActive: -1, name: 1, createdAt: 1 })
+    .sort({ isActive: -1, type: 1, name: 1, createdAt: 1 })
     .lean()) as AccountDoc[];
 
   for (const b of bankRows) {
@@ -486,6 +498,7 @@ export async function listBankCashAccounts() {
 export async function createBankAccount(input: {
   name: string;
   nickname?: string;
+  type?: string;
   accountNo: string;
   openingBalance: number;
   openingBalanceDate: string;
@@ -494,6 +507,10 @@ export async function createBankAccount(input: {
 }) {
   const name = String(input.name || "").trim().slice(0, 120);
   if (!name) throw new Error("bank_name_required");
+  const accountType = ["bank", "bkash", "nagad", "rocket"].includes(String(input.type || "bank"))
+    ? String(input.type || "bank")
+    : "invalid";
+  if (accountType === "invalid") throw new Error("invalid_account_type");
   const nickname = String(input.nickname || "").trim().slice(0, 80);
   const accountNo = String(input.accountNo || "").trim().slice(0, 60);
   if (accountNo.replace(/\s+/g, "").length < 4) throw new Error("account_number_required");
@@ -506,7 +523,7 @@ export async function createBankAccount(input: {
   return runInTransaction(async (session?: ClientSession) => {
     const normDigits = accountNo.replace(/\s+/g, "").toLowerCase();
     const existingBanks = (await Account.find({
-      type: "bank",
+      type: accountType,
       isActive: { $ne: false },
       businessKey: SCOPE_FILTER,
     })
@@ -522,7 +539,7 @@ export async function createBankAccount(input: {
         {
           name,
           nickname,
-          type: "bank",
+          type: accountType,
           accountNo,
           openingBalance,
           openingBalanceDate: openingDate,
@@ -569,8 +586,8 @@ export async function createBankAccount(input: {
       entityType: "Account",
       entityId: String(created._id),
       action: "create",
-      summary: `Added bank account ${name} (${maskAccountNo(accountNo)}) with opening balance ${openingBalance} BDT`,
-      meta: { name, nickname, accountNoMasked: maskAccountNo(accountNo), openingBalance, openingBalanceDate: openingDate.toISOString() },
+      summary: `Added ${accountType === "bank" ? "bank" : accountType} account ${name} (${maskAccountNo(accountNo)}) with opening balance ${openingBalance} BDT`,
+      meta: { name, nickname, type: accountType, accountNoMasked: maskAccountNo(accountNo), openingBalance, openingBalanceDate: openingDate.toISOString() },
       actorId: input.actorId,
       actorName: input.actorName,
       session,
@@ -596,7 +613,7 @@ export async function setOpeningBalance(input: {
   return runInTransaction(async (session?: ClientSession) => {
     const account = await Account.findOne({
       _id: input.accountId,
-      type: { $in: ["bank", "cash"] },
+      type: { $in: ["bank", "cash", "bkash", "nagad", "rocket"] },
       businessKey: SCOPE_FILTER,
     }).session(session || null);
     if (!account) throw new Error("account_not_found");
@@ -738,17 +755,18 @@ export async function accountLedger(accountId: string) {
 }
 
 export async function resolvePaymentAccount(input: {
-  method: "cash" | "bank";
+  method: TravelPaymentMethod | string;
   bankAccountId?: string;
   session?: ClientSession;
 }) {
-  if (input.method === "bank") {
+  const method = normalizeTravelPaymentMethod(input.method);
+  if (method !== "cash") {
     const id = String(input.bankAccountId || "").trim();
     if (!id) throw new Error("bank_account_required");
     if (!mongoose.isValidObjectId(id)) throw new Error("bank_account_invalid");
     const account = (await Account.findOne({
       _id: id,
-      type: "bank",
+      type: method,
       isActive: { $ne: false },
       businessKey: SCOPE_FILTER,
     })
@@ -771,10 +789,13 @@ export async function postAccountMovement(input: {
     | "travel_agent_receipt"
     | "travel_commission_payout"
     | "travel_refund"
+    | "travel_payroll_payment"
+    | "travel_office_expense"
+    | "travel_commission_recovery"
     | "payment_reversal";
   sourceId: unknown;
   sourceNo: string;
-  referenceType: "invoice" | "vendor_bill" | "receipt" | "payout" | "refund";
+  referenceType: "invoice" | "vendor_bill" | "receipt" | "payout" | "payroll" | "expense" | "refund";
   referenceId: unknown;
   referenceNo: string;
   transactionRef?: string;
@@ -794,6 +815,8 @@ export async function postAccountMovement(input: {
     ],
   }).session(input.session || null);
   if (existing) return existing;
+
+  await assertAccountingPeriodOpen(input.entryDate || new Date(), input.session);
 
   const accountDoc = (await Account.findOne({
     _id: input.account._id,

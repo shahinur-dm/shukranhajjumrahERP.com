@@ -5,6 +5,15 @@ import { acquireOperationLock, releaseOperationLock } from "@/lib/travel/operati
 import { ActiveMembershipError, findActiveUmrahMemberships } from "@/lib/travel/umrah-membership";
 import { calcBillStatus, calcInvoiceAmounts, roundMoney } from "@/lib/travel/money";
 import { paymentAccountSnapshot, postAccountMovement, resolvePaymentAccount } from "@/lib/travel/payment-accounts";
+import { normalizeTravelPaymentMethod, type TravelPaymentMethod } from "@/lib/travel/payment-methods";
+import {
+  applyShareAllocations,
+  assertShareTotalsMatchParent,
+  resolveShareAllocations,
+  type RequestedShareAllocation,
+  type ShareAllocation,
+  type ShareLike,
+} from "@/lib/travel/passenger-shares";
 import { getTravelAccountingConfig, postTravelJournal } from "@/lib/travel/accounting";
 import {
   AgentLedgerEntry,
@@ -20,9 +29,28 @@ import {
   WorkPurpose,
 } from "@/models/travel";
 
+export type PassengerShareInput = {
+  passengerId: string;
+  packageRate?: number;
+  items?: Array<{
+    description?: string;
+    serviceType?: string;
+    quantity?: number;
+    unitPrice?: number;
+    amount?: number;
+    discount?: number;
+  }>;
+  subtotal?: number;
+  discount?: number;
+  tax?: number;
+  note?: string;
+};
+
 export type CreateInvoiceInput = {
   purposeId: string;
   passengerId: string;
+  /** When provided, the invoice is a consolidated multi-passenger invoice. */
+  passengerShares?: PassengerShareInput[];
   clientType?: "agent" | "direct" | "walk_in";
   agentId?: string;
   umrahGroupId?: string;
@@ -40,7 +68,7 @@ export type CreateInvoiceInput = {
   idempotencyKey?: string;
   initialPayment?: {
     amount: number;
-    method: "cash" | "bank";
+    method: TravelPaymentMethod;
     bankAccountId?: string;
     bankName?: string;
     bankAccount?: string;
@@ -48,6 +76,7 @@ export type CreateInvoiceInput = {
     paymentDate?: string;
     note?: string;
     payerAgentId?: string;
+    passengerAllocations?: RequestedShareAllocation[];
   };
   /** Historical Sales payments carried into the invoice as already settled; no cash/bank movement is posted. */
   carriedSalesPayments?: Array<{
@@ -92,6 +121,24 @@ async function resolvePayerAgentId(raw: unknown): Promise<string | undefined> {
   return String(agent._id);
 }
 
+function normalizeShareItems(rawItems: PassengerShareInput["items"]) {
+  return (rawItems || [])
+    .map((item) => {
+      const quantity = Number.isFinite(Number(item.quantity)) ? Number(item.quantity) : 1;
+      const unitPrice = roundMoney(Number(item.unitPrice || 0));
+      const amount = roundMoney(item.amount !== undefined ? Number(item.amount || 0) : quantity * unitPrice);
+      return {
+        description: String(item.description || "").trim(),
+        serviceType: String(item.serviceType || "").trim(),
+        quantity,
+        unitPrice,
+        amount,
+        discount: roundMoney(Number(item.discount || 0)),
+      };
+    })
+    .filter((item) => item.amount > 0 || item.description);
+}
+
 export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
   if (input.idempotencyKey) {
     const existing = await TravelInvoice.findOne({ idempotencyKey: input.idempotencyKey }).lean();
@@ -112,6 +159,7 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
   const passenger = await Passenger.findOne({ _id: input.passengerId, isDeleted: false }).lean() as {
     _id: mongoose.Types.ObjectId;
     fullName: string;
+    paxCode?: string;
     clientType?: "agent" | "direct" | "walk_in";
     agentId?: mongoose.Types.ObjectId;
   } | null;
@@ -146,15 +194,124 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
     if (!config?.accounts?.salesPaymentClearing) throw new Error("sales_payment_clearing_mapping_required");
     if (!String(input.historicalPaymentApprovalReference || "").trim()) throw new Error("historical_payment_approval_required");
   }
+  const accountingConfig = await getTravelAccountingConfig();
+  const recognitionMode: "invoice_issue" | "completion" =
+    accountingConfig?.recognition?.mode === "completion" && accountingConfig.recognition.approvedAt
+      ? "completion"
+      : "invoice_issue";
+
+  // Multi-passenger invoice shares. When shares exist, every parent total is derived from
+  // the sum of shares so the consolidated invoice can never drift from passenger balances.
+  const shareDocs: Array<Record<string, unknown>> = [];
+  let initialShareAllocations: ShareAllocation[] = [];
+  if (Array.isArray(input.passengerShares) && input.passengerShares.length > 0) {
+    if (carriedTotal > 0) throw new Error("carried_payment_not_supported_for_shared_invoice");
+    const shareInputs = input.passengerShares;
+    const requestedPassengerIds = shareInputs.map((share) => String(share.passengerId || "").trim());
+    if (requestedPassengerIds.some((id) => !mongoose.isValidObjectId(id))) throw new Error("passenger_not_found");
+    if (new Set(requestedPassengerIds).size !== requestedPassengerIds.length) throw new Error("duplicate_passenger_share");
+    if (requestedPassengerIds[0] !== String(input.passengerId)) {
+      throw new Error("primary_passenger_must_be_first_share");
+    }
+    const paxRows = await Passenger.find({
+      _id: { $in: requestedPassengerIds },
+      isDeleted: false,
+    })
+      .select("fullName paxCode")
+      .lean() as Array<{ _id: mongoose.Types.ObjectId; fullName?: string; paxCode?: string }>;
+    if (paxRows.length !== requestedPassengerIds.length) throw new Error("passenger_not_found");
+    const paxMap = new Map(paxRows.map((row) => [String(row._id), row]));
+
+    for (let index = 0; index < shareInputs.length; index += 1) {
+      const share = shareInputs[index];
+      const pax = paxMap.get(requestedPassengerIds[index]);
+      if (!pax) throw new Error("passenger_not_found");
+      const items = normalizeShareItems(share.items);
+      const itemSubtotal = roundMoney(items.reduce((sum, item) => sum + item.amount, 0));
+      const itemDiscount = roundMoney(items.reduce((sum, item) => sum + item.discount, 0));
+      const explicitSubtotal = share.subtotal !== undefined && share.subtotal !== null ? roundMoney(Number(share.subtotal || 0)) : null;
+      let subtotal = explicitSubtotal ?? (items.length ? itemSubtotal : roundMoney(Number(share.packageRate || 0)));
+      if (explicitSubtotal === null && items.length === 0 && !Number(share.packageRate || 0)) {
+        throw new Error("share_subtotal_required");
+      }
+      const discount = share.discount !== undefined && share.discount !== null ? roundMoney(Number(share.discount || 0)) : itemDiscount;
+      const tax = roundMoney(Number(share.tax || 0));
+      if (!Number.isFinite(subtotal) || subtotal < 0 || discount < 0 || tax < 0) throw new Error("invalid_share_amount");
+      subtotal = roundMoney(subtotal);
+      const shareCalc = calcInvoiceAmounts({ subtotal, discount, tax, paidAmount: 0 });
+      shareDocs.push({
+        _id: new mongoose.Types.ObjectId(),
+        passengerId: pax._id,
+        passengerName: String(pax.fullName || ""),
+        paxCode: String(pax.paxCode || ""),
+        packageRate: roundMoney(Number(share.packageRate || subtotal)),
+        items,
+        subtotal: shareCalc.subtotal,
+        discount: shareCalc.discount,
+        tax: shareCalc.tax,
+        totalAmount: shareCalc.totalAmount,
+        paidAmount: 0,
+        outstandingAmount: shareCalc.totalAmount,
+        paymentStatus: "unpaid",
+        note: String(share.note || ""),
+        sortOrder: index,
+      });
+    }
+
+    if (initialPaid > 0) {
+      const resolvedInitial = resolveShareAllocations(
+        shareDocs as unknown as ShareLike[],
+        initialPaid,
+        "payment",
+        input.initialPayment?.passengerAllocations,
+      );
+      applyShareAllocations(shareDocs as unknown as ShareLike[], resolvedInitial.allocations, "payment");
+      initialShareAllocations = resolvedInitial.allocations;
+    }
+  }
+
+  const derivedSubtotal = shareDocs.length
+    ? roundMoney(shareDocs.reduce((sum, share) => sum + Number(share.subtotal || 0), 0))
+    : input.subtotal;
+  const derivedDiscount = shareDocs.length
+    ? roundMoney(shareDocs.reduce((sum, share) => sum + Number(share.discount || 0), 0))
+    : input.discount;
+  const derivedTax = shareDocs.length
+    ? roundMoney(shareDocs.reduce((sum, share) => sum + Number(share.tax || 0), 0))
+    : input.tax;
+  if (shareDocs.length) {
+    if (Number(input.subtotal || 0) > 0 && Math.abs(roundMoney(Number(input.subtotal)) - derivedSubtotal) > 0.01) {
+      throw new Error("invoice_total_mismatch");
+    }
+    if (Number(input.discount || 0) > 0 && Math.abs(roundMoney(Number(input.discount)) - roundMoney(Number(derivedDiscount || 0))) > 0.01) {
+      throw new Error("invoice_total_mismatch");
+    }
+    if (Number(input.tax || 0) > 0 && Math.abs(roundMoney(Number(input.tax)) - roundMoney(Number(derivedTax || 0))) > 0.01) {
+      throw new Error("invoice_total_mismatch");
+    }
+  }
   const calc = calcInvoiceAmounts({
-    subtotal: input.subtotal,
-    discount: input.discount,
-    tax: input.tax,
+    subtotal: derivedSubtotal,
+    discount: derivedDiscount,
+    tax: derivedTax,
     paidAmount: roundMoney(initialPaid + carriedTotal),
   });
 
   if (roundMoney(initialPaid + carriedTotal) > calc.totalAmount) {
     throw new Error("payment_exceeds_total");
+  }
+  if (shareDocs.length) {
+    assertShareTotalsMatchParent(
+      {
+        subtotal: calc.subtotal,
+        discount: calc.discount,
+        tax: calc.tax,
+        totalAmount: calc.totalAmount,
+        paidAmount: calc.paidAmount,
+        outstandingAmount: calc.outstandingAmount,
+      },
+      shareDocs as unknown as ShareLike[],
+    );
   }
   const initialPayerAgentId = await resolvePayerAgentId(input.initialPayment?.payerAgentId);
 
@@ -186,6 +343,7 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
           hajjRegistrationId: input.hajjRegistrationId || undefined,
           salesOrderId: input.salesOrderId || undefined,
           serviceDetails: details,
+          ...(shareDocs.length ? { passengerShares: shareDocs } : {}),
           subtotal: calc.subtotal,
           discount: calc.discount,
           tax: calc.tax,
@@ -193,6 +351,8 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
           paidAmount: calc.paidAmount,
           outstandingAmount: calc.outstandingAmount,
           paymentStatus: calc.paymentStatus,
+          revenueRecognitionMode: recognitionMode,
+          deferredRevenueAmount: recognitionMode === "completion" ? roundMoney(calc.subtotal - calc.discount) : 0,
           invoiceDate,
           dueDate,
           notes: input.notes || "",
@@ -204,25 +364,47 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
     );
 
     if (calc.totalAmount > 0) {
-      await AgentLedgerEntry.create(
-        [
-          {
+      if (shareDocs.length) {
+        const billEntries = shareDocs
+          .filter((share) => Number(share.totalAmount || 0) > 0)
+          .map((share) => ({
             agentId: resolvedAgentId || undefined,
             clientType,
-            passengerId: passenger._id,
+            passengerId: share.passengerId,
             invoiceId: created._id,
             entryType: "bill",
-            debit: calc.totalAmount,
+            debit: roundMoney(Number(share.totalAmount || 0)),
             credit: 0,
             referenceNo: invoiceNo,
-            note: `${purpose.name} invoice for ${passenger.fullName}`,
+            note: `${purpose.name} invoice share for ${String(share.passengerName || passenger.fullName)}`,
             entryDate: invoiceDate,
-            idempotencyKey: `bill-${created._id}`,
+            idempotencyKey: `bill-${String(created._id)}-${String(share._id)}`,
             createdBy: input.actorId,
-          },
-        ],
-        session ? { session } : undefined,
-      );
+          }));
+        if (billEntries.length) {
+          await AgentLedgerEntry.create(billEntries, session ? { session, ordered: true } : undefined);
+        }
+      } else {
+        await AgentLedgerEntry.create(
+          [
+            {
+              agentId: resolvedAgentId || undefined,
+              clientType,
+              passengerId: passenger._id,
+              invoiceId: created._id,
+              entryType: "bill",
+              debit: calc.totalAmount,
+              credit: 0,
+              referenceNo: invoiceNo,
+              note: `${purpose.name} invoice for ${passenger.fullName}`,
+              entryDate: invoiceDate,
+              idempotencyKey: `bill-${created._id}`,
+              createdBy: input.actorId,
+            },
+          ],
+          session ? { session } : undefined,
+        );
+      }
     }
 
     await postTravelJournal({
@@ -233,12 +415,18 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
       sourceNo: invoiceNo,
       entryDate: invoiceDate,
       memo: `Invoice ${invoiceNo} — ${purpose.name}`,
-      lines: [
-        { role: "receivable", debit: calc.totalAmount, memo: `Invoice due ${invoiceNo}` },
-        { role: purpose.code === "air_ticket" ? "ticketRevenue" : "revenue", credit: calc.subtotal, memo: `${purpose.name} revenue` },
-        ...(calc.discount > 0 ? [{ role: "discount" as const, debit: calc.discount, memo: "Invoice discount" }] : []),
-        ...(calc.tax > 0 ? [{ role: "taxPayable" as const, credit: calc.tax, memo: "Invoice tax" }] : []),
-      ],
+      lines: recognitionMode === "completion"
+        ? [
+            { role: "receivable", debit: calc.totalAmount, memo: `Invoice due ${invoiceNo}` },
+            { role: "deferredRevenue", credit: roundMoney(calc.subtotal - calc.discount), memo: `Deferred revenue ${invoiceNo}` },
+            ...(calc.tax > 0 ? [{ role: "taxPayable" as const, credit: calc.tax, memo: "Invoice tax" }] : []),
+          ]
+        : [
+            { role: "receivable", debit: calc.totalAmount, memo: `Invoice due ${invoiceNo}` },
+            { role: purpose.code === "air_ticket" ? "ticketRevenue" : "revenue", credit: calc.subtotal, memo: `${purpose.name} revenue` },
+            ...(calc.discount > 0 ? [{ role: "discount" as const, debit: calc.discount, memo: "Invoice discount" }] : []),
+            ...(calc.tax > 0 ? [{ role: "taxPayable" as const, credit: calc.tax, memo: "Invoice tax" }] : []),
+          ],
       meta: {
         invoiceNo,
         purposeCode: purpose.code,
@@ -264,13 +452,13 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
       const payDate = input.initialPayment.paymentDate
         ? new Date(input.initialPayment.paymentDate)
         : invoiceDate;
-      const payMethod = input.initialPayment.method || "cash";
+      const payMethod = normalizeTravelPaymentMethod(input.initialPayment.method);
       const wallet = await resolvePaymentAccount({
         method: payMethod,
         bankAccountId: input.initialPayment.bankAccountId,
         session,
       });
-      const walletSnap = payMethod === "bank" ? paymentAccountSnapshot(wallet) : null;
+      const walletSnap = payMethod !== "cash" ? paymentAccountSnapshot(wallet) : null;
       const [payDoc] = await TravelPayment.create(
         [
           {
@@ -282,6 +470,12 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
             payerAgentId: initialPayerAgentId,
             amount: initialPaid,
             method: payMethod,
+            ...(initialShareAllocations.length
+              ? {
+                  passengerAllocations: initialShareAllocations,
+                  passengerAllocationPolicy: input.initialPayment?.passengerAllocations?.length ? "manual" : "auto_share_order",
+                }
+              : {}),
             bankAccountId: walletSnap?.bankAccountId,
             bankName: walletSnap?.bankName || "",
             bankAccount: walletSnap?.bankAccount || "",
@@ -297,7 +491,7 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
       await postAccountMovement({
         account: wallet,
         direction: "in",
-        amount: calc.paidAmount,
+        amount: initialPaid,
         sourceType: "travel_invoice_payment",
         sourceId: payDoc._id,
         sourceNo: receiptNo,
@@ -312,26 +506,42 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
         session,
       });
 
-      await AgentLedgerEntry.create(
-        [
-          {
+      const initialLedgerEntries = initialShareAllocations.length
+        ? initialShareAllocations.map((allocation) => ({
             agentId: resolvedAgentId || undefined,
             clientType,
-            passengerId: passenger._id,
+            passengerId: allocation.passengerId,
             invoiceId: created._id,
             paymentId: payDoc._id,
             entryType: "payment",
             debit: 0,
-            credit: initialPaid,
+            credit: allocation.amount,
             referenceNo: receiptNo,
-            note: `Payment via ${payDoc.method}`,
+            note: `Payment via ${payDoc.method} (${allocation.passengerName || "passenger share"})`,
             entryDate: payDate,
-            idempotencyKey: `pay-ledger-${payDoc._id}`,
+            idempotencyKey: `pay-ledger-${String(payDoc._id)}-${allocation.shareId}`,
             createdBy: input.actorId,
-          },
-        ],
-        session ? { session } : undefined,
-      );
+          }))
+        : [
+            {
+              agentId: resolvedAgentId || undefined,
+              clientType,
+              passengerId: passenger._id,
+              invoiceId: created._id,
+              paymentId: payDoc._id,
+              entryType: "payment",
+              debit: 0,
+              credit: initialPaid,
+              referenceNo: receiptNo,
+              note: `Payment via ${payDoc.method}`,
+              entryDate: payDate,
+              idempotencyKey: `pay-ledger-${String(payDoc._id)}`,
+              createdBy: input.actorId,
+            },
+          ];
+      if (initialLedgerEntries.length) {
+        await AgentLedgerEntry.create(initialLedgerEntries, session ? { session, ordered: true } : undefined);
+      }
 
       await postTravelJournal({
         postingKey: `payment:${String(payDoc._id)}:receipt`,
@@ -496,7 +706,7 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
 export async function recordTravelPaymentAtomic(input: {
   invoiceId: string;
   amount: number;
-  method: "cash" | "bank";
+  method: TravelPaymentMethod;
   bankAccountId?: string;
   bankName?: string;
   bankAccount?: string;
@@ -504,6 +714,7 @@ export async function recordTravelPaymentAtomic(input: {
   paymentDate?: string;
   note?: string;
   payerAgentId?: string;
+  passengerAllocations?: RequestedShareAllocation[];
   idempotencyKey?: string;
   actorId: string;
   actorName: string;
@@ -533,15 +744,43 @@ export async function recordTravelPaymentAtomic(input: {
         tax: number;
         paidAmount: number;
         outstandingAmount: number;
+        passengerShares?: ShareLike[];
       } | null;
       if (!existingInv) throw new Error("invoice_not_found");
 
+      const existingShares = Array.isArray(existingInv.passengerShares) ? existingInv.passengerShares : [];
+      let shareAllocations: ShareAllocation[] = [];
+      let sharePolicy: "invoice_single" | "manual" | "auto_share_order" = "invoice_single";
+      let updatedShares: ShareLike[] = existingShares;
+      if (existingShares.length) {
+        const resolvedShares = resolveShareAllocations(existingShares, amount, "payment", input.passengerAllocations);
+        shareAllocations = resolvedShares.allocations;
+        sharePolicy = resolvedShares.policy;
+        updatedShares = applyShareAllocations(
+          existingShares.map((share) => ({ ...share })) as ShareLike[],
+          shareAllocations,
+          "payment",
+        );
+      }
       const nextCalc = calcInvoiceAmounts({
         subtotal: existingInv.subtotal,
         discount: existingInv.discount,
         tax: existingInv.tax,
         paidAmount: roundMoney(existingInv.paidAmount) + amount,
       });
+      if (existingShares.length) {
+        assertShareTotalsMatchParent(
+          {
+            subtotal: nextCalc.subtotal,
+            discount: nextCalc.discount,
+            tax: nextCalc.tax,
+            totalAmount: nextCalc.totalAmount,
+            paidAmount: nextCalc.paidAmount,
+            outstandingAmount: nextCalc.outstandingAmount,
+          },
+          updatedShares,
+        );
+      }
 
       // Atomic outstanding check & update prevents over-collection under concurrent submissions
       const invoice = await TravelInvoice.findOneAndUpdate(
@@ -555,6 +794,7 @@ export async function recordTravelPaymentAtomic(input: {
             paidAmount: nextCalc.paidAmount,
             outstandingAmount: nextCalc.outstandingAmount,
             paymentStatus: nextCalc.paymentStatus,
+            ...(existingShares.length ? { passengerShares: updatedShares } : {}),
           },
         },
         { new: true, session },
@@ -568,7 +808,7 @@ export async function recordTravelPaymentAtomic(input: {
       });
       const receiptNo = await nextTravelCode("travel_receipt_no", "SHU-RCP", session);
       const payDate = input.paymentDate ? new Date(input.paymentDate) : new Date();
-      const walletSnap = input.method === "bank" ? paymentAccountSnapshot(wallet) : null;
+      const walletSnap = input.method !== "cash" ? paymentAccountSnapshot(wallet) : null;
 
       const [payment] = await TravelPayment.create(
         [
@@ -581,6 +821,12 @@ export async function recordTravelPaymentAtomic(input: {
             payerAgentId,
             amount,
             method: input.method,
+            ...(shareAllocations.length
+              ? {
+                  passengerAllocations: shareAllocations,
+                  passengerAllocationPolicy: sharePolicy,
+                }
+              : {}),
             bankAccountId: walletSnap?.bankAccountId,
             bankName: walletSnap?.bankName || "",
             bankAccount: walletSnap?.bankAccount || "",
@@ -612,26 +858,42 @@ export async function recordTravelPaymentAtomic(input: {
         session,
       });
 
-      await AgentLedgerEntry.create(
-        [
-          {
+      const singlePaymentLedgerEntries = shareAllocations.length
+        ? shareAllocations.map((allocation) => ({
             agentId: invoice.agentId || undefined,
             clientType: invoice.clientType,
-            passengerId: invoice.passengerId,
+            passengerId: allocation.passengerId,
             invoiceId: invoice._id,
             paymentId: payment._id,
             entryType: "payment",
             debit: 0,
-            credit: amount,
+            credit: allocation.amount,
             referenceNo: receiptNo,
-            note: input.note || `Payment via ${input.method}`,
+            note: input.note || `Payment via ${input.method} (${allocation.passengerName || "passenger share"})`,
             entryDate: payDate,
-            idempotencyKey: `pay-ledger-${payment._id}`,
+            idempotencyKey: `pay-ledger-${String(payment._id)}-${allocation.shareId}`,
             createdBy: input.actorId,
-          },
-        ],
-        session ? { session } : undefined,
-      );
+          }))
+        : [
+            {
+              agentId: invoice.agentId || undefined,
+              clientType: invoice.clientType,
+              passengerId: invoice.passengerId,
+              invoiceId: invoice._id,
+              paymentId: payment._id,
+              entryType: "payment",
+              debit: 0,
+              credit: amount,
+              referenceNo: receiptNo,
+              note: input.note || `Payment via ${input.method}`,
+              entryDate: payDate,
+              idempotencyKey: `pay-ledger-${String(payment._id)}`,
+              createdBy: input.actorId,
+            },
+          ];
+      if (singlePaymentLedgerEntries.length) {
+        await AgentLedgerEntry.create(singlePaymentLedgerEntries, session ? { session, ordered: true } : undefined);
+      }
 
       await postTravelJournal({
         postingKey: `payment:${String(payment._id)}:receipt`,
@@ -723,7 +985,7 @@ export async function applyPaymentToHajjInstallments(
 }
 
 export type PaymentLineInput = {
-  method: "cash" | "bank";
+  method: TravelPaymentMethod;
   amount: number;
   bankAccountId?: string;
   transactionRef?: string;
@@ -748,6 +1010,7 @@ export async function recordTravelPaymentOperationAtomic(input: {
   paymentDate?: string;
   note?: string;
   payerAgentId?: string;
+  passengerAllocations?: RequestedShareAllocation[];
   idempotencyKey?: string;
   actorId: string;
   actorName: string;
@@ -759,7 +1022,7 @@ export async function recordTravelPaymentOperationAtomic(input: {
 
   const lines = (input.payments || [])
     .map((line) => ({
-      method: line.method === "bank" ? ("bank" as const) : ("cash" as const),
+      method: normalizeTravelPaymentMethod(line.method),
       amount: roundMoney(line.amount),
       bankAccountId: line.bankAccountId ? String(line.bankAccountId) : "",
       transactionRef: String(line.transactionRef || "").trim(),
@@ -767,7 +1030,7 @@ export async function recordTravelPaymentOperationAtomic(input: {
     .filter((line) => line.amount > 0);
   for (const line of lines) {
     if (!Number.isFinite(line.amount) || line.amount <= 0) throw new Error("invalid_amount");
-    if (line.method === "bank" && !line.bankAccountId) throw new Error("bank_account_required");
+    if (line.method !== "cash" && !line.bankAccountId) throw new Error("bank_account_required");
   }
   const paymentsTotal = roundMoney(lines.reduce((sum, line) => sum + line.amount, 0));
 
@@ -799,6 +1062,7 @@ export async function recordTravelPaymentOperationAtomic(input: {
         tax: number;
         paidAmount: number;
         outstandingAmount: number;
+        passengerShares?: ShareLike[];
       } | null;
       if (!existingInv) throw new Error("invoice_not_found");
 
@@ -822,12 +1086,42 @@ export async function recordTravelPaymentOperationAtomic(input: {
         throw new Error("payment_required");
       }
 
+      const existingShares = Array.isArray(existingInv.passengerShares) ? existingInv.passengerShares : [];
+      let updatedShares: ShareLike[] = existingShares;
+      let shareAllocations: ShareAllocation[] = [];
+      let shareAllocationPolicy: "invoice_single" | "manual" | "auto_share_order" = "invoice_single";
+      if (existingShares.length) {
+        if (discountAmount > 0) throw new Error("shared_invoice_discount_not_supported");
+        const resolvedShares = resolveShareAllocations(existingShares, paymentsTotal, "payment", input.passengerAllocations);
+        shareAllocations = resolvedShares.allocations;
+        shareAllocationPolicy = resolvedShares.policy;
+        updatedShares = applyShareAllocations(
+          existingShares.map((share) => ({ ...share })) as ShareLike[],
+          shareAllocations,
+          "payment",
+        );
+      }
+
       const nextCalc = calcInvoiceAmounts({
         subtotal: existingInv.subtotal,
         discount: roundMoney(Number(existingInv.discount || 0) + discountAmount),
         tax: existingInv.tax,
         paidAmount: roundMoney(Number(existingInv.paidAmount || 0) + paymentsTotal),
       });
+
+      if (existingShares.length) {
+        assertShareTotalsMatchParent(
+          {
+            subtotal: nextCalc.subtotal,
+            discount: nextCalc.discount,
+            tax: nextCalc.tax,
+            totalAmount: nextCalc.totalAmount,
+            paidAmount: nextCalc.paidAmount,
+            outstandingAmount: nextCalc.outstandingAmount,
+          },
+          updatedShares,
+        );
+      }
 
       const discountEntry = discountReq
         ? {
@@ -854,6 +1148,7 @@ export async function recordTravelPaymentOperationAtomic(input: {
             paidAmount: nextCalc.paidAmount,
             outstandingAmount: nextCalc.outstandingAmount,
             paymentStatus: nextCalc.paymentStatus,
+            ...(existingShares.length ? { passengerShares: updatedShares } : {}),
           },
           ...(discountEntry ? { $push: { discountHistory: discountEntry } } : {}),
         },
@@ -874,7 +1169,7 @@ export async function recordTravelPaymentOperationAtomic(input: {
 
       if (paymentsTotal > 0) {
         const resolved: Array<{
-          method: "cash" | "bank";
+          method: TravelPaymentMethod;
           amount: number;
           bankAccountId: string;
           transactionRef: string;
@@ -883,7 +1178,7 @@ export async function recordTravelPaymentOperationAtomic(input: {
         for (const line of lines) {
           const wallet = await resolvePaymentAccount({
             method: line.method,
-            bankAccountId: line.method === "bank" ? line.bankAccountId : undefined,
+            bankAccountId: line.method !== "cash" ? line.bankAccountId : undefined,
             session,
           });
           resolved.push({ ...line, wallet });
@@ -893,7 +1188,7 @@ export async function recordTravelPaymentOperationAtomic(input: {
         const single = resolved.length === 1;
         const operationId = input.idempotencyKey || `op-${receiptNo}`;
         const allocations = resolved.map((line) => {
-          const snap = line.method === "bank" ? paymentAccountSnapshot(line.wallet) : null;
+          const snap = line.method !== "cash" ? paymentAccountSnapshot(line.wallet) : null;
           return {
             lineId: new mongoose.Types.ObjectId(),
             method: line.method,
@@ -918,7 +1213,13 @@ export async function recordTravelPaymentOperationAtomic(input: {
               method: single ? allocations[0].method : "split",
               operationId,
               allocations: allocations as never,
-              bankAccountId: single && allocations[0].method === "bank" ? allocations[0].bankAccountId : undefined,
+              ...(shareAllocations.length
+                ? {
+                    passengerAllocations: shareAllocations,
+                    passengerAllocationPolicy: shareAllocationPolicy,
+                  }
+                : {}),
+              bankAccountId: single && allocations[0].method !== "cash" ? allocations[0].bankAccountId : undefined,
               bankName: single ? allocations[0].bankName : "",
               bankAccount: single ? allocations[0].bankAccount : "",
               transactionRef: single
@@ -956,26 +1257,42 @@ export async function recordTravelPaymentOperationAtomic(input: {
           });
         }
 
-        await AgentLedgerEntry.create(
-          [
-            {
+        const paymentLedgerEntries = shareAllocations.length
+          ? shareAllocations.map((allocation) => ({
               agentId: invoice.agentId || undefined,
               clientType: invoice.clientType,
-              passengerId: invoice.passengerId,
+              passengerId: allocation.passengerId,
               invoiceId: invoice._id,
               paymentId: created._id,
               entryType: "payment",
               debit: 0,
-              credit: paymentsTotal,
+              credit: allocation.amount,
               referenceNo: receiptNo,
-              note: input.note || `Payment via ${single ? resolved[0].method : "split"}`,
+              note: input.note || `Payment via ${single ? resolved[0].method : "split"} (${allocation.passengerName || "passenger share"})`,
               entryDate: payDate,
-              idempotencyKey: `pay-ledger-${created._id}`,
+              idempotencyKey: `pay-ledger-${String(created._id)}-${allocation.shareId}`,
               createdBy: input.actorId,
-            },
-          ],
-          session ? { session } : undefined,
-        );
+            }))
+          : [
+              {
+                agentId: invoice.agentId || undefined,
+                clientType: invoice.clientType,
+                passengerId: invoice.passengerId,
+                invoiceId: invoice._id,
+                paymentId: created._id,
+                entryType: "payment",
+                debit: 0,
+                credit: paymentsTotal,
+                referenceNo: receiptNo,
+                note: input.note || `Payment via ${single ? resolved[0].method : "split"}`,
+                entryDate: payDate,
+                idempotencyKey: `pay-ledger-${String(created._id)}`,
+                createdBy: input.actorId,
+              },
+            ];
+        if (paymentLedgerEntries.length) {
+          await AgentLedgerEntry.create(paymentLedgerEntries, session ? { session, ordered: true } : undefined);
+        }
 
         await postTravelJournal({
           postingKey: `payment:${String(created._id)}:receipt`,

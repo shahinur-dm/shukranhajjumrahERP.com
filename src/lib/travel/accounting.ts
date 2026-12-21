@@ -3,6 +3,7 @@ import { connectDB } from "@/lib/db";
 import { toPaisa, fromPaisa } from "@/lib/travel/payment-accounts";
 import { JournalEntry, LedgerAccount, nextSeq } from "@/models";
 import { TravelAccountingConfig } from "@/models/travel";
+import { assertAccountingPeriodOpen } from "@/lib/travel/period-lock";
 
 export const TRAVEL_ACCOUNT_ROLES = [
   "receivable",
@@ -15,9 +16,18 @@ export const TRAVEL_ACCOUNT_ROLES = [
   "directCost",
   "commissionExpense",
   "commissionPayable",
+  "commissionRecoveryReceivable",
   "openingEquity",
   /** Clearing account for historical Sales payments carried into a travel invoice without a new cash movement. */
   "salesPaymentClearing",
+  /** Payroll and office-expense integration roles (read-only HR/Expense adapters). */
+  "salaryExpense",
+  "salaryPayable",
+  "employeeAdvances",
+  "otherDeductionsPayable",
+  "officeExpense",
+  /** Revenue deferred until an authorized completion confirmation (optional recognition mode). */
+  "deferredRevenue",
 ] as const;
 
 export type TravelAccountRole = (typeof TRAVEL_ACCOUNT_ROLES)[number];
@@ -28,6 +38,12 @@ export type TravelAccountingConfigDoc = {
   enabled: boolean;
   accounts: Partial<Record<TravelAccountRole, unknown>>;
   wallets: Array<{ walletId: unknown; ledgerAccountId: unknown }>;
+  recognition?: {
+    mode?: "invoice_issue" | "completion";
+    approvedAt?: Date | string | null;
+    approvedBy?: unknown;
+    note?: string;
+  };
   updatedAt?: Date;
 };
 
@@ -103,6 +119,8 @@ export async function postTravelJournal(input: TravelJournalInput): Promise<Post
 
   const existing = await JournalEntry.findOne({ postingKey: input.postingKey }).lean();
   if (existing) return { entry: existing as Record<string, unknown>, deduplicated: true };
+
+  await assertAccountingPeriodOpen(input.entryDate || new Date(), input.session);
 
   const resolved: Array<{ accountId: string; debit: number; credit: number; memo: string }> = [];
   for (const line of input.lines || []) {
@@ -244,6 +262,7 @@ export async function reverseTravelJournal(input: {
   const debitPaisa = lines.reduce((s, l) => s + toPaisa(l.debit), 0);
   const creditPaisa = lines.reduce((s, l) => s + toPaisa(l.credit), 0);
   if (lines.length < 2 || debitPaisa !== creditPaisa) throw new Error("accounting_not_balanced");
+  await assertAccountingPeriodOpen(new Date(), input.session);
   const seq = await nextSeq("travel_journal_entry");
   const [created] = await JournalEntry.create(
     [

@@ -309,7 +309,7 @@ export default function DueListClient() {
   const [detailLoading, setDetailLoading] = useState(false);
 
   const [payRow, setPayRow] = useState<DueRow | null>(null);
-  const [payForm, setPayForm] = useState({ amount: "", method: "cash" as "cash" | "bank", bankAccountId: "", transactionRef: "", note: "", paymentDate: "" });
+  const [payForm, setPayForm] = useState({ amount: "", method: "cash" as "cash" | "bank" | "bkash" | "nagad" | "rocket", bankAccountId: "", transactionRef: "", note: "", paymentDate: "" });
   const [payBusy, setPayBusy] = useState(false);
   const [payKey, setPayKey] = useState("");
 
@@ -489,7 +489,7 @@ export default function DueListClient() {
         body: JSON.stringify({
           amount,
           method: payForm.method,
-          bankAccountId: payForm.method === "bank" ? payForm.bankAccountId : undefined,
+          bankAccountId: payForm.method !== "cash" ? payForm.bankAccountId : undefined,
           transactionRef: payForm.transactionRef,
           paymentDate: payForm.paymentDate,
           note: payForm.note || "Payment received from Master Due List",
@@ -988,7 +988,7 @@ export default function DueListClient() {
             </Field>
             <PaymentAccountFields
               method={payForm.method}
-              onMethodChange={(method) => setPayForm({ ...payForm, method, bankAccountId: method === "bank" ? payForm.bankAccountId : "" })}
+              onMethodChange={(method) => setPayForm({ ...payForm, method, bankAccountId: "" })}
               bankAccountId={payForm.bankAccountId}
               onBankAccountId={(id) => setPayForm({ ...payForm, bankAccountId: id })}
               transactionRef={payForm.transactionRef}

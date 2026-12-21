@@ -5,15 +5,19 @@ import { recordTravelPaymentAtomic, recordTravelPaymentOperationAtomic } from "@
 import { syncCommissionsForInvoice } from "@/lib/travel/commission-service";
 import { reverseTravelJournal } from "@/lib/travel/accounting";
 import { paymentErrorMessage } from "@/lib/travel/payment-accounts";
+import { normalizeTravelPaymentMethod } from "@/lib/travel/payment-methods";
+import { roundMoney } from "@/lib/travel/money";
 import { hasTravelPermission, requireTravelPermission } from "@/lib/travel/rbac";
 import { accessAllows, resolveUserAccess } from "@/lib/access/server";
 import { JournalEntry } from "@/models";
 import {
   AgentLedgerEntry,
   TravelCreditNote,
+  TravelCompletionRecord,
   TravelInvoice,
   TravelPayment,
   TravelReceipt,
+  TravelRefund,
   VendorBill,
 } from "@/models/travel";
 
@@ -33,7 +37,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     .lean();
   if (!invoice) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const [payments, vendorBills, agentReceipts, creditNotes] = await Promise.all([
+  const [payments, vendorBills, agentReceipts, creditNotes, refunds, completionRecord] = await Promise.all([
     TravelPayment.find({ invoiceId: id, isReversed: false }).sort({ paymentDate: -1 }).lean(),
     VendorBill.find({ invoiceId: id, isVoided: false })
       .populate("vendorId", "name category")
@@ -44,6 +48,10 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     TravelCreditNote.find({ invoiceId: id, creditType: "customer" })
       .sort({ issueDate: -1, createdAt: -1 })
       .lean(),
+    TravelRefund.find({ invoiceId: id, refundType: "customer_refund" })
+      .sort({ refundDate: -1, createdAt: -1 })
+      .lean(),
+    TravelCompletionRecord.findOne({ invoiceId: id }).lean(),
   ]);
 
   const now = new Date();
@@ -77,7 +85,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
   );
 
   return NextResponse.json({
-    data: { ...invoice, isOverdue, payments, vendorBills, agentReceipts, agentReceiptAllocations, creditNotes },
+    data: { ...invoice, isOverdue, payments, vendorBills, agentReceipts, agentReceiptAllocations, creditNotes, refunds, completionRecord },
   });
 }
 
@@ -144,6 +152,13 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         paymentDate: body.paymentDate,
         note: body.note,
         payerAgentId: body.payerAgentId ? String(body.payerAgentId) : undefined,
+        passengerAllocations: Array.isArray(body.passengerAllocations)
+          ? body.passengerAllocations.map((allocation: Record<string, unknown>) => ({
+              shareId: allocation.shareId ? String(allocation.shareId) : undefined,
+              passengerId: allocation.passengerId ? String(allocation.passengerId) : undefined,
+              amount: Number(allocation.amount || 0),
+            }))
+          : undefined,
         idempotencyKey: body.idempotencyKey,
         actorId: session.id,
         actorName: session.name,
@@ -157,17 +172,25 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       return NextResponse.json({ data: { ...result, commissionSync } }, { status: result.deduplicated ? 200 : 201 });
     }
 
+    const paymentMethod = normalizeTravelPaymentMethod(body.method);
     const result = await recordTravelPaymentAtomic({
       invoiceId: id,
       amount: Number(body.amount || 0),
-      method: body.method === "bank" ? "bank" : "cash",
-      bankAccountId: body.method === "bank" ? String(body.bankAccountId || "") : undefined,
+      method: paymentMethod,
+      bankAccountId: paymentMethod !== "cash" ? String(body.bankAccountId || "") : undefined,
       bankName: body.bankName,
       bankAccount: body.bankAccount,
       transactionRef: body.transactionRef,
       paymentDate: body.paymentDate,
       note: body.note,
       payerAgentId: body.payerAgentId ? String(body.payerAgentId) : undefined,
+      passengerAllocations: Array.isArray(body.passengerAllocations)
+        ? body.passengerAllocations.map((allocation: Record<string, unknown>) => ({
+            shareId: allocation.shareId ? String(allocation.shareId) : undefined,
+            passengerId: allocation.passengerId ? String(allocation.passengerId) : undefined,
+            amount: Number(allocation.amount || 0),
+          }))
+        : undefined,
       idempotencyKey: body.idempotencyKey,
       actorId: session.id,
       actorName: session.name,
@@ -217,23 +240,45 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
     invoice.voidReason = reason;
     await invoice.save(txSession ? { session: txSession } : undefined);
 
-    await AgentLedgerEntry.create(
-      [
-        {
+    const invoiceShares = Array.isArray(invoice.passengerShares) ? invoice.passengerShares as unknown as Array<{ _id?: unknown; passengerId?: unknown; passengerName?: string; totalAmount?: number }> : [];
+    if (invoiceShares.length) {
+      const voidEntries = invoiceShares
+        .filter((share) => Number(share.totalAmount || 0) > 0)
+        .map((share) => ({
           agentId: invoice.agentId || undefined,
           clientType: invoice.clientType,
-          passengerId: invoice.passengerId,
+          passengerId: share.passengerId,
           invoiceId: invoice._id,
           entryType: "adjustment",
           debit: 0,
-          credit: invoice.totalAmount,
+          credit: roundMoney(Number(share.totalAmount || 0)),
           referenceNo: invoice.invoiceNo,
-          note: `Invoice voided: ${reason}`,
+          note: `Invoice voided: ${reason} (${String(share.passengerName || "passenger share")})`,
+          idempotencyKey: `void-${String(invoice._id)}-${String(share._id)}`,
           createdBy: session.id,
-        },
-      ],
-      txSession ? { session: txSession } : undefined,
-    );
+        }));
+      if (voidEntries.length) {
+        await AgentLedgerEntry.create(voidEntries, txSession ? { session: txSession, ordered: true } : undefined);
+      }
+    } else {
+      await AgentLedgerEntry.create(
+        [
+          {
+            agentId: invoice.agentId || undefined,
+            clientType: invoice.clientType,
+            passengerId: invoice.passengerId,
+            invoiceId: invoice._id,
+            entryType: "adjustment",
+            debit: 0,
+            credit: invoice.totalAmount,
+            referenceNo: invoice.invoiceNo,
+            note: `Invoice voided: ${reason}`,
+            createdBy: session.id,
+          },
+        ],
+        txSession ? { session: txSession } : undefined,
+      );
+    }
 
     // Reverse posted revenue/AR journals for the voided invoice (e.g. revenue and any discount).
     const invoiceJournals = await JournalEntry.find({

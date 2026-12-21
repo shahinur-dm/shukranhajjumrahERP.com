@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, FileDown, Plus, Printer } from "lucide-react";
+import { ArrowLeft, CheckCircle2, FileDown, Plus, Printer } from "lucide-react";
 import { AlertBanner, Field, Modal, PageHeader } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
 import { fmtDate, moneyTk, TravelStatusBadge } from "@/components/travel/TravelUI";
@@ -28,7 +28,44 @@ type InvoiceDetail = {
   dueDate?: string;
   isOverdue: boolean;
   notes?: string;
-  payments: { _id: string; receiptNo: string; amount: number; method: string; bankName?: string; transactionRef?: string; paymentDate: string }[];
+  revenueRecognitionMode?: "invoice_issue" | "completion";
+  deferredRevenueAmount?: number;
+  revenueRecognizedAt?: string | null;
+  completionRecord?: {
+    _id: string;
+    completionDate: string;
+    status: string;
+    evidenceReference?: string;
+    note?: string;
+    recognizedRevenue?: number;
+    confirmedAt?: string;
+  } | null;
+  passengerShares?: {
+    _id?: string;
+    passengerId?: string;
+    passengerName?: string;
+    paxCode?: string;
+    items?: Array<{ description?: string; quantity?: number; unitPrice?: number; amount?: number; discount?: number }>;
+    subtotal: number;
+    discount: number;
+    tax?: number;
+    totalAmount: number;
+    paidAmount: number;
+    outstandingAmount: number;
+    paymentStatus: string;
+    note?: string;
+  }[];
+  payments: {
+    _id: string;
+    receiptNo: string;
+    amount: number;
+    method: string;
+    bankName?: string;
+    transactionRef?: string;
+    paymentDate: string;
+    passengerAllocations?: Array<{ shareId?: string; passengerId?: string; passengerName?: string; amount?: number }>;
+    passengerAllocationPolicy?: string;
+  }[];
   agentReceiptAllocations?: {
     _id: string;
     receiptNo: string;
@@ -42,6 +79,16 @@ type InvoiceDetail = {
   }[];
   vendorBills: { _id: string; billNo: string; vendorId?: { name: string }; totalCost: number; paidAmount: number; status: string }[];
   creditNotes?: { _id: string; creditNoteNo: string; amount: number; reason?: string; issueDate: string; approvalStatus: string }[];
+  refunds?: Array<{
+    _id: string;
+    refundNo: string;
+    amount: number;
+    method: string;
+    refundDate: string;
+    status: string;
+    reason?: string;
+    passengerAllocations?: Array<{ shareId?: string; passengerId?: string; passengerName?: string; amount?: number }>;
+  }>;
 };
 
 export default function TravelInvoiceDetailPage() {
@@ -53,6 +100,10 @@ export default function TravelInvoiceDetailPage() {
   const [creditBusy, setCreditBusy] = useState(false);
   const [creditForm, setCreditForm] = useState({ amount: "", reason: "", issueDate: new Date().toISOString().slice(0, 10) });
   const [creditKey, setCreditKey] = useState("");
+  const [completionOpen, setCompletionOpen] = useState(false);
+  const [completionBusy, setCompletionBusy] = useState(false);
+  const [completionError, setCompletionError] = useState("");
+  const [completionForm, setCompletionForm] = useState({ completionDate: new Date().toISOString().slice(0, 10), evidenceReference: "", note: "" });
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -119,6 +170,27 @@ export default function TravelInvoiceDetailPage() {
     }
   }
 
+  async function confirmCompletion() {
+    if (!inv) return;
+    setCompletionBusy(true);
+    setCompletionError("");
+    try {
+      const res = await fetch(`/api/travel/invoices/${inv._id}/completion`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(completionForm),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || json.error || "Could not confirm completion.");
+      setCompletionOpen(false);
+      await load();
+    } catch (err) {
+      setCompletionError(err instanceof Error ? err.message : "Could not confirm completion.");
+    } finally {
+      setCompletionBusy(false);
+    }
+  }
+
   if (loading) return <div className="gp-desk p-6 text-sm text-[#64748B]">Loading invoice...</div>;
   if (!inv) return <AlertBanner tone="error" message={error || "Invoice not found"} />;
 
@@ -150,6 +222,19 @@ export default function TravelInvoiceDetailPage() {
                   }}
                 >
                   <Plus className="h-4 w-4" /> Credit Note
+                </button>
+              ) : null}
+              {["umrah", "hajj"].includes(inv.purposeCode) && inv.completionRecord?.status !== "confirmed" ? (
+                <button
+                  type="button"
+                  className="gp-btn gp-btn-ghost"
+                  onClick={() => {
+                    setCompletionError("");
+                    setCompletionForm({ completionDate: new Date().toISOString().slice(0, 10), evidenceReference: "", note: "" });
+                    setCompletionOpen(true);
+                  }}
+                >
+                  <CheckCircle2 className="h-4 w-4" /> Confirm Completion
                 </button>
               ) : null}
               <button type="button" className="gp-btn gp-btn-primary" onClick={() => window.print()}>
@@ -217,6 +302,80 @@ export default function TravelInvoiceDetailPage() {
           </div>
         ) : null}
 
+        {(inv.passengerShares || []).length > 0 ? (
+          <div className="mt-5">
+            <h3 className="mb-2 text-xs font-extrabold uppercase tracking-wider text-[#0284C7]">
+              Passenger Shares — Consolidated Billing
+            </h3>
+            <table className="w-full border-collapse border border-[#E2E8F0] text-xs">
+              <thead>
+                <tr className="bg-[#F0F9FF]">
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left">Passenger</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left">Pax Code</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left">Line Items</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-right">Rate</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-right">Discount</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-right">Total</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-right">Paid</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-right">Outstanding</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(inv.passengerShares || []).map((share) => (
+                  <tr key={share._id || `${share.passengerId}-${share.totalAmount}`}>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5 font-bold">{share.passengerName || "Passenger"}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5 font-mono">{share.paxCode || "—"}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5">
+                      {(share.items || []).length > 0
+                        ? share.items!.map((item) => `${item.description || "Service"} (${moneyTk(item.amount || 0)})`).join(", ")
+                        : "Package rate"}
+                    </td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5 text-right gp-money">{moneyTk(share.subtotal)}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5 text-right gp-money">{moneyTk(share.discount)}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5 text-right gp-money font-bold">{moneyTk(share.totalAmount)}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5 text-right gp-money text-emerald-700">{moneyTk(share.paidAmount)}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5 text-right gp-money font-bold">{moneyTk(share.outstandingAmount)}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5"><TravelStatusBadge status={share.paymentStatus} /></td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="bg-[#F8FAFC] font-extrabold">
+                  <td className="border border-[#E2E8F0] px-2.5 py-1.5" colSpan={5}>Passenger Share Totals</td>
+                  <td className="border border-[#E2E8F0] px-2.5 py-1.5 text-right gp-money">{moneyTk(inv.totalAmount)}</td>
+                  <td className="border border-[#E2E8F0] px-2.5 py-1.5 text-right gp-money">{moneyTk(inv.paidAmount)}</td>
+                  <td className="border border-[#E2E8F0] px-2.5 py-1.5 text-right gp-money">{moneyTk(inv.outstandingAmount)}</td>
+                  <td className="border border-[#E2E8F0] px-2.5 py-1.5" />
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        ) : null}
+
+        {inv.completionRecord?.status === "confirmed" ? (
+          <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+            <p className="font-extrabold uppercase tracking-wider">Completion Confirmed</p>
+            <p className="mt-1">
+              Completion date: <b>{fmtDate(inv.completionRecord.completionDate)}</b>
+              {inv.completionRecord.evidenceReference ? <> · Evidence: <b>{inv.completionRecord.evidenceReference}</b></> : null}
+            </p>
+            {inv.revenueRecognitionMode === "completion" ? (
+              <p className="mt-1">
+                Revenue recognition: {inv.revenueRecognizedAt
+                  ? `recognized ${moneyTk(inv.completionRecord.recognizedRevenue || inv.deferredRevenueAmount || 0)} on completion`
+                  : `${moneyTk(inv.deferredRevenueAmount || 0)} deferred — recognition journal pending`}
+              </p>
+            ) : (
+              <p className="mt-1">Accounting policy: revenue recognized at invoice issue. Completion is used for management reporting.</p>
+            )}
+          </div>
+        ) : inv.revenueRecognitionMode === "completion" ? (
+          <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+            Revenue recognition: <b>{moneyTk(inv.deferredRevenueAmount || 0)}</b> is deferred until an authorized completion confirmation.
+          </div>
+        ) : null}
+
         <div className="mt-5 flex justify-end">
           <div className="w-full max-w-xs space-y-1.5 rounded-xl border border-[#E2E8F0] bg-[#F0F9FF]/50 p-4 text-sm">
             <div className="flex justify-between"><span>Subtotal</span><b className="gp-money">{moneyTk(inv.subtotal)}</b></div>
@@ -240,6 +399,7 @@ export default function TravelInvoiceDetailPage() {
                   <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left">Date</th>
                   <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left">Method</th>
                   <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left">Bank / Ref</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left">Passenger Allocation</th>
                   <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-right">Amount</th>
                 </tr>
               </thead>
@@ -250,7 +410,46 @@ export default function TravelInvoiceDetailPage() {
                     <td className="border border-[#E2E8F0] px-2.5 py-1.5">{fmtDate(p.paymentDate)}</td>
                     <td className="border border-[#E2E8F0] px-2.5 py-1.5 uppercase">{p.method}</td>
                     <td className="border border-[#E2E8F0] px-2.5 py-1.5">{[p.bankName, p.transactionRef].filter(Boolean).join(" / ") || "—"}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5">
+                      {(p.passengerAllocations || []).length > 0
+                        ? p.passengerAllocations!.map((allocation) => `${allocation.passengerName || "Passenger"}: ${moneyTk(allocation.amount || 0)}`).join(", ")
+                        : "Invoice-level"}
+                    </td>
                     <td className="border border-[#E2E8F0] px-2.5 py-1.5 text-right gp-money">{moneyTk(p.amount)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+
+        {(inv.refunds || []).length > 0 ? (
+          <div className="mt-6">
+            <h3 className="mb-2 text-xs font-extrabold uppercase tracking-wider text-[#0F172A]">Refund Allocations</h3>
+            <table className="w-full border-collapse border border-[#E2E8F0] text-xs">
+              <thead>
+                <tr className="bg-[#F0F9FF]">
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left">Refund No</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left">Date</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left">Method</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left">Passenger Allocation</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left">Status</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-right">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(inv.refunds || []).map((refund) => (
+                  <tr key={refund._id}>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5 font-mono font-bold">{refund.refundNo}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5">{fmtDate(refund.refundDate)}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5 uppercase">{refund.method}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5">
+                      {(refund.passengerAllocations || []).length > 0
+                        ? refund.passengerAllocations!.map((allocation) => `${allocation.passengerName || "Passenger"}: ${moneyTk(allocation.amount || 0)}`).join(", ")
+                        : "Invoice-level"}
+                    </td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5 uppercase">{refund.status}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5 text-right gp-money">{moneyTk(refund.amount)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -330,6 +529,28 @@ export default function TravelInvoiceDetailPage() {
           <div className="w-44 border-t border-[#0F172A] pt-1 text-center">Authorized Signature</div>
         </footer>
       </article>
+
+      <Modal open={completionOpen} title="Confirm Package Completion" onClose={() => { if (!completionBusy) setCompletionOpen(false); }} compact>
+        <form onSubmit={(e) => { e.preventDefault(); void confirmCompletion(); }} className="space-y-3">
+          <p className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-xs text-[#475569]">
+            Confirming completion records the package/service completion date used by management reporting. If the approved policy is completion-based revenue recognition, deferred revenue is released to revenue at the completion date.
+          </p>
+          <Field label="Completion Date *">
+            <input type="date" required className="gp-input" value={completionForm.completionDate} onChange={(e) => setCompletionForm({ ...completionForm, completionDate: e.target.value })} />
+          </Field>
+          <Field label="Evidence / Reference">
+            <input className="gp-input" value={completionForm.evidenceReference} onChange={(e) => setCompletionForm({ ...completionForm, evidenceReference: e.target.value })} placeholder="Return flight, group closure, delivery receipt..." />
+          </Field>
+          <Field label="Note">
+            <input className="gp-input" value={completionForm.note} onChange={(e) => setCompletionForm({ ...completionForm, note: e.target.value })} />
+          </Field>
+          {completionError ? <p className="text-xs font-semibold text-rose-700">{completionError}</p> : null}
+          <div className="flex justify-end gap-2">
+            <button type="button" className="gp-btn gp-btn-ghost" disabled={completionBusy} onClick={() => setCompletionOpen(false)}>Cancel</button>
+            <button type="submit" className="gp-btn gp-btn-primary" disabled={completionBusy}>{completionBusy ? "Saving..." : "Confirm Completion"}</button>
+          </div>
+        </form>
+      </Modal>
 
       <Modal open={creditOpen} title="Issue Customer Credit Note" onClose={() => { if (!creditBusy) setCreditOpen(false); }} compact>
         <form onSubmit={(e) => { e.preventDefault(); void createCreditNote(); }} className="space-y-3">

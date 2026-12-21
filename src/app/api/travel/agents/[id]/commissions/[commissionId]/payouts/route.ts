@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { paymentErrorMessage } from "@/lib/travel/payment-accounts";
+import { normalizeTravelPaymentMethod } from "@/lib/travel/payment-methods";
 import { createCommissionPayout } from "@/lib/travel/commission-service";
 import { TravelCommission, TravelCommissionPayout } from "@/models/travel";
 
@@ -32,7 +33,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     const result = await createCommissionPayout({
       commissionId,
       amount: Number(body.amount || 0),
-      method: body.method === "bank" ? "bank" : "cash",
+      method: normalizeTravelPaymentMethod(body.method),
       bankAccountId: body.bankAccountId ? String(body.bankAccountId) : undefined,
       paymentDate: body.paymentDate,
       transactionRef: body.transactionRef,

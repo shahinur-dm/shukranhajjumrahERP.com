@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { recordTravelPaymentAtomic } from "@/lib/travel/invoice-service";
 import { paymentErrorMessage } from "@/lib/travel/payment-accounts";
+import { normalizeTravelPaymentMethod } from "@/lib/travel/payment-methods";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { HajjRegistration } from "@/models/travel";
 
@@ -25,11 +26,12 @@ export async function POST(
   }
 
   try {
+    const paymentMethod = normalizeTravelPaymentMethod(body.method);
     const result = await recordTravelPaymentAtomic({
       invoiceId: String(reg.invoiceId),
       amount: Number(body.amount || 0),
-      method: body.method === "bank" ? "bank" : "cash",
-      bankAccountId: body.method === "bank" ? String(body.bankAccountId || "") : undefined,
+      method: paymentMethod,
+      bankAccountId: paymentMethod !== "cash" ? String(body.bankAccountId || "") : undefined,
       bankName: body.bankName,
       bankAccount: body.bankAccount,
       transactionRef: body.transactionRef,

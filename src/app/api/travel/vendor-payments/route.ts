@@ -3,6 +3,7 @@ import { connectDB, runInTransaction } from "@/lib/db";
 import { ensureTravelDefaults, nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
 import { calcBillStatus, roundMoney } from "@/lib/travel/money";
 import { paymentAccountSnapshot, paymentErrorMessage, postAccountMovement, resolvePaymentAccount } from "@/lib/travel/payment-accounts";
+import { normalizeTravelPaymentMethod } from "@/lib/travel/payment-methods";
 import { postTravelJournal } from "@/lib/travel/accounting";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { VendorBill, VendorPayment } from "@/models/travel";
@@ -84,15 +85,15 @@ export async function POST(req: NextRequest) {
       );
       if (!bill) throw new Error("payment_exceeds_outstanding");
 
-      const method = body.method === "bank" ? "bank" : "cash";
+      const method = normalizeTravelPaymentMethod(body.method);
       const wallet = await resolvePaymentAccount({
         method,
-        bankAccountId: method === "bank" ? String(body.bankAccountId || "") : undefined,
+        bankAccountId: method !== "cash" ? String(body.bankAccountId || "") : undefined,
         session: txSession,
       });
       const paymentNo = await nextTravelCode("travel_vendor_pay_no", "SHU-VP", txSession);
       const payDate = body.paymentDate ? new Date(body.paymentDate) : new Date();
-      const walletSnap = method === "bank" ? paymentAccountSnapshot(wallet) : null;
+      const walletSnap = method !== "cash" ? paymentAccountSnapshot(wallet) : null;
 
       const [payment] = await VendorPayment.create(
         [

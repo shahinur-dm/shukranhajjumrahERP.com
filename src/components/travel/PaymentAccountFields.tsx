@@ -4,6 +4,11 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Field } from "@/components/ui";
 import { moneyTk } from "@/components/travel/TravelUI";
+import {
+  TRAVEL_PAYMENT_METHODS,
+  TRAVEL_PAYMENT_METHOD_LABELS,
+  type TravelPaymentMethod,
+} from "@/lib/travel/payment-methods";
 
 export type PaymentAccountOption = {
   id: string;
@@ -11,6 +16,7 @@ export type PaymentAccountOption = {
   label: string;
   accountNoMasked: string;
   balance: number;
+  type: string;
 };
 
 type AccountPayload = {
@@ -75,8 +81,8 @@ export function PaymentAccountFields({
   direction,
   enabled,
 }: {
-  method: "cash" | "bank";
-  onMethodChange: (method: "cash" | "bank") => void;
+  method: TravelPaymentMethod;
+  onMethodChange: (method: TravelPaymentMethod) => void;
   bankAccountId: string;
   onBankAccountId: (id: string) => void;
   transactionRef: string;
@@ -86,10 +92,12 @@ export function PaymentAccountFields({
   enabled: boolean;
 }) {
   const { banks, cash, canManage, loading, error } = usePaymentAccounts(enabled);
-  const selected = banks.find((bank) => bank.id === bankAccountId) || null;
-  const target = method === "bank" ? selected?.label : cash?.label || cash?.name || "";
+  const methodAccounts = method === "cash" ? [] : banks.filter((account) => account.type === method);
+  const selected = methodAccounts.find((account) => account.id === bankAccountId) || null;
+  const target = method === "cash" ? cash?.label || cash?.name || "" : selected?.label || "";
   const verb = direction === "in" ? "added to" : "deducted from";
-  const bankBlocked = method === "bank" && !loading && !error && banks.length === 0;
+  const accountsBlocked = method !== "cash" && !loading && !error && methodAccounts.length === 0;
+  const methodLabel = TRAVEL_PAYMENT_METHOD_LABELS[method];
 
   return (
     <div className="space-y-3">
@@ -98,40 +106,41 @@ export function PaymentAccountFields({
           className="gp-input"
           value={method}
           onChange={(e) => {
-            const next = e.target.value === "bank" ? "bank" : "cash";
+            const next = e.target.value as TravelPaymentMethod;
             onMethodChange(next);
-            if (next === "cash") onBankAccountId("");
+            onBankAccountId("");
           }}
         >
-          <option value="cash">Cash</option>
-          <option value="bank">Bank</option>
+          {TRAVEL_PAYMENT_METHODS.map((value) => (
+            <option key={value} value={value}>{TRAVEL_PAYMENT_METHOD_LABELS[value]}</option>
+          ))}
         </select>
       </Field>
 
-      {method === "bank" ? (
-        <Field label="Bank Account *">
+      {method !== "cash" ? (
+        <Field label={`${methodLabel} Account *`}>
           <select
             className="gp-input"
             required
             value={bankAccountId}
-            disabled={loading || bankBlocked}
+            disabled={loading || accountsBlocked}
             onChange={(e) => onBankAccountId(e.target.value)}
           >
-            <option value="">Select bank account</option>
-            {banks.map((bank) => (
-              <option key={bank.id} value={bank.id}>
-                {bank.label}
+            <option value="">Select {methodLabel} account</option>
+            {methodAccounts.map((account) => (
+              <option key={account.id} value={account.id}>
+                {account.label}
               </option>
             ))}
           </select>
-          {loading ? <p className="text-xs text-slate-500">Loading bank accounts…</p> : null}
+          {loading ? <p className="text-xs text-slate-500">Loading payment accounts…</p> : null}
           {error ? <p className="text-xs font-semibold text-rose-700">{error}</p> : null}
-          {bankBlocked ? (
+          {accountsBlocked ? (
             <p className="text-xs font-semibold text-rose-700">
-              No active bank accounts configured.{" "}
+              No active {methodLabel} accounts configured.{" "}
               {canManage ? (
                 <Link href="/travel/finance#bank-accounts" className="underline">
-                  Manage Bank Accounts
+                  Manage Payment Accounts
                 </Link>
               ) : null}
             </p>
@@ -139,20 +148,20 @@ export function PaymentAccountFields({
             <p className="text-xs text-slate-500">
               Need another account?{" "}
               <Link href="/travel/finance#bank-accounts" className="font-semibold text-[#0369A1] underline">
-                Manage Bank Accounts
+                Manage Payment Accounts
               </Link>
             </p>
           ) : null}
         </Field>
       ) : null}
 
-      <Field label={method === "bank" ? "Transaction Ref *" : "Transaction Ref"}>
+      <Field label={method !== "cash" ? "Transaction Ref *" : "Transaction Ref"}>
         <input
           className="gp-input"
-          required={method === "bank"}
+          required={method !== "cash"}
           value={transactionRef}
           onChange={(e) => onTransactionRef(e.target.value)}
-          placeholder={method === "bank" ? "Bank reference" : "Optional reference"}
+          placeholder={method !== "cash" ? `${methodLabel} reference` : "Optional reference"}
         />
       </Field>
 

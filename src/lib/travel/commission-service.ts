@@ -1,7 +1,9 @@
+import mongoose from "mongoose";
 import { runInTransaction } from "@/lib/db";
 import { nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
 import { roundMoney } from "@/lib/travel/money";
 import { postAccountMovement, paymentAccountSnapshot, resolvePaymentAccount } from "@/lib/travel/payment-accounts";
+import { normalizeTravelPaymentMethod, type TravelPaymentMethod } from "@/lib/travel/payment-methods";
 import { getTravelAccountingConfig, getJournalBySource, postTravelJournal, reverseTravelJournal } from "@/lib/travel/accounting";
 import { getInvoiceEligibility } from "@/lib/travel/profit-eligibility";
 import { Account, JournalEntry } from "@/models";
@@ -9,6 +11,7 @@ import {
   TravelAgent,
   TravelCommission,
   TravelCommissionPayout,
+  TravelCommissionRecovery,
   TravelInvoice,
 } from "@/models/travel";
 
@@ -257,17 +260,107 @@ export async function reverseCommissionAccrualsForInvoice(input: {
   actorId?: string;
   actorName?: string;
   session?: import("mongoose").ClientSession;
+  sourceType?: string;
+  sourceId?: string;
+  sourceNo?: string;
 }) {
   const commissions = await TravelCommission.find({
     invoiceId: input.invoiceId,
     approvalStatus: "approved",
     status: { $in: ["payable", "partially_paid", "paid"] },
   }).session(input.session || null);
-  const paidCommissions = commissions.filter((c) => c.status !== "payable" || Number(c.paidAmount || 0) > 0);
-  if (paidCommissions.length) throw new Error("commission_reversal_payout_pending");
-  const reversed: Array<{ commissionId: string; commissionNo: string; amount: number }> = [];
+  const reversed: Array<{ commissionId: string; commissionNo: string; amount: number; recoveryNo?: string; recoveryAmount?: number }> = [];
   for (const c of commissions) {
     const version = Number((c as { accrualVersion?: number }).accrualVersion || 0);
+    const paidAmount = roundMoney(Number(c.paidAmount || 0));
+    const outstandingAmount = roundMoney(Number(c.outstandingAmount || 0));
+    const commissionAmount = roundMoney(Number(c.amount || 0));
+
+    if (paidAmount > 0 || c.status === "paid" || c.status === "partially_paid") {
+      // Cash already paid is never reversed silently. The remaining payable is removed,
+      // the paid amount becomes a recoverable agent receivable, and a recovery case is queued.
+      if (paidAmount <= 0) throw new Error("commission_recovery_amount_missing");
+      if (paidAmount + outstandingAmount > commissionAmount + 0.01) throw new Error("commission_recovery_amount_mismatch");
+      const recoveryNo = await nextTravelCode("travel_commission_recovery_no", "SHU-CMR", input.session);
+      const [recovery] = await TravelCommissionRecovery.create(
+        [{
+          recoveryNo,
+          commissionId: c._id,
+          agentId: c.agentId,
+          invoiceId: c.invoiceId,
+          passengerId: c.passengerId,
+          amount: paidAmount,
+          outstandingAmount: paidAmount,
+          status: "pending",
+          sourceType: input.sourceType || "invoice_adjustment",
+          sourceId: input.sourceId && mongoose.isValidObjectId(input.sourceId) ? input.sourceId : undefined,
+          sourceNo: input.sourceNo || String(c.invoiceId),
+          reason: input.reason,
+          accrualVersion: version + 1,
+          createdBy: input.actorId,
+        }],
+        input.session ? { session: input.session } : undefined,
+      );
+      await postTravelJournal({
+        postingKey: `commission:${String(c._id)}:recovery:v${version}`,
+        action: "recovery_adjustment",
+        sourceType: "TravelCommission",
+        sourceId: String(c._id),
+        sourceNo: c.commissionNo,
+        entryDate: new Date(),
+        memo: `Commission ${c.commissionNo} recovery adjustment: ${input.reason}`,
+        lines: [
+          ...(outstandingAmount > 0 ? [{ role: "commissionPayable" as const, debit: outstandingAmount, memo: `Remove unpaid commission payable ${c.commissionNo}` }] : []),
+          { role: "commissionRecoveryReceivable", debit: paidAmount, memo: `Recoverable from agent ${String(c.agentId)}` },
+          { role: "commissionExpense", credit: commissionAmount, memo: `Reverse commission expense ${c.commissionNo}` },
+        ],
+        meta: {
+          commissionNo: c.commissionNo,
+          commissionId: String(c._id),
+          invoiceId: String(c.invoiceId),
+          agentId: String(c.agentId),
+          paidAmount,
+          outstandingAmount,
+          recoveryId: String(recovery._id),
+          recoveryNo,
+          priorAccrualVersion: version,
+          newAccrualVersion: version + 1,
+          reason: input.reason,
+        },
+        actorId: input.actorId,
+        actorName: input.actorName || "Commission recovery",
+        session: input.session,
+        optional: false,
+      });
+      await TravelCommission.updateOne(
+        { _id: c._id, status: { $in: ["payable", "partially_paid", "paid"] } },
+        { $set: { status: "reversed", accrualPostedAt: null, outstandingAmount: 0, accrualVersion: version + 1 } },
+        input.session ? { session: input.session } : undefined,
+      );
+      await recordTravelAudit({
+        module: "commissions",
+        entityType: "TravelCommissionRecovery",
+        entityId: String(recovery._id),
+        action: "create_recovery",
+        summary: `Created commission recovery ${recoveryNo} for ${paidAmount} BDT (${c.commissionNo}); cash payout is not reversed`,
+        meta: {
+          recoveryNo,
+          commissionId: String(c._id),
+          commissionNo: c.commissionNo,
+          invoiceId: input.invoiceId,
+          agentId: String(c.agentId),
+          amount: paidAmount,
+          outstandingAmount: paidAmount,
+          reason: input.reason,
+        },
+        actorId: input.actorId,
+        actorName: input.actorName || "Commission recovery",
+        session: input.session,
+      });
+      reversed.push({ commissionId: String(c._id), commissionNo: c.commissionNo, amount: commissionAmount, recoveryNo, recoveryAmount: paidAmount });
+      continue;
+    }
+
     const postingKey = version > 0
       ? `commission:${String(c._id)}:accrual:v${version}`
       : `commission:${String(c._id)}:accrual`;
@@ -303,7 +396,7 @@ export async function reverseCommissionAccrualsForInvoice(input: {
       actorName: input.actorName || "Commission eligibility sync",
       session: input.session,
     });
-    reversed.push({ commissionId: String(c._id), commissionNo: c.commissionNo, amount: c.amount });
+    reversed.push({ commissionId: String(c._id), commissionNo: c.commissionNo, amount: commissionAmount });
   }
   return reversed;
 }
@@ -311,7 +404,7 @@ export async function reverseCommissionAccrualsForInvoice(input: {
 export async function createCommissionPayout(input: {
   commissionId: string;
   amount: number;
-  method: "cash" | "bank";
+  method: TravelPaymentMethod;
   bankAccountId?: string;
   paymentDate?: string;
   transactionRef?: string;
@@ -327,6 +420,8 @@ export async function createCommissionPayout(input: {
   }
   const amount = roundMoney(input.amount);
   if (amount <= 0) throw new Error("invalid_amount");
+  const method = normalizeTravelPaymentMethod(input.method);
+  if (method !== "cash" && !String(input.bankAccountId || "").trim()) throw new Error("bank_account_required");
   const initial = await TravelCommission.findById(input.commissionId).lean();
   if (!initial) throw new Error("commission_not_found");
   if (initial.approvalStatus !== "approved" || !["payable", "partially_paid"].includes(String(initial.status))) {
@@ -339,11 +434,11 @@ export async function createCommissionPayout(input: {
     if (!commission) throw new Error("commission_not_payable");
     if (amount > roundMoney(commission.outstandingAmount) + 0.005) throw new Error("payout_exceeds_payable");
     const wallet = await resolvePaymentAccount({
-      method: input.method,
-      bankAccountId: input.method === "bank" ? String(input.bankAccountId || "") : undefined,
+      method,
+      bankAccountId: method !== "cash" ? String(input.bankAccountId || "") : undefined,
       session,
     });
-    const walletSnap = input.method === "bank" ? paymentAccountSnapshot(wallet) : null;
+    const walletSnap = method !== "cash" ? paymentAccountSnapshot(wallet) : null;
     const payoutNo = await nextTravelCode("travel_commission_payout_no", "SHU-CPO", session);
     const paymentDate = input.paymentDate ? new Date(input.paymentDate) : new Date();
     const [payout] = await TravelCommissionPayout.create(
@@ -353,7 +448,7 @@ export async function createCommissionPayout(input: {
           commissionId: commission._id,
           agentId: commission.agentId,
           amount,
-          method: input.method,
+          method,
           walletAccountId: wallet._id,
           bankAccountId: walletSnap?.bankAccountId,
           bankName: walletSnap?.bankName || "",
@@ -402,7 +497,7 @@ export async function createCommissionPayout(input: {
         commissionNo: commission.commissionNo,
         agentId: String(commission.agentId),
         amount,
-        method: input.method,
+        method,
       },
       actorId: input.actorId,
       actorName: input.actorName,
@@ -421,7 +516,7 @@ export async function createCommissionPayout(input: {
       entityId: String(payout._id),
       action: "payout",
       summary: `Commission payout ${payoutNo} (${amount} BDT) for ${commission.commissionNo}; no new commission expense posted`,
-      meta: { commissionId: String(commission._id), amount, method: input.method, outstandingAfter: outstandingAmount },
+      meta: { commissionId: String(commission._id), amount, method, outstandingAfter: outstandingAmount },
       actorId: input.actorId,
       actorName: input.actorName,
       session,
@@ -502,6 +597,124 @@ export async function reverseCommissionPayout(input: {
     return { payout: payout.toObject(), commission: commission.toObject(), alreadyReversed: false };
   });
   return result;
+}
+
+export async function recoverCommission(input: {
+  recoveryId: string;
+  amount: number;
+  method: TravelPaymentMethod;
+  bankAccountId?: string;
+  paymentDate?: string;
+  transactionRef?: string;
+  note?: string;
+  idempotencyKey?: string;
+  actorId: string;
+  actorName: string;
+}) {
+  const amount = roundMoney(input.amount);
+  if (amount <= 0) throw new Error("invalid_amount");
+  const method = normalizeTravelPaymentMethod(input.method);
+  if (method !== "cash" && !String(input.bankAccountId || "").trim()) throw new Error("bank_account_required");
+  const initial = await TravelCommissionRecovery.findById(input.recoveryId).lean() as {
+    _id: unknown;
+    status?: string;
+    amount?: number;
+    outstandingAmount?: number;
+    payments?: Array<{ idempotencyKey?: string }>;
+  } | null;
+  if (!initial) throw new Error("commission_recovery_not_found");
+  if (input.idempotencyKey && (initial.payments || []).some((p) => p.idempotencyKey === input.idempotencyKey)) {
+    return { recovery: initial, deduplicated: true };
+  }
+  if (!["pending", "partially_recovered"].includes(String(initial.status))) throw new Error("commission_recovery_already_completed");
+  if (amount > roundMoney(Number(initial.outstandingAmount || 0)) + 0.005) throw new Error("recovery_exceeds_outstanding");
+
+  return runInTransaction(async (session) => {
+    const recovery = await TravelCommissionRecovery.findOne({
+      _id: input.recoveryId,
+      status: { $in: ["pending", "partially_recovered"] },
+    }).session(session || null);
+    if (!recovery) throw new Error("commission_recovery_not_found");
+    if (amount > roundMoney(Number(recovery.outstandingAmount || 0)) + 0.005) throw new Error("recovery_exceeds_outstanding");
+    const wallet = await resolvePaymentAccount({ method, bankAccountId: method !== "cash" ? String(input.bankAccountId || "") : undefined, session });
+    const paymentDate = input.paymentDate ? new Date(input.paymentDate) : new Date();
+    const paymentId = new mongoose.Types.ObjectId();
+    const postingKey = `commission_recovery:${String(recovery._id)}:${String(paymentId)}`;
+    await postTravelJournal({
+      postingKey,
+      action: "receipt",
+      sourceType: "TravelCommissionRecovery",
+      sourceId: String(recovery._id),
+      sourceNo: recovery.recoveryNo,
+      entryDate: paymentDate,
+      memo: `Commission recovery receipt ${recovery.recoveryNo}`,
+      lines: [
+        { walletId: String(wallet._id), debit: amount, memo: `Commission recovery ${recovery.recoveryNo}` },
+        { role: "commissionRecoveryReceivable", credit: amount, memo: `Recovered from agent` },
+      ],
+      meta: {
+        recoveryNo: recovery.recoveryNo,
+        recoveryId: String(recovery._id),
+        commissionId: String(recovery.commissionId),
+        agentId: String(recovery.agentId),
+        amount,
+        method,
+        walletAccountId: String(wallet._id),
+      },
+      actorId: input.actorId,
+      actorName: input.actorName,
+      session,
+      optional: false,
+    });
+    await postAccountMovement({
+      account: wallet,
+      direction: "in",
+      amount,
+      sourceType: "travel_commission_recovery",
+      sourceId: paymentId,
+      sourceNo: recovery.recoveryNo,
+      referenceType: "receipt",
+      referenceId: recovery._id,
+      referenceNo: recovery.recoveryNo,
+      transactionRef: String(input.transactionRef || "").trim(),
+      entryDate: paymentDate,
+      note: input.note || `Commission recovery ${recovery.recoveryNo}`,
+      actorId: input.actorId,
+      actorName: input.actorName,
+      session,
+    });
+    const outstanding = roundMoney(Math.max(0, Number(recovery.outstandingAmount || 0) - amount));
+    recovery.outstandingAmount = outstanding;
+    recovery.status = outstanding <= 0.005 ? "recovered" : "partially_recovered";
+    if (outstanding <= 0.005) recovery.recoveredAt = new Date();
+    const payments = Array.isArray(recovery.payments) ? recovery.payments : [];
+    payments.push({
+      paymentId,
+      amount,
+      method,
+      walletAccountId: wallet._id,
+      paymentDate,
+      transactionRef: String(input.transactionRef || "").trim(),
+      journalKey: postingKey,
+      idempotencyKey: input.idempotencyKey || undefined,
+      receivedBy: input.actorId,
+      receivedByName: input.actorName,
+    });
+    recovery.payments = payments as never;
+    await recovery.save(session ? { session } : undefined);
+    await recordTravelAudit({
+      module: "commissions",
+      entityType: "TravelCommissionRecovery",
+      entityId: String(recovery._id),
+      action: "recovery_receipt",
+      summary: `Recovered ${amount} BDT of commission recovery ${recovery.recoveryNo}`,
+      meta: { recoveryNo: recovery.recoveryNo, amount, outstandingAfter: outstanding, method, walletAccountId: String(wallet._id) },
+      actorId: input.actorId,
+      actorName: input.actorName,
+      session,
+    });
+    return { recovery: recovery.toObject(), deduplicated: false };
+  });
 }
 
 export async function getAgentCommissionSummary(agentId: string) {

@@ -6,6 +6,7 @@ import { useLocale } from "next-intl";
 import { CreditCard, Eye, FileDown, Plus, Printer, Search } from "lucide-react";
 import { AlertBanner, EmptyState, Field, Modal, PageHeader, TableSkeleton } from "@/components/ui";
 import { usePaymentAccounts } from "@/components/travel/PaymentAccountFields";
+import { TRAVEL_PAYMENT_METHODS, TRAVEL_PAYMENT_METHOD_LABELS, type TravelPaymentMethod } from "@/lib/travel/payment-methods";
 import RecordPaymentModal from "@/components/travel/RecordPaymentModal";
 import { DynamicPurposeFields } from "@/components/travel/DynamicPurposeFields";
 import { fmtDate, moneyTk, newIdempotencyKey, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
@@ -44,6 +45,7 @@ type InvoiceRow = {
   invoiceDate: string;
   dueDate?: string;
   isOverdue: boolean;
+  passengerShares?: Array<{ _id?: string; passengerId?: string; passengerName?: string; totalAmount: number; paidAmount: number; outstandingAmount: number; paymentStatus: string }>;
 };
 
 export default function SmartDynamicInvoicesPage() {
@@ -81,7 +83,7 @@ export default function SmartDynamicInvoicesPage() {
   const [notes, setNotes] = useState("");
 
   const [initPayAmt, setInitPayAmt] = useState("0");
-  const [initPayMethod, setInitPayMethod] = useState<"cash" | "bank">("cash");
+  const [initPayMethod, setInitPayMethod] = useState<TravelPaymentMethod>("cash");
   const [initAccountId, setInitAccountId] = useState("");
   const [initPayerAgentId, setInitPayerAgentId] = useState("");
   const [transactionRef, setTransactionRef] = useState("");
@@ -163,8 +165,8 @@ export default function SmartDynamicInvoicesPage() {
 
   async function submitInvoice(e: FormEvent) {
     e.preventDefault();
-    if (Number(initPayAmt || 0) > 0 && initPayMethod === "bank" && !initAccountId) {
-      setBanner({ tone: "error", message: "Select an active bank account for bank payment." });
+    if (Number(initPayAmt || 0) > 0 && initPayMethod !== "cash" && !initAccountId) {
+      setBanner({ tone: "error", message: `Select an active ${TRAVEL_PAYMENT_METHOD_LABELS[initPayMethod]} account for this payment.` });
       return;
     }
     setSaving(true);
@@ -190,7 +192,7 @@ export default function SmartDynamicInvoicesPage() {
               ? {
                   amount: Number(initPayAmt),
                   method: initPayMethod,
-                  bankAccountId: initPayMethod === "bank" ? initAccountId : undefined,
+                  bankAccountId: initPayMethod !== "cash" ? initAccountId : undefined,
                   transactionRef,
                   payerAgentId: initPayerAgentId || undefined,
                 }
@@ -228,6 +230,9 @@ export default function SmartDynamicInvoicesPage() {
           subtitle="Service-driven billing for Air Ticket, Umrah, Hajj, Visa, Hotel, Medical, BMET & custom purposes."
           actions={
             <>
+              <Link href="/travel/shared-invoices" className="gp-btn gp-btn-ghost">
+                Shared Invoices
+              </Link>
               <button type="button" className="gp-btn gp-btn-ghost" onClick={() => window.print()}>
                 <Printer className="h-4 w-4" /> Print List
               </button>
@@ -443,9 +448,8 @@ export default function SmartDynamicInvoicesPage() {
             <div className="gp-form-grid">
               <Field label="Paid Now (BDT)"><input type="number" min="0" step="0.01" max={totalNet} className="gp-input" value={initPayAmt} onChange={(e) => setInitPayAmt(e.target.value)} /></Field>
               <Field label="Payment Method">
-                <select className="gp-input" value={initPayMethod} onChange={(e) => { setInitPayMethod(e.target.value as "cash" | "bank"); setInitAccountId(""); }}>
-                  <option value="cash">Cash</option>
-                  <option value="bank">Bank</option>
+                <select className="gp-input" value={initPayMethod} onChange={(e) => { setInitPayMethod(e.target.value as TravelPaymentMethod); setInitAccountId(""); }}>
+                  {TRAVEL_PAYMENT_METHODS.map((value) => <option key={value} value={value}>{TRAVEL_PAYMENT_METHOD_LABELS[value]}</option>)}
                 </select>
               </Field>
               <Field label="Paid By (Agent, optional)">
@@ -454,28 +458,28 @@ export default function SmartDynamicInvoicesPage() {
                   {agents.map((a) => <option key={a._id} value={a._id}>{a.name} ({a.agentCode})</option>)}
                 </select>
               </Field>
-              {initPayMethod === "bank" ? (
+              {initPayMethod !== "cash" ? (
                 <>
-                  <Field label="Bank Account *">
+                  <Field label={`${TRAVEL_PAYMENT_METHOD_LABELS[initPayMethod]} Account *`}>
                     <select className="gp-input" required value={initAccountId} onChange={(e) => setInitAccountId(e.target.value)}>
-                      <option value="">Select bank account</option>
-                      {createAccounts.banks.map((bank) => (
+                      <option value="">Select {TRAVEL_PAYMENT_METHOD_LABELS[initPayMethod]} account</option>
+                      {createAccounts.banks.filter((bank) => bank.type === initPayMethod).map((bank) => (
                         <option key={bank.id} value={bank.id}>{bank.label}</option>
                       ))}
                     </select>
-                    {createAccounts.loading ? <p className="text-xs text-slate-500">Loading bank accounts…</p> : null}
+                    {createAccounts.loading ? <p className="text-xs text-slate-500">Loading payment accounts...</p> : null}
                     {createAccounts.error ? <p className="text-xs font-semibold text-rose-700">{createAccounts.error}</p> : null}
-                    {!createAccounts.loading && !createAccounts.error && createAccounts.banks.length === 0 ? (
+                    {!createAccounts.loading && !createAccounts.error && createAccounts.banks.filter((bank) => bank.type === initPayMethod).length === 0 ? (
                       <p className="text-xs font-semibold text-rose-700">
-                        No active bank accounts configured.{" "}
+                        No active {TRAVEL_PAYMENT_METHOD_LABELS[initPayMethod]} accounts configured.{" "}
                         {createAccounts.canManage ? (
-                          <Link href="/travel/finance#bank-accounts" className="underline">Manage Bank Accounts</Link>
+                          <Link href="/travel/finance#bank-accounts" className="underline">Manage Payment Accounts</Link>
                         ) : null}
                       </p>
                     ) : createAccounts.canManage ? (
                       <p className="text-xs text-slate-500">
                         Need another account?{" "}
-                        <Link href="/travel/finance#bank-accounts" className="font-semibold text-[#0369A1] underline">Manage Bank Accounts</Link>
+                        <Link href="/travel/finance#bank-accounts" className="font-semibold text-[#0369A1] underline">Manage Payment Accounts</Link>
                       </p>
                     ) : null}
                   </Field>
@@ -497,7 +501,7 @@ export default function SmartDynamicInvoicesPage() {
 
           <div className="flex justify-end gap-2">
             <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setCreateOpen(false)}>Cancel</button>
-            <button type="submit" disabled={saving || (Number(initPayAmt || 0) > 0 && initPayMethod === "bank" && !initAccountId)} className="gp-btn gp-btn-primary">{saving ? "Creating..." : "Create Invoice"}</button>
+            <button type="submit" disabled={saving || (Number(initPayAmt || 0) > 0 && initPayMethod !== "cash" && !initAccountId)} className="gp-btn gp-btn-primary">{saving ? "Creating..." : "Create Invoice"}</button>
           </div>
         </form>
       </Modal>

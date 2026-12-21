@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { AlertBanner, Field, Modal, PageHeader } from "@/components/ui";
 import { fmtDate, moneyTk, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
+import { TRAVEL_PAYMENT_METHODS, TRAVEL_PAYMENT_METHOD_LABELS, type TravelPaymentMethod } from "@/lib/travel/payment-methods";
 
 type AgentDocMeta = {
   _id: string;
@@ -154,7 +155,7 @@ type OpenInvoiceOption = {
   paymentStatus?: string;
 };
 
-type BankOption = { id: string; name: string; label?: string; accountNoMasked?: string };
+type BankOption = { id: string; name: string; label?: string; accountNoMasked?: string; type?: string };
 
 function fmtDocBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
@@ -192,7 +193,7 @@ export default function AgentStatementPage() {
   const [receiptOpen, setReceiptOpen] = useState(false);
   const [receiptForm, setReceiptForm] = useState({
     amount: "",
-    method: "cash" as "cash" | "bank",
+    method: "cash" as TravelPaymentMethod,
     bankAccountId: "",
     paymentDate: new Date().toISOString().slice(0, 10),
     transactionRef: "",
@@ -213,7 +214,7 @@ export default function AgentStatementPage() {
   const [payoutCommission, setPayoutCommission] = useState<AgentCommissionRow | null>(null);
   const [payoutForm, setPayoutForm] = useState({
     amount: "",
-    method: "cash" as "cash" | "bank",
+    method: "cash" as TravelPaymentMethod,
     bankAccountId: "",
     paymentDate: new Date().toISOString().slice(0, 10),
     transactionRef: "",
@@ -349,8 +350,8 @@ export default function AgentStatementPage() {
       setReceiptError("Enter a receipt amount greater than zero.");
       return;
     }
-    if (receiptForm.method === "bank" && !receiptForm.bankAccountId) {
-      setReceiptError("Select a bank account for a bank receipt.");
+    if (receiptForm.method !== "cash" && !receiptForm.bankAccountId) {
+      setReceiptError("Select a payment account for a non-cash receipt.");
       return;
     }
     const allocations = Object.entries(receiptAlloc)
@@ -369,7 +370,7 @@ export default function AgentStatementPage() {
         body: JSON.stringify({
           amount,
           method: receiptForm.method,
-          bankAccountId: receiptForm.method === "bank" ? receiptForm.bankAccountId : undefined,
+          bankAccountId: receiptForm.method !== "cash" ? receiptForm.bankAccountId : undefined,
           paymentDate: receiptForm.paymentDate,
           transactionRef: receiptForm.transactionRef,
           note: receiptForm.note,
@@ -551,8 +552,8 @@ export default function AgentStatementPage() {
       setPayoutError("Enter a payout amount greater than zero.");
       return;
     }
-    if (payoutForm.method === "bank" && !payoutForm.bankAccountId) {
-      setPayoutError("Select a bank account for a bank payout.");
+    if (payoutForm.method !== "cash" && !payoutForm.bankAccountId) {
+      setPayoutError("Select a payment account for a non-cash payout.");
       return;
     }
     setPayoutBusy(true);
@@ -564,7 +565,7 @@ export default function AgentStatementPage() {
         body: JSON.stringify({
           amount,
           method: payoutForm.method,
-          bankAccountId: payoutForm.method === "bank" ? payoutForm.bankAccountId : undefined,
+          bankAccountId: payoutForm.method !== "cash" ? payoutForm.bankAccountId : undefined,
           paymentDate: payoutForm.paymentDate,
           transactionRef: payoutForm.transactionRef,
           note: payoutForm.note,
@@ -1097,16 +1098,15 @@ export default function AgentStatementPage() {
               <input type="number" min="0" step="0.01" className="gp-input" value={receiptForm.amount} onChange={(e) => setReceiptForm({ ...receiptForm, amount: e.target.value })} />
             </Field>
             <Field label="Method">
-              <select className="gp-input" value={receiptForm.method} onChange={(e) => setReceiptForm({ ...receiptForm, method: e.target.value === "bank" ? "bank" : "cash" })}>
-                <option value="cash">Cash</option>
-                <option value="bank">Bank</option>
+              <select className="gp-input" value={receiptForm.method} onChange={(e) => setReceiptForm({ ...receiptForm, method: e.target.value as TravelPaymentMethod, bankAccountId: "" })}>
+                {TRAVEL_PAYMENT_METHODS.map((value) => <option key={value} value={value}>{TRAVEL_PAYMENT_METHOD_LABELS[value]}</option>)}
               </select>
             </Field>
-            {receiptForm.method === "bank" ? (
-              <Field label="Bank Account">
+            {receiptForm.method !== "cash" ? (
+              <Field label={`${TRAVEL_PAYMENT_METHOD_LABELS[receiptForm.method]} Account`}>
                 <select className="gp-input" value={receiptForm.bankAccountId} onChange={(e) => setReceiptForm({ ...receiptForm, bankAccountId: e.target.value })}>
-                  <option value="">Select bank</option>
-                  {banks.map((bank) => <option key={bank.id} value={bank.id}>{bank.label || bank.name}</option>)}
+                  <option value="">Select {TRAVEL_PAYMENT_METHOD_LABELS[receiptForm.method]} account</option>
+                  {banks.filter((bank) => bank.type === receiptForm.method).map((bank) => <option key={bank.id} value={bank.id}>{bank.label || bank.name}</option>)}
                 </select>
               </Field>
             ) : null}
@@ -1251,16 +1251,15 @@ export default function AgentStatementPage() {
               <input type="number" min="0" step="0.01" className="gp-input" value={payoutForm.amount} onChange={(e) => setPayoutForm({ ...payoutForm, amount: e.target.value })} />
             </Field>
             <Field label="Method">
-              <select className="gp-input" value={payoutForm.method} onChange={(e) => setPayoutForm({ ...payoutForm, method: e.target.value === "bank" ? "bank" : "cash" })}>
-                <option value="cash">Cash</option>
-                <option value="bank">Bank</option>
+              <select className="gp-input" value={payoutForm.method} onChange={(e) => setPayoutForm({ ...payoutForm, method: e.target.value as TravelPaymentMethod, bankAccountId: "" })}>
+                {TRAVEL_PAYMENT_METHODS.map((value) => <option key={value} value={value}>{TRAVEL_PAYMENT_METHOD_LABELS[value]}</option>)}
               </select>
             </Field>
-            {payoutForm.method === "bank" ? (
-              <Field label="Bank Account">
+            {payoutForm.method !== "cash" ? (
+              <Field label={`${TRAVEL_PAYMENT_METHOD_LABELS[payoutForm.method]} Account`}>
                 <select className="gp-input" value={payoutForm.bankAccountId} onChange={(e) => setPayoutForm({ ...payoutForm, bankAccountId: e.target.value })}>
-                  <option value="">Select bank</option>
-                  {banks.map((bank) => <option key={bank.id} value={bank.id}>{bank.label || bank.name}</option>)}
+                  <option value="">Select {TRAVEL_PAYMENT_METHOD_LABELS[payoutForm.method]} account</option>
+                  {banks.filter((bank) => bank.type === payoutForm.method).map((bank) => <option key={bank.id} value={bank.id}>{bank.label || bank.name}</option>)}
                 </select>
               </Field>
             ) : null}

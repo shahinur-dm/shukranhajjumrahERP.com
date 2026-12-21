@@ -3,6 +3,7 @@ import {
   HajjSeason,
   PassengerTask,
   SalesTravelLink,
+  TravelCompletionRecord,
   TravelCreditNote,
   TravelInvoice,
   TravelPayment,
@@ -30,7 +31,7 @@ export type InvoiceEligibility = {
   eligibilityDate: Date | null;
   eligible: boolean;
   reasons: string[];
-  completionSource: "ticket_delivery" | "umrah_group_completed" | "hajj_undefined" | "not_applicable";
+  completionSource: "ticket_delivery" | "umrah_group_completed" | "hajj_undefined" | "manual_completion" | "not_applicable";
 };
 
 function later(a: Date | null, b: Date | null): Date | null {
@@ -104,6 +105,13 @@ export async function getInvoiceCompletion(
   },
 ): Promise<{ date: Date | null; source: InvoiceEligibility["completionSource"]; reason?: string }> {
   const purposeCode = String(invoice.purposeCode || "");
+  const manualCompletion = await TravelCompletionRecord.findOne({ invoiceId: invoice._id, status: "confirmed" })
+    .select("completionDate")
+    .lean() as { completionDate?: Date | string } | null;
+  if (manualCompletion?.completionDate) {
+    const date = new Date(manualCompletion.completionDate);
+    if (!Number.isNaN(date.getTime())) return { date, source: "manual_completion" };
+  }
   if (purposeCode === "air_ticket") {
     const task = await PassengerTask.findOne({ ticketInvoiceId: invoice._id, ticketMode: "standalone" })
       .select("ticketDeliveredAt completionDate ticketMode ticketInvoiceId")

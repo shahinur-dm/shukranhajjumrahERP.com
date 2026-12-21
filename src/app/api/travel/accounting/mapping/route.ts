@@ -17,8 +17,15 @@ const EXPECTED_TYPES: Record<TravelAccountRole, string[]> = {
   directCost: ["expense"],
   commissionExpense: ["expense"],
   commissionPayable: ["liability"],
+  commissionRecoveryReceivable: ["asset"],
   openingEquity: ["equity"],
   salesPaymentClearing: ["asset", "liability", "equity"],
+  salaryExpense: ["expense"],
+  salaryPayable: ["liability"],
+  employeeAdvances: ["asset"],
+  otherDeductionsPayable: ["liability"],
+  officeExpense: ["expense"],
+  deferredRevenue: ["liability"],
 };
 
 export async function GET() {
@@ -41,6 +48,7 @@ export async function PUT(req: NextRequest) {
   const enabled = Boolean(body.enabled);
   const accounts = (body.accounts || {}) as Record<string, string>;
   const walletRows = Array.isArray(body.wallets) ? body.wallets : [];
+  const recognitionMode = body.recognition?.mode === "completion" ? "completion" : "invoice_issue";
 
   const ledgerIds = [...new Set([...TRAVEL_ACCOUNT_ROLES.map((role) => String(accounts[role] || "")).filter(Boolean), ...walletRows.map((w: { ledgerAccountId?: unknown }) => String(w.ledgerAccountId || ""))])];
   if (ledgerIds.some((id) => !id)) return NextResponse.json({ error: "accounting_mapping_incomplete" }, { status: 400 });
@@ -76,6 +84,12 @@ export async function PUT(req: NextRequest) {
         enabled,
         accounts: Object.fromEntries(TRAVEL_ACCOUNT_ROLES.map((role) => [role, accounts[role] || null])),
         wallets: walletRows.map((w: { walletId?: unknown; ledgerAccountId?: unknown }) => ({ walletId: w.walletId, ledgerAccountId: w.ledgerAccountId })),
+        recognition: {
+          mode: recognitionMode,
+          approvedAt: recognitionMode === "completion" ? new Date() : null,
+          approvedBy: recognitionMode === "completion" ? session.id : null,
+          note: String(body.recognition?.note || "").trim(),
+        },
         updatedBy: session.id,
         updatedByName: session.name,
       },

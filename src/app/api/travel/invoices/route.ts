@@ -3,6 +3,7 @@ import { connectDB } from "@/lib/db";
 import { ensureTravelDefaults } from "@/lib/travel/defaults";
 import { createTravelInvoiceAtomic } from "@/lib/travel/invoice-service";
 import { paymentErrorMessage } from "@/lib/travel/payment-accounts";
+import { normalizeTravelPaymentMethod } from "@/lib/travel/payment-methods";
 import { hasTravelPermission, requireTravelPermission } from "@/lib/travel/rbac";
 import { validatePurposeDetails, type PurposeFieldDef } from "@/lib/travel/purpose-schema";
 import { TravelInvoice, WorkPurpose } from "@/models/travel";
@@ -102,9 +103,29 @@ export async function POST(req: NextRequest) {
         );
       }
     }
+    const rawShares = Array.isArray(body.passengerShares) ? body.passengerShares : [];
+    const primaryPassengerId = String(body.passengerId || rawShares[0]?.passengerId || "");
     const res = await createTravelInvoiceAtomic({
       purposeId: String(body.purposeId || ""),
-      passengerId: String(body.passengerId || ""),
+      passengerId: primaryPassengerId,
+      passengerShares: rawShares.length
+        ? rawShares.map((share: Record<string, unknown>) => ({
+            passengerId: String(share.passengerId || ""),
+            packageRate: share.packageRate !== undefined ? Number(share.packageRate) : undefined,
+            items: Array.isArray(share.items) ? (share.items as Array<Record<string, unknown>>).map((item) => ({
+              description: item.description ? String(item.description) : "",
+              serviceType: item.serviceType ? String(item.serviceType) : "",
+              quantity: Number(item.quantity || 1),
+              unitPrice: Number(item.unitPrice || 0),
+              amount: item.amount !== undefined ? Number(item.amount) : undefined,
+              discount: Number(item.discount || 0),
+            })) : undefined,
+            subtotal: share.subtotal !== undefined ? Number(share.subtotal || 0) : undefined,
+            discount: share.discount !== undefined ? Number(share.discount || 0) : undefined,
+            tax: share.tax !== undefined ? Number(share.tax || 0) : undefined,
+            note: share.note ? String(share.note) : "",
+          }))
+        : undefined,
       clientType: body.clientType,
       agentId: body.agentId ? String(body.agentId) : undefined,
       umrahGroupId: body.umrahGroupId ? String(body.umrahGroupId) : undefined,
@@ -121,15 +142,22 @@ export async function POST(req: NextRequest) {
         body.initialPayment && Number(body.initialPayment.amount || 0) > 0
           ? {
               amount: Number(body.initialPayment.amount),
-              method: body.initialPayment.method === "bank" ? "bank" : "cash",
+              method: normalizeTravelPaymentMethod(body.initialPayment.method),
               bankAccountId:
-                body.initialPayment.method === "bank" ? String(body.initialPayment.bankAccountId || "") : undefined,
+                normalizeTravelPaymentMethod(body.initialPayment.method) !== "cash" ? String(body.initialPayment.bankAccountId || "") : undefined,
               bankName: body.initialPayment.bankName,
               bankAccount: body.initialPayment.bankAccount,
               transactionRef: body.initialPayment.transactionRef,
               paymentDate: body.initialPayment.paymentDate,
               note: body.initialPayment.note,
               payerAgentId: body.initialPayment.payerAgentId ? String(body.initialPayment.payerAgentId) : undefined,
+              passengerAllocations: Array.isArray(body.initialPayment.passengerAllocations)
+                ? body.initialPayment.passengerAllocations.map((allocation: Record<string, unknown>) => ({
+                    shareId: allocation.shareId ? String(allocation.shareId) : undefined,
+                    passengerId: allocation.passengerId ? String(allocation.passengerId) : undefined,
+                    amount: Number(allocation.amount || 0),
+                  }))
+                : undefined,
             }
           : undefined,
       vendorCostEntry:

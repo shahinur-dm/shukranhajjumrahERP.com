@@ -6,6 +6,7 @@ import { Field, Modal } from "@/components/ui";
 import { usePaymentAccounts } from "@/components/travel/PaymentAccountFields";
 import { moneyTk, newIdempotencyKey } from "@/components/travel/TravelUI";
 import { BRAND } from "@/lib/brand";
+import { TRAVEL_PAYMENT_METHODS, TRAVEL_PAYMENT_METHOD_LABELS, type TravelPaymentMethod } from "@/lib/travel/payment-methods";
 
 export type PayInvoiceLike = {
   _id: string;
@@ -21,11 +22,20 @@ export type PayInvoiceLike = {
   outstandingAmount: number;
   paymentStatus: string;
   paymentDate?: string;
+  passengerShares?: Array<{
+    _id?: string;
+    passengerId?: string;
+    passengerName?: string;
+    totalAmount: number;
+    paidAmount: number;
+    outstandingAmount: number;
+    paymentStatus: string;
+  }>;
 };
 
 type Line = {
   key: string;
-  method: "cash" | "bank";
+  method: TravelPaymentMethod;
   amount: string;
   bankAccountId: string;
   transactionRef: string;
@@ -82,6 +92,7 @@ export default function RecordPaymentModal({
   const [payerAgentId, setPayerAgentId] = useState("");
   const [note, setNote] = useState("");
   const [opKey, setOpKey] = useState("");
+  const [shareAmounts, setShareAmounts] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const { banks, loading: banksLoading, error: banksError } = usePaymentAccounts(open);
@@ -98,6 +109,7 @@ export default function RecordPaymentModal({
       setNote("");
       setError("");
       setOpKey(newIdempotencyKey("pay"));
+      setShareAmounts({});
       setBusy(false);
     }, 0);
     return () => clearTimeout(t);
@@ -107,10 +119,15 @@ export default function RecordPaymentModal({
   const subtotal = num(invoice?.subtotal ?? (num(invoice?.totalAmount) + num(invoice?.discount)));
   const existingDiscount = num(invoice?.discount);
   const previousPayments = num(invoice?.paidAmount);
+  const shares = Array.isArray(invoice?.passengerShares) ? invoice!.passengerShares! : [];
+  const isShared = shares.length > 0;
+  const shareAmountTotal = num(Object.values(shareAmounts).reduce((sum, value) => sum + num(value), 0));
+  const manualShareMode = Object.values(shareAmounts).some((value) => num(value) > 0);
 
   const paymentsTotal = useMemo(() => num(lines.reduce((sum, l) => sum + num(l.amount), 0)), [lines]);
   const cashTotal = useMemo(() => num(lines.filter((l) => l.method === "cash").reduce((s, l) => s + num(l.amount), 0)), [lines]);
   const bankTotal = useMemo(() => num(lines.filter((l) => l.method === "bank").reduce((s, l) => s + num(l.amount), 0)), [lines]);
+  const mobileTotal = useMemo(() => num(lines.filter((l) => l.method !== "cash" && l.method !== "bank").reduce((s, l) => s + num(l.amount), 0)), [lines]);
 
   const extraDiscount = useMemo(() => {
     if (discountType === "none") return 0;
@@ -127,7 +144,7 @@ export default function RecordPaymentModal({
   const statusAfter = remainingDue <= 0.005 ? "paid" : cumulativePaid > 0 ? "partial" : "unpaid";
   const discountSettledOnly = paymentsTotal <= 0 && extraDiscount > 0 && remainingDue <= 0.005;
 
-  function addLine(method: "cash" | "bank") {
+  function addLine(method: TravelPaymentMethod) {
     setLines((prev) => [...prev, { key: `l${Date.now()}${prev.length}`, method, amount: "", bankAccountId: "", transactionRef: "" }]);
   }
   function removeLine(key: string) {
@@ -144,7 +161,19 @@ export default function RecordPaymentModal({
     });
   }
 
-  function printReceipt(result: { payment?: { receiptNo?: string; allocations?: Array<Record<string, unknown>> }; invoice?: Record<string, unknown> } | null, amounts: { paymentsTotal: number; extraDiscount: number; remainingDue: number; cashTotal: number; bankTotal: number; cumulativePaid: number; netPayable: number }) {
+  function fillShareAllocations() {
+    let remaining = paymentsTotal;
+    const next: Record<string, string> = {};
+    for (const share of shares) {
+      if (remaining <= 0.005) break;
+      const take = num(Math.min(Math.max(0, num(share.outstandingAmount)), remaining));
+      if (take > 0) next[String(share._id || "")] = String(take);
+      remaining = num(remaining - take);
+    }
+    setShareAmounts(next);
+  }
+
+  function printReceipt(result: { payment?: { receiptNo?: string; allocations?: Array<Record<string, unknown>> }; invoice?: Record<string, unknown> } | null, amounts: { paymentsTotal: number; extraDiscount: number; remainingDue: number; cashTotal: number; bankTotal: number; mobileTotal: number; cumulativePaid: number; netPayable: number }) {
     if (!invoice) return;
     const r = result || {};
     const payment = r.payment || {};
@@ -164,7 +193,7 @@ export default function RecordPaymentModal({
         <tr><td>Existing Discount</td><td class="right">${esc(moneyTk(existingDiscount))}</td></tr>
         <tr><td>Additional Discount</td><td class="right">${esc(moneyTk(amounts.extraDiscount))}</td></tr>
         <tr><td>Net Payable</td><td class="right">${esc(moneyTk(amounts.netPayable))}</td></tr>
-        <tr><td>Payment This Receipt (Cash ${esc(moneyTk(amounts.cashTotal))} + Bank ${esc(moneyTk(amounts.bankTotal))})</td><td class="right">${esc(moneyTk(amounts.paymentsTotal))}</td></tr>
+        <tr><td>Payment This Receipt (Cash ${esc(moneyTk(amounts.cashTotal))} + Bank ${esc(moneyTk(amounts.bankTotal))} + Mobile ${esc(moneyTk(amounts.mobileTotal))})</td><td class="right">${esc(moneyTk(amounts.paymentsTotal))}</td></tr>
         <tr><td>Cumulative Paid</td><td class="right">${esc(moneyTk(amounts.cumulativePaid))}</td></tr>
         <tr><td><strong>Remaining Due</strong></td><td class="right"><strong>${esc(moneyTk(amounts.remainingDue))}</strong></td></tr>
       </tbody></table>
@@ -178,8 +207,8 @@ export default function RecordPaymentModal({
     setError("");
     const validLines = lines.filter((l) => num(l.amount) > 0);
     for (const line of validLines) {
-      if (line.method === "bank" && !line.bankAccountId) {
-        setError("Select a bank account for every bank payment line.");
+      if (line.method !== "cash" && !line.bankAccountId) {
+        setError(`Select a ${TRAVEL_PAYMENT_METHOD_LABELS[line.method]} account for every non-cash payment line.`);
         return;
       }
       if (num(line.amount) <= 0) {
@@ -193,7 +222,7 @@ export default function RecordPaymentModal({
       return;
     }
     if (validLines.length === 0 && extraDiscount <= 0) {
-      setError("Add at least one Cash or Bank payment line (or an approved discount settlement).");
+      setError("Add at least one Cash, Bank or Mobile Banking payment line (or an approved discount settlement).");
       return;
     }
     if (extraDiscount > 0 && discountType !== "none" && !canApplyDiscount) {
@@ -216,6 +245,19 @@ export default function RecordPaymentModal({
       setError("A discount without a payment line must settle the remaining balance.");
       return;
     }
+    if (isShared && manualShareMode) {
+      if (Math.abs(shareAmountTotal - paymentsTotal) > 0.01) {
+        setError("Passenger allocations must add up to the payment total.");
+        return;
+      }
+      for (const share of shares) {
+        const amount = num(shareAmounts[String(share._id || "")]);
+        if (amount > num(share.outstandingAmount) + 0.005) {
+          setError(`${share.passengerName || "Passenger"} allocation exceeds their outstanding balance.`);
+          return;
+        }
+      }
+    }
 
     setBusy(true);
     try {
@@ -226,13 +268,22 @@ export default function RecordPaymentModal({
           payments: validLines.map((l) => ({
             method: l.method,
             amount: num(l.amount),
-            bankAccountId: l.method === "bank" ? l.bankAccountId : undefined,
+            bankAccountId: l.method !== "cash" ? l.bankAccountId : undefined,
             transactionRef: l.transactionRef,
           })),
           discount: extraDiscount > 0 ? { type: discountType, value: num(discountValue), reason: discountReason.trim() } : undefined,
           paymentDate,
           note,
           payerAgentId: payerAgentId || undefined,
+          passengerAllocations: isShared && manualShareMode
+            ? shares
+                .filter((share) => num(shareAmounts[String(share._id || "")]) > 0)
+                .map((share) => ({
+                  shareId: String(share._id || ""),
+                  passengerId: share.passengerId,
+                  amount: num(shareAmounts[String(share._id || "")]),
+                }))
+            : undefined,
           idempotencyKey: opKey,
         }),
       });
@@ -243,7 +294,7 @@ export default function RecordPaymentModal({
       if (paymentsTotal > 0) parts.push(`${moneyTk(paymentsTotal)} received`);
       if (extraDiscount > 0) parts.push(`${moneyTk(extraDiscount)} discount applied`);
       parts.push(`${moneyTk(remainingDue)} remaining`);
-      if (print) printReceipt(json?.data || null, { paymentsTotal, extraDiscount, remainingDue, cashTotal, bankTotal, cumulativePaid, netPayable });
+      if (print) printReceipt(json?.data || null, { paymentsTotal, extraDiscount, remainingDue, cashTotal, bankTotal, mobileTotal, cumulativePaid, netPayable });
       setBusy(false);
       onPaid(`${receiptNo}${parts.join(" · ")}.`);
     } catch (err) {
@@ -281,13 +332,14 @@ export default function RecordPaymentModal({
             </div>
             <div className="mt-2 space-y-2">
               {lines.map((line, i) => (
-                <div key={line.key} className={`rounded-xl border p-2.5 ${line.method === "cash" ? "border-emerald-200 bg-emerald-50/60" : "border-blue-200 bg-blue-50/60"}`}>
+                <div key={line.key} className={`rounded-xl border p-2.5 ${line.method === "cash" ? "border-emerald-200 bg-emerald-50/60" : line.method === "bank" ? "border-blue-200 bg-blue-50/60" : "border-violet-200 bg-violet-50/60"}`}>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
                     <div className="sm:col-span-2">
                       <Field label={`Method ${i + 1}`}>
-                        <select className="gp-input" value={line.method} onChange={(e) => updateLine(line.key, { method: e.target.value as "cash" | "bank", bankAccountId: "", transactionRef: "" })}>
-                          <option value="cash">Cash</option>
-                          <option value="bank">Bank</option>
+                        <select className="gp-input" value={line.method} onChange={(e) => updateLine(line.key, { method: e.target.value as TravelPaymentMethod, bankAccountId: "", transactionRef: "" })}>
+                          {TRAVEL_PAYMENT_METHODS.map((value) => (
+                            <option key={value} value={value}>{TRAVEL_PAYMENT_METHOD_LABELS[value]}</option>
+                          ))}
                         </select>
                       </Field>
                     </div>
@@ -296,13 +348,13 @@ export default function RecordPaymentModal({
                         <input type="number" min="0" step="0.01" className="gp-input" value={line.amount} onChange={(e) => updateLine(line.key, { amount: e.target.value })} />
                       </Field>
                     </div>
-                    {line.method === "bank" ? (
+                    {line.method !== "cash" ? (
                       <>
                         <div className="sm:col-span-4">
-                          <Field label="Bank Account">
+                          <Field label={`${TRAVEL_PAYMENT_METHOD_LABELS[line.method]} Account`}>
                             <select className="gp-input" value={line.bankAccountId} onChange={(e) => updateLine(line.key, { bankAccountId: e.target.value })}>
-                              <option value="">Select bank…</option>
-                              {banks.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+                              <option value="">Select {TRAVEL_PAYMENT_METHOD_LABELS[line.method]} account</option>
+                              {banks.filter((b) => b.type === line.method).map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
                             </select>
                           </Field>
                         </div>
@@ -325,15 +377,56 @@ export default function RecordPaymentModal({
                       ) : null}
                     </div>
                   </div>
-                  {line.method === "bank" && banks.length === 0 && !banksLoading ? (
-                    <p className="mt-1 text-[11px] font-semibold text-rose-700">{banksError || "No active bank accounts configured."}</p>
+                  {line.method !== "cash" && banks.filter((b) => b.type === line.method).length === 0 && !banksLoading ? (
+                    <p className="mt-1 text-[11px] font-semibold text-rose-700">{banksError || `No active ${TRAVEL_PAYMENT_METHOD_LABELS[line.method]} accounts configured.`}</p>
                   ) : null}
                 </div>
               ))}
             </div>
           </div>
 
-          {canApplyDiscount ? (
+          {isShared ? (
+            <div className="rounded-2xl border border-[#BAE6FD] bg-[#F0F9FF] p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-extrabold uppercase tracking-wider text-[#0369A1]">Passenger Allocation</p>
+                  <p className="text-[11px] text-[#475569]">Leave all blank to allocate in passenger order, or enter each passenger&apos;s share.</p>
+                </div>
+                <button type="button" className="gp-btn gp-btn-ghost text-xs" onClick={fillShareAllocations}>Auto Allocate (FIFO)</button>
+              </div>
+              <div className="mt-2 space-y-2">
+                {shares.map((share) => (
+                  <div key={String(share._id || share.passengerId || share.passengerName)} className="grid grid-cols-1 gap-2 rounded-xl border border-[#BAE6FD] bg-white p-2.5 sm:grid-cols-12 sm:items-end">
+                    <div className="sm:col-span-6">
+                      <p className="text-xs font-bold text-[#0F172A]">{share.passengerName || "Passenger"}</p>
+                      <p className="text-[11px] text-[#64748B]">Total {moneyTk(share.totalAmount)} · Outstanding {moneyTk(share.outstandingAmount)}</p>
+                    </div>
+                    <div className="sm:col-span-3">
+                      <Field label="Allocate Payment (BDT)">
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          max={share.outstandingAmount}
+                          className="gp-input"
+                          value={shareAmounts[String(share._id || "")] || ""}
+                          onChange={(e) => setShareAmounts((prev) => ({ ...prev, [String(share._id || "")]: e.target.value }))}
+                          placeholder="Auto"
+                        />
+                      </Field>
+                    </div>
+                    <div className="sm:col-span-3 text-right text-[11px]">
+                      {manualShareMode
+                        ? <span className="font-bold text-[#0369A1]">Manual: {moneyTk(shareAmountTotal)} / {moneyTk(paymentsTotal)}</span>
+                        : <span className="font-semibold text-[#64748B]">Automatic allocation</span>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {canApplyDiscount && !isShared ? (
             <div className="rounded-2xl border border-[#DDD6FE] bg-[#F5F3FF] p-3">
               <p className="text-xs font-extrabold uppercase tracking-wider text-[#6D28D9]">Discount / Concession</p>
               <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-12">
@@ -387,6 +480,7 @@ export default function RecordPaymentModal({
               <div className="flex justify-between gap-2"><span className="text-[#64748B]">Previous Payments</span><b>{moneyTk(previousPayments)}</b></div>
               <div className="flex justify-between gap-2"><span className="text-[#64748B]">Current Cash</span><b className="text-emerald-700">{moneyTk(cashTotal)}</b></div>
               <div className="flex justify-between gap-2"><span className="text-[#64748B]">Current Bank</span><b className="text-blue-700">{moneyTk(bankTotal)}</b></div>
+              <div className="flex justify-between gap-2"><span className="text-[#64748B]">Current Mobile Banking</span><b className="text-violet-700">{moneyTk(mobileTotal)}</b></div>
               <div className="flex justify-between gap-2"><span className="text-[#64748B]">Payment Total</span><b>{moneyTk(paymentsTotal)}</b></div>
               <div className="flex justify-between gap-2"><span className="text-[#64748B]">Additional Discount</span><b className="text-[#6D28D9]">{moneyTk(extraDiscount)}</b></div>
               <div className="flex justify-between gap-2"><span className="text-[#64748B]">Net Payable</span><b>{moneyTk(netPayable)}</b></div>

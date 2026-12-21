@@ -52,7 +52,7 @@ export default function VendorLedgerPage() {
   const [banner, setBanner] = useState<{ tone: "success" | "error"; message: string } | null>(null);
 
   const [payBill, setPayBill] = useState<VendorBillRow | null>(null);
-  const [payForm, setPayForm] = useState({ amount: "", method: "cash" as "cash" | "bank", bankAccountId: "", transactionRef: "", note: "" });
+  const [payForm, setPayForm] = useState({ amount: "", method: "cash" as "cash" | "bank" | "bkash" | "nagad" | "rocket", bankAccountId: "", transactionRef: "", note: "" });
   const [payKey, setPayKey] = useState("");
   const [paying, setPaying] = useState(false);
 
@@ -92,7 +92,7 @@ export default function VendorLedgerPage() {
           vendorBillId: payBill._id,
           amount: Number(payForm.amount),
           method: payForm.method,
-          bankAccountId: payForm.method === "bank" ? payForm.bankAccountId : undefined,
+          bankAccountId: payForm.method !== "cash" ? payForm.bankAccountId : undefined,
           transactionRef: payForm.transactionRef,
           note: payForm.note,
           idempotencyKey: payKey,
@@ -224,7 +224,7 @@ export default function VendorLedgerPage() {
             <PaymentAccountFields
               enabled={Boolean(payBill)}
               method={payForm.method}
-              onMethodChange={(method) => setPayForm((prev) => ({ ...prev, method, bankAccountId: method === "cash" ? "" : prev.bankAccountId }))}
+              onMethodChange={(method) => setPayForm((prev) => ({ ...prev, method, bankAccountId: "" }))}
               bankAccountId={payForm.bankAccountId}
               onBankAccountId={(bankAccountId) => setPayForm((prev) => ({ ...prev, bankAccountId }))}
               transactionRef={payForm.transactionRef}

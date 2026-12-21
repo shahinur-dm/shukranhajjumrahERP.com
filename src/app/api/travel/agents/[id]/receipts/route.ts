@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { paymentErrorMessage } from "@/lib/travel/payment-accounts";
+import { normalizeTravelPaymentMethod } from "@/lib/travel/payment-methods";
 import { createAgentReceipt } from "@/lib/travel/receipt-service";
 import { TravelReceipt } from "@/models/travel";
 
@@ -34,7 +35,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       payerType: "agent",
       payerName: body.payerName,
       amount: Number(body.amount || 0),
-      method: body.method === "bank" ? "bank" : "cash",
+      method: normalizeTravelPaymentMethod(body.method),
       bankAccountId: body.bankAccountId ? String(body.bankAccountId) : undefined,
       transactionRef: body.transactionRef,
       paymentDate: body.paymentDate,

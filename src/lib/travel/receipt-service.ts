@@ -13,6 +13,7 @@ import {
   reverseTravelJournal,
 } from "@/lib/travel/accounting";
 import { applyPaymentToHajjInstallments } from "@/lib/travel/invoice-service";
+import { normalizeTravelPaymentMethod, type TravelPaymentMethod } from "@/lib/travel/payment-methods";
 import { syncCommissionsForInvoice } from "@/lib/travel/commission-service";
 import { Account, JournalEntry } from "@/models";
 import {
@@ -128,7 +129,7 @@ export async function createAgentReceipt(input: {
   payerType?: "agent" | "direct" | "walk_in" | "other";
   payerName?: string;
   amount: number;
-  method: "cash" | "bank";
+  method: TravelPaymentMethod;
   bankAccountId?: string;
   transactionRef?: string;
   paymentDate?: string;
@@ -145,8 +146,8 @@ export async function createAgentReceipt(input: {
   }
   const amount = roundMoney(input.amount);
   if (amount <= 0) throw new Error("invalid_amount");
-  if (!["cash", "bank"].includes(input.method)) throw new Error("invalid_method");
-  if (input.method === "bank" && !String(input.bankAccountId || "").trim()) throw new Error("bank_account_required");
+  const method = normalizeTravelPaymentMethod(input.method);
+  if (method !== "cash" && !String(input.bankAccountId || "").trim()) throw new Error("bank_account_required");
   const paymentDate = input.paymentDate ? new Date(input.paymentDate) : new Date();
   if (Number.isNaN(paymentDate.getTime())) throw new Error("invalid_payment_date");
   const allocations = normalizeAllocations(input.allocations || []);
@@ -171,11 +172,11 @@ export async function createAgentReceipt(input: {
       invoiceRows.set(alloc.invoiceId, invoice);
     }
     const wallet = await resolvePaymentAccount({
-      method: input.method,
-      bankAccountId: input.method === "bank" ? String(input.bankAccountId || "") : undefined,
+      method,
+      bankAccountId: method !== "cash" ? String(input.bankAccountId || "") : undefined,
       session,
     });
-    const walletSnap = input.method === "bank" ? paymentAccountSnapshot(wallet) : null;
+    const walletSnap = method !== "cash" ? paymentAccountSnapshot(wallet) : null;
     const receiptNo = await nextTravelCode("travel_agent_receipt_no", "SHU-ARCP", session);
     const [receipt] = await TravelReceipt.create(
       [
@@ -185,7 +186,7 @@ export async function createAgentReceipt(input: {
           payerType,
           payerName: agentName,
           amount,
-          method: input.method,
+          method,
           walletAccountId: wallet._id,
           bankAccountId: walletSnap?.bankAccountId,
           bankName: walletSnap?.bankName || "",
@@ -262,7 +263,7 @@ export async function createAgentReceipt(input: {
         payerName: agentName,
         allocations: allocations,
         unallocatedAmount: unallocated,
-        method: input.method,
+        method,
       },
       actorId: input.actorId,
       actorName: input.actorName,
@@ -276,7 +277,7 @@ export async function createAgentReceipt(input: {
       entityId: String(receipt._id),
       action: "create",
       summary: `Agent receipt ${receiptNo} ${amount} BDT; allocated ${allocatedTotal}, advance ${unallocated}`,
-      meta: { receiptNo, agentId: input.agentId || null, amount, allocations, unallocatedAmount: unallocated, method: input.method },
+      meta: { receiptNo, agentId: input.agentId || null, amount, allocations, unallocatedAmount: unallocated, method },
       actorId: input.actorId,
       actorName: input.actorName,
       session,

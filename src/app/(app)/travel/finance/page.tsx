@@ -89,7 +89,7 @@ export default function TravelFinancePage() {
   const [billForm, setBillForm] = useState({ vendorId: "", passengerId: "", serviceType: "air_ticket", totalCost: "", description: "" });
 
   const [payBill, setPayBill] = useState<VendorBillRow | null>(null);
-  const [payForm, setPayForm] = useState({ amount: "", method: "cash" as "cash" | "bank", bankAccountId: "", transactionRef: "", note: "" });
+  const [payForm, setPayForm] = useState({ amount: "", method: "cash" as "cash" | "bank" | "bkash" | "nagad" | "rocket", bankAccountId: "", transactionRef: "", note: "" });
   const [payKey, setPayKey] = useState("");
   const [payError, setPayError] = useState("");
   const [accountsRefreshKey, setAccountsRefreshKey] = useState(0);
@@ -105,7 +105,7 @@ export default function TravelFinancePage() {
     invoiceId: "",
     vendorBillId: "",
     amount: "",
-    method: "cash" as "cash" | "bank",
+    method: "cash" as "cash" | "bank" | "bkash" | "nagad" | "rocket",
     bankAccountId: "",
     transactionRef: "",
     reason: "",
@@ -119,6 +119,9 @@ export default function TravelFinancePage() {
     outstandingAmount: number;
   }>>([]);
   const [refKey, setRefKey] = useState("");
+  const [refShares, setRefShares] = useState<Array<{ _id?: string; passengerId?: string; passengerName?: string; totalAmount: number; paidAmount: number; outstandingAmount: number }>>([]);
+  const [refShareAmounts, setRefShareAmounts] = useState<Record<string, string>>({});
+  const [refError, setRefError] = useState("");
 
   const [vndCreditOpen, setVndCreditOpen] = useState(false);
   const [vndCreditBusy, setVndCreditBusy] = useState(false);
@@ -173,6 +176,31 @@ export default function TravelFinancePage() {
     };
   }, [refModal, refForm.passengerId]);
 
+  useEffect(() => {
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      if (!refModal || refForm.refundType !== "customer_refund" || !refForm.invoiceId) {
+        setRefShares([]);
+        setRefShareAmounts({});
+        return;
+      }
+      fetch(`/api/travel/invoices/${refForm.invoiceId}`, { cache: "no-store" })
+        .then((res) => res.json())
+        .then((json) => {
+          if (cancelled) return;
+          setRefShares(Array.isArray(json.data?.passengerShares) ? json.data.passengerShares : []);
+          setRefShareAmounts({});
+        })
+        .catch(() => {
+          if (!cancelled) setRefShares([]);
+        });
+    }, 0);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [refModal, refForm.refundType, refForm.invoiceId]);
+
   async function createBill(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -197,8 +225,8 @@ export default function TravelFinancePage() {
   async function submitVendorPayment(e: FormEvent) {
     e.preventDefault();
     if (!payBill) return;
-    if (payForm.method === "bank" && !payForm.bankAccountId) {
-      setPayError("Select a bank account.");
+    if (payForm.method !== "cash" && !payForm.bankAccountId) {
+      setPayError("Select a payment account.");
       return;
     }
     setBusy(true);
@@ -211,7 +239,7 @@ export default function TravelFinancePage() {
           vendorBillId: payBill._id,
           amount: Number(payForm.amount),
           method: payForm.method,
-          bankAccountId: payForm.method === "bank" ? payForm.bankAccountId : undefined,
+          bankAccountId: payForm.method !== "cash" ? payForm.bankAccountId : undefined,
           transactionRef: payForm.transactionRef,
           note: payForm.note,
           idempotencyKey: payKey,
@@ -253,12 +281,42 @@ export default function TravelFinancePage() {
 
   async function createRefund(e: FormEvent) {
     e.preventDefault();
+    setRefError("");
+    const refundAmount = Number(refForm.amount || 0);
+    const manualRefundAllocations = refForm.refundType === "customer_refund" && refShares.length > 0 && Object.values(refShareAmounts).some((value) => Number(value || 0) > 0);
+    if (manualRefundAllocations) {
+      const allocated = Object.values(refShareAmounts).reduce((sum, value) => sum + Number(value || 0), 0);
+      if (Math.abs(allocated - refundAmount) > 0.01) {
+        setRefError("Passenger refund allocations must add up to the refund amount.");
+        return;
+      }
+      for (const share of refShares) {
+        const amount = Number(refShareAmounts[String(share._id || "")] || 0);
+        if (amount > Number(share.paidAmount || 0) + 0.005) {
+          setRefError(`${share.passengerName || "Passenger"} refund allocation exceeds their paid amount.`);
+          return;
+        }
+      }
+    }
     setBusy(true);
     try {
       const res = await fetch("/api/travel/refunds", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...refForm, amount: Number(refForm.amount), idempotencyKey: refKey }),
+        body: JSON.stringify({
+          ...refForm,
+          amount: refundAmount,
+          passengerAllocations: manualRefundAllocations
+            ? refShares
+                .filter((share) => Number(refShareAmounts[String(share._id || "")] || 0) > 0)
+                .map((share) => ({
+                  shareId: String(share._id || ""),
+                  passengerId: share.passengerId,
+                  amount: Number(refShareAmounts[String(share._id || "")] || 0),
+                }))
+            : undefined,
+          idempotencyKey: refKey,
+        }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.message || json.error || "Failed");
@@ -266,10 +324,23 @@ export default function TravelFinancePage() {
       setBanner({ tone: "success", message: "Refund recorded." });
       await load();
     } catch (err) {
+      setRefError(err instanceof Error ? err.message : "Error");
       setBanner({ tone: "error", message: err instanceof Error ? err.message : "Error" });
     } finally {
       setBusy(false);
     }
+  }
+
+  function fillRefShareAllocations() {
+    let remaining = Number(refForm.amount || 0);
+    const next: Record<string, string> = {};
+    for (const share of refShares) {
+      if (remaining <= 0.005) break;
+      const take = Math.min(Math.max(0, Number(share.paidAmount || 0)), remaining);
+      if (take > 0) next[String(share._id || "")] = String(Math.round((take + Number.EPSILON) * 100) / 100);
+      remaining = Math.round((remaining - take + Number.EPSILON) * 100) / 100;
+    }
+    setRefShareAmounts(next);
   }
 
   async function reverseRefund(refundId: string, refundNo: string) {
@@ -353,6 +424,12 @@ export default function TravelFinancePage() {
               <Link href="/travel/management-profit" className="gp-btn gp-btn-ghost">
                 Management Profit (Provisional)
               </Link>
+              <Link href="/travel/financial-reports" className="gp-btn gp-btn-ghost">
+                Financial Reports
+              </Link>
+              <Link href="/travel/accounting-controls" className="gp-btn gp-btn-ghost">
+                Accounting Controls
+              </Link>
               <button type="button" className="gp-btn gp-btn-ghost" onClick={() => window.print()}>
                 <Printer className="h-4 w-4" /> Print P&L
               </button>
@@ -372,6 +449,9 @@ export default function TravelFinancePage() {
                   transactionRef: "",
                   reason: "",
                 });
+                setRefError("");
+                setRefShares([]);
+                setRefShareAmounts({});
                 setRefModal(true);
               }}>
                 <Plus className="h-4 w-4" /> Record Refund
@@ -681,7 +761,7 @@ export default function TravelFinancePage() {
             <PaymentAccountFields
               enabled={Boolean(payBill)}
               method={payForm.method}
-              onMethodChange={(method) => setPayForm((prev) => ({ ...prev, method, bankAccountId: method === "cash" ? "" : prev.bankAccountId }))}
+              onMethodChange={(method) => setPayForm((prev) => ({ ...prev, method, bankAccountId: "" }))}
               bankAccountId={payForm.bankAccountId}
               onBankAccountId={(bankAccountId) => setPayForm((prev) => ({ ...prev, bankAccountId }))}
               transactionRef={payForm.transactionRef}
@@ -692,7 +772,7 @@ export default function TravelFinancePage() {
             {payError ? <p className="text-xs font-semibold text-rose-700">{payError}</p> : null}
             <div className="flex justify-end gap-2">
               <button type="button" className="gp-btn gp-btn-ghost" disabled={busy} onClick={() => setPayBill(null)}>Cancel</button>
-              <button type="submit" disabled={busy || (payForm.method === "bank" && !payForm.bankAccountId)} className="gp-btn gp-btn-primary">{busy ? "Processing..." : "Pay Vendor"}</button>
+              <button type="submit" disabled={busy || (payForm.method !== "cash" && !payForm.bankAccountId)} className="gp-btn gp-btn-primary">{busy ? "Processing..." : "Pay Vendor"}</button>
             </div>
           </form>
         ) : null}
@@ -786,12 +866,47 @@ export default function TravelFinancePage() {
               </select>
             </Field>
           )}
+          {refForm.refundType === "customer_refund" && refShares.length > 0 ? (
+            <div className="rounded-2xl border border-[#BAE6FD] bg-[#F0F9FF] p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-extrabold uppercase tracking-wider text-[#0369A1]">Passenger Refund Allocation</p>
+                  <p className="text-[11px] text-[#475569]">Leave blank to refund in passenger order, or enter each passenger&apos;s refund.</p>
+                </div>
+                <button type="button" className="gp-btn gp-btn-ghost text-xs" onClick={fillRefShareAllocations}>Auto Allocate (FIFO)</button>
+              </div>
+              <div className="mt-2 space-y-2">
+                {refShares.map((share) => (
+                  <div key={String(share._id || share.passengerId || share.passengerName)} className="grid grid-cols-1 gap-2 rounded-xl border border-[#BAE6FD] bg-white p-2.5 sm:grid-cols-12 sm:items-end">
+                    <div className="sm:col-span-7">
+                      <p className="text-xs font-bold text-[#0F172A]">{share.passengerName || "Passenger"}</p>
+                      <p className="text-[11px] text-[#64748B]">Paid {moneyTk(share.paidAmount)} · Outstanding {moneyTk(share.outstandingAmount)}</p>
+                    </div>
+                    <div className="sm:col-span-5">
+                      <Field label="Refund From This Passenger (BDT)">
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          max={share.paidAmount}
+                          className="gp-input"
+                          value={refShareAmounts[String(share._id || "")] || ""}
+                          onChange={(e) => setRefShareAmounts((prev) => ({ ...prev, [String(share._id || "")]: e.target.value }))}
+                          placeholder="Auto"
+                        />
+                      </Field>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
           <Field label="Amount (BDT) *"><input type="number" step="0.01" min="0.01" required className="gp-input" value={refForm.amount} onChange={(e) => setRefForm({ ...refForm, amount: e.target.value })} /></Field>
           <Field label="Reason"><input className="gp-input" value={refForm.reason} onChange={(e) => setRefForm({ ...refForm, reason: e.target.value })} /></Field>
           <PaymentAccountFields
             enabled={refModal}
             method={refForm.method}
-            onMethodChange={(method) => setRefForm((prev) => ({ ...prev, method, bankAccountId: method === "cash" ? "" : prev.bankAccountId }))}
+            onMethodChange={(method) => setRefForm((prev) => ({ ...prev, method, bankAccountId: "" }))}
             bankAccountId={refForm.bankAccountId}
             onBankAccountId={(bankAccountId) => setRefForm((prev) => ({ ...prev, bankAccountId }))}
             transactionRef={refForm.transactionRef}
@@ -802,6 +917,7 @@ export default function TravelFinancePage() {
           <p className="text-[0.68rem] text-[#64748B]">
             Customer refund reduces the invoice paid amount and reopens its due (Dr AR / Cr Cash-Bank). Vendor refund reduces the paid amount on the selected vendor bill (Dr Cash-Bank / Cr AP). No cost or revenue is posted twice. Credit notes that reduce invoice or vendor-bill value are recorded separately through the approved credit-note workflow.
           </p>
+          {refError ? <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">{refError}</p> : null}
           <div className="flex justify-end gap-2">
             <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setRefModal(false)}>Cancel</button>
             <button type="submit" disabled={busy} className="gp-btn gp-btn-primary">{busy ? "Saving..." : "Record Refund"}</button>

@@ -206,7 +206,7 @@ export default function HajjManagementPage() {
   const [detailLoading, setDetailLoading] = useState(false);
 
   const [payReg, setPayReg] = useState<RegRow | null>(null);
-  const [payForm, setPayForm] = useState({ amount: "", method: "cash" as "cash" | "bank", bankAccountId: "", transactionRef: "", paymentDate: "", note: "" });
+  const [payForm, setPayForm] = useState({ amount: "", method: "cash" as "cash" | "bank" | "bkash" | "nagad" | "rocket", bankAccountId: "", transactionRef: "", paymentDate: "", note: "" });
   const [payKey, setPayKey] = useState("");
   const [payBusy, setPayBusy] = useState(false);
 
@@ -1142,7 +1142,7 @@ export default function HajjManagementPage() {
             </Field>
             <PaymentAccountFields
               method={payForm.method}
-              onMethodChange={(method) => setPayForm({ ...payForm, method, bankAccountId: method === "bank" ? payForm.bankAccountId : "", transactionRef: "" })}
+              onMethodChange={(method) => setPayForm({ ...payForm, method, bankAccountId: "", transactionRef: "" })}
               bankAccountId={payForm.bankAccountId}
               onBankAccountId={(id) => setPayForm({ ...payForm, bankAccountId: id })}
               transactionRef={payForm.transactionRef}

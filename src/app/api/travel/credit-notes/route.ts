@@ -49,6 +49,7 @@ type CreditInvoiceDoc = DocumentLike & {
   agentId?: unknown;
   clientType: "agent" | "direct" | "walk_in";
   isVoided?: boolean;
+  passengerShares?: unknown[];
 };
 
 type CreditBillDoc = DocumentLike & {
@@ -107,6 +108,9 @@ export async function POST(req: NextRequest) {
         invoice = await TravelInvoice.findOne({ _id: String(body.invoiceId), isVoided: false })
           .session(txSession || null) as unknown as CreditInvoiceDoc;
         if (!invoice) throw new Error("invoice_not_found");
+        if (Array.isArray(invoice.passengerShares) && invoice.passengerShares.length > 0) {
+          throw new Error("shared_invoice_credit_note_not_supported");
+        }
         if (amount > roundMoney(invoice.outstandingAmount) + 0.005) throw new Error("credit_note_exceeds_outstanding");
         const serviceValue = roundMoney(Number(invoice.subtotal || 0) - Number(invoice.discount || 0));
         if (amount > serviceValue + 0.005) throw new Error("credit_note_exceeds_service_value");

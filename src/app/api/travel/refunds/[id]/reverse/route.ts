@@ -5,6 +5,14 @@ import { getTravelAccountingConfig, reverseTravelJournal } from "@/lib/travel/ac
 import { reverseCommissionAccrualsForInvoice, syncCommissionsForInvoice } from "@/lib/travel/commission-service";
 import { calcBillStatus, calcInvoiceAmounts, roundMoney } from "@/lib/travel/money";
 import { postAccountMovement, resolvePaymentAccount } from "@/lib/travel/payment-accounts";
+import { normalizeTravelPaymentMethod } from "@/lib/travel/payment-methods";
+import {
+  applyShareAllocations,
+  assertShareTotalsMatchParent,
+  resolveShareAllocations,
+  type RequestedShareAllocation,
+  type ShareLike,
+} from "@/lib/travel/passenger-shares";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { JournalEntry } from "@/models";
 import { AgentLedgerEntry, TravelInvoice, TravelRefund, VendorBill } from "@/models/travel";
@@ -52,6 +60,31 @@ export async function POST(req: NextRequest, ctx: Ctx) {
           tax: Number(inv.tax || 0),
           paidAmount: roundMoney(Number(inv.paidAmount || 0) + amount),
         });
+        const rawInvShares = Array.isArray(inv.passengerShares) ? inv.passengerShares as unknown as Array<ShareLike & { toObject?: () => ShareLike }> : [];
+        const invShares = rawInvShares.map((share) => (typeof share.toObject === "function" ? share.toObject() : { ...share }));
+        if (invShares.length) {
+          const requested = Array.isArray(refund.passengerAllocations) && refund.passengerAllocations.length
+            ? (refund.passengerAllocations as unknown as RequestedShareAllocation[])
+            : undefined;
+          const resolvedRestore = resolveShareAllocations(invShares, amount, "payment", requested);
+          const updatedShares = applyShareAllocations(
+            invShares.map((share) => ({ ...share })) as ShareLike[],
+            resolvedRestore.allocations,
+            "payment",
+          );
+          assertShareTotalsMatchParent(
+            {
+              subtotal: next.subtotal,
+              discount: next.discount,
+              tax: next.tax,
+              totalAmount: next.totalAmount,
+              paidAmount: next.paidAmount,
+              outstandingAmount: next.outstandingAmount,
+            },
+            updatedShares,
+          );
+          inv.passengerShares = updatedShares as never;
+        }
         inv.paidAmount = next.paidAmount;
         inv.outstandingAmount = next.outstandingAmount;
         inv.paymentStatus = next.paymentStatus;
@@ -91,8 +124,8 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       }
 
       const wallet = await resolvePaymentAccount({
-        method: refund.method === "bank" ? "bank" : "cash",
-        bankAccountId: refund.method === "bank" ? String(refund.bankAccountId || "") : undefined,
+        method: normalizeTravelPaymentMethod(refund.method),
+        bankAccountId: normalizeTravelPaymentMethod(refund.method) !== "cash" ? String(refund.bankAccountId || "") : undefined,
         session: txSession,
       });
       await postAccountMovement({
