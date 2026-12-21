@@ -6,6 +6,7 @@ import {
   TravelInvoice,
   TravelPayment,
   TravelReceipt,
+  TravelRefund,
   UmrahGroup,
 } from "@/models/travel";
 
@@ -46,17 +47,25 @@ export async function getInvoiceSettlementDate(invoiceId: string): Promise<Date 
   if (!invoice || invoice.isVoided) return null;
   if (Number(invoice.outstandingAmount || 0) > 0.005) return null;
 
-  const [payments, receipts, creditNotes] = await Promise.all([
+  const [payments, receipts, creditNotes, reversedRefunds] = await Promise.all([
     TravelPayment.find({ invoiceId, isReversed: false }).select("paymentDate createdAt").lean(),
     TravelReceipt.find({ status: "posted", "allocations.invoiceId": invoiceId }).select("paymentDate allocations").lean(),
     TravelCreditNote.find({ invoiceId, creditType: "customer", approvalStatus: "approved" })
       .select("issueDate createdAt")
+      .lean(),
+    TravelRefund.find({ invoiceId, refundType: "customer_refund", status: "reversed" })
+      .select("reversedAt")
       .lean(),
   ]);
   const dates: Date[] = [];
   for (const note of creditNotes) {
     const noteDate = new Date((note as { issueDate?: Date | string }).issueDate || (note as { createdAt?: Date | string }).createdAt || Date.now());
     if (!Number.isNaN(noteDate.getTime())) dates.push(noteDate);
+  }
+  for (const refund of reversedRefunds) {
+    const restoredAt = (refund as { reversedAt?: Date | string }).reversedAt;
+    const d = restoredAt ? new Date(restoredAt) : null;
+    if (d && !Number.isNaN(d.getTime())) dates.push(d);
   }
   for (const p of payments) {
     const d = new Date((p as { paymentDate?: Date | string }).paymentDate || Date.now());

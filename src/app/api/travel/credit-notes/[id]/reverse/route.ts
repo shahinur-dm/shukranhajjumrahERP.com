@@ -25,7 +25,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
   const existing = await TravelCreditNote.findById(id).lean();
   if (!existing) return NextResponse.json({ error: "credit_note_not_found" }, { status: 404 });
   if (existing.approvalStatus === "reversed") {
-    return NextResponse.json({ data: { creditNote: existing, deduplicated: true } });
+    return NextResponse.json({ data: { creditNote: existing }, deduplicated: true });
   }
   if (existing.approvalStatus !== "approved") {
     return NextResponse.json({ error: "credit_note_not_approved" }, { status: 400 });

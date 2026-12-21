@@ -51,7 +51,7 @@ type VendorBillRow = {
 };
 
 type ExpenseRow = { _id: string; expenseNo: string; category: string; title: string; amount: number; method: string; expenseDate: string };
-type RefundRow = { _id: string; refundNo: string; refundType: string; amount: number; method: string; reason: string; refundDate: string; passengerId?: { fullName: string } };
+type RefundRow = { _id: string; refundNo: string; refundType: string; amount: number; method: string; reason: string; refundDate: string; status?: string; passengerId?: { fullName: string } };
 type VendorOption = { _id: string; name: string; category: string };
 type PaxOption = { _id: string; fullName: string; passportNumber: string };
 
@@ -255,6 +255,24 @@ export default function TravelFinancePage() {
       setBanner({ tone: "error", message: err instanceof Error ? err.message : "Error" });
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function reverseRefund(refundId: string, refundNo: string) {
+    const reason = window.prompt(`Reason for reversing refund ${refundNo}?`, "Reversed by authorized user");
+    if (reason === null) return;
+    try {
+      const res = await fetch(`/api/travel/refunds/${refundId}/reverse`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || json.error || "Failed");
+      setBanner({ tone: "success", message: "Refund reversed; invoice/bill and cash-bank restored." });
+      await load();
+    } catch (err) {
+      setBanner({ tone: "error", message: err instanceof Error ? err.message : "Error" });
     }
   }
 
@@ -498,7 +516,7 @@ export default function TravelFinancePage() {
       {tab === "refunds" ? (
         <div className="gp-table-wrap">
           <table className="gp-table">
-            <thead><tr><th>No</th><th>Date</th><th>Type</th><th>Passenger</th><th>Reason</th><th>Amount</th></tr></thead>
+            <thead><tr><th>No</th><th>Date</th><th>Type</th><th>Passenger</th><th>Reason</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead>
             <tbody>
               {refunds.map((rf) => (
                 <tr key={rf._id}>
@@ -508,6 +526,14 @@ export default function TravelFinancePage() {
                   <td>{rf.passengerId?.fullName || "—"}</td>
                   <td>{rf.reason || "—"}</td>
                   <td className="gp-money">{moneyTk(rf.amount)}</td>
+                  <td className="text-xs uppercase">{rf.status || "posted"}</td>
+                  <td className="text-right">
+                    {(!rf.status || rf.status === "posted") ? (
+                      <button type="button" className="gp-btn gp-btn-ghost px-2 py-1 text-[11px]" onClick={() => void reverseRefund(rf._id, rf.refundNo)}>
+                        Reverse
+                      </button>
+                    ) : "-"}
+                  </td>
                 </tr>
               ))}
             </tbody>
