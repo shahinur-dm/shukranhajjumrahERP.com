@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { connectDB } from "@/lib/db";
+import { connectDB, runInTransaction } from "@/lib/db";
 import { ensureTravelDefaults, nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
+import { postTravelJournal } from "@/lib/travel/accounting";
 import { calcBillStatus } from "@/lib/travel/money";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { Passenger, TravelVendor, VendorBill } from "@/models/travel";
@@ -56,32 +57,67 @@ export async function POST(req: NextRequest) {
     if (!pax) return NextResponse.json({ error: "passenger_not_found" }, { status: 404 });
   }
 
-  const billNo = await nextTravelCode("travel_vendor_bill_no", "SHU-VB");
-  const calc = calcBillStatus(Number(body.totalCost), 0);
-  const created = await VendorBill.create({
-    billNo,
-    vendorId: body.vendorId,
-    passengerId: body.passengerId || undefined,
-    invoiceId: body.invoiceId || undefined,
-    serviceType: String(body.serviceType || "other"),
-    description: String(body.description || "").trim(),
-    totalCost: calc.totalCost,
-    paidAmount: 0,
-    outstandingAmount: calc.outstandingAmount,
-    status: "unpaid",
-    billDate: body.billDate ? new Date(body.billDate) : new Date(),
-    dueDate: body.dueDate ? new Date(body.dueDate) : undefined,
-    createdBy: session.id,
-  });
+  const created = await runInTransaction(async (txSession) => {
+    const billNo = await nextTravelCode("travel_vendor_bill_no", "SHU-VB", txSession);
+    const calc = calcBillStatus(Number(body.totalCost), 0);
+    const billDate = body.billDate ? new Date(body.billDate) : new Date();
+    const [bill] = await VendorBill.create(
+      [
+        {
+          billNo,
+          vendorId: body.vendorId,
+          passengerId: body.passengerId || undefined,
+          invoiceId: body.invoiceId || undefined,
+          serviceType: String(body.serviceType || "other"),
+          description: String(body.description || "").trim(),
+          totalCost: calc.totalCost,
+          paidAmount: 0,
+          outstandingAmount: calc.outstandingAmount,
+          status: "unpaid",
+          billDate,
+          dueDate: body.dueDate ? new Date(body.dueDate) : undefined,
+          createdBy: session.id,
+        },
+      ],
+      txSession ? { session: txSession } : undefined,
+    );
 
-  await recordTravelAudit({
-    module: "vendor_bills",
-    entityType: "VendorBill",
-    entityId: String(created._id),
-    action: "create",
-    summary: `Created vendor bill ${billNo} for ${vendor.name} (${calc.totalCost} BDT)`,
-    actorId: session.id,
-    actorName: session.name,
+    await postTravelJournal({
+      postingKey: `vendor_bill:${String(bill._id)}:issue`,
+      action: "issue",
+      sourceType: "VendorBill",
+      sourceId: String(bill._id),
+      sourceNo: billNo,
+      entryDate: billDate,
+      memo: `Vendor bill ${billNo} — ${vendor.name}`,
+      lines: [
+        { role: "directCost", debit: calc.totalCost, memo: `Vendor cost ${billNo}` },
+        { role: "payable", credit: calc.totalCost, memo: `Vendor payable ${billNo}` },
+      ],
+      meta: {
+        billNo,
+        vendorId: String(body.vendorId),
+        passengerId: body.passengerId || null,
+        invoiceId: body.invoiceId || null,
+        serviceType: String(body.serviceType || "other"),
+      },
+      actorId: session.id,
+      actorName: session.name,
+      session: txSession,
+      optional: true,
+    });
+
+    await recordTravelAudit({
+      module: "vendor_bills",
+      entityType: "VendorBill",
+      entityId: String(bill._id),
+      action: "create",
+      summary: `Created vendor bill ${billNo} for ${vendor.name} (${calc.totalCost} BDT)`,
+      actorId: session.id,
+      actorName: session.name,
+      session: txSession,
+    });
+    return bill;
   });
 
   return NextResponse.json({ data: created }, { status: 201 });

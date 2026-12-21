@@ -227,6 +227,9 @@ export default function TravelFinancePage() {
           subtitle="Accrual P&L (Recognized Revenue vs Vendor Cost Incurred & Operating Expenses) + separate Cash Collections & Payables."
           actions={
             <div className="flex flex-wrap gap-2">
+              <Link href="/travel/management-profit" className="gp-btn gp-btn-ghost">
+                Management Profit (Provisional)
+              </Link>
               <button type="button" className="gp-btn gp-btn-ghost" onClick={() => window.print()}>
                 <Printer className="h-4 w-4" /> Print P&L
               </button>

@@ -8,6 +8,7 @@ import {
   TravelExpense,
   TravelInvoice,
   TravelPayment,
+  TravelReceipt,
   TravelRefund,
   VendorBill,
   VendorPayment,
@@ -64,6 +65,7 @@ export async function GET(req: NextRequest) {
   const [
     invAgg,
     payAgg,
+    receiptAgg,
     billAgg,
     vPayAgg,
     expAgg,
@@ -87,6 +89,10 @@ export async function GET(req: NextRequest) {
     ]),
     TravelPayment.aggregate([
       { $match: { isReversed: false, ...dateFilter("paymentDate") } },
+      { $group: { _id: null, cashCollections: { $sum: "$amount" }, count: { $sum: 1 } } },
+    ]),
+    TravelReceipt.aggregate([
+      { $match: { status: "posted", ...dateFilter("paymentDate") } },
       { $group: { _id: null, cashCollections: { $sum: "$amount" }, count: { $sum: 1 } } },
     ]),
     VendorBill.aggregate([
@@ -123,6 +129,8 @@ export async function GET(req: NextRequest) {
   const invoicedSales = roundMoney(invAgg[0]?.invoicedSales || 0);
   const totalDiscounts = roundMoney(invAgg[0]?.totalDiscounts || 0);
   const cashCollections = roundMoney(payAgg[0]?.cashCollections || 0);
+  const receiptCashCollections = roundMoney(receiptAgg[0]?.cashCollections || 0);
+  const totalCashCollections = roundMoney(cashCollections + receiptCashCollections);
   const vendorCostIncurred = roundMoney(billAgg[0]?.vendorCostIncurred || 0);
   const vendorPayments = roundMoney(vPayAgg[0]?.vendorPayments || 0);
   const operatingExpenses = roundMoney(expAgg[0]?.operatingExpenses || 0);
@@ -137,7 +145,7 @@ export async function GET(req: NextRequest) {
 
   // Cash-basis movement shown separately for transparent reconciliation
   const netCashFlow = roundMoney(
-    cashCollections + vendorRefunds - vendorPayments - operatingExpenses - customerRefunds,
+    totalCashCollections + vendorRefunds - vendorPayments - operatingExpenses - customerRefunds,
   );
 
   const accountsReceivable = roundMoney(liveReceivableAgg[0]?.accountsReceivable || 0);
@@ -160,7 +168,9 @@ export async function GET(req: NextRequest) {
         netProfitLoss,
       },
       cashFlow: {
-        cashCollections,
+        cashCollections: totalCashCollections,
+        invoicePaymentCollections: cashCollections,
+        agentReceiptCashCollections: receiptCashCollections,
         vendorPayments,
         operatingExpenses,
         customerRefunds,

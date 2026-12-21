@@ -6,16 +6,19 @@ import { useParams } from "next/navigation";
 import {
   ArrowLeft,
   Camera,
+  CheckCircle2,
   CreditCard,
   Download,
   Eye,
   FileText,
   Loader2,
+  Plus,
   Printer,
   RefreshCw,
   ShieldCheck,
   Trash2,
   Upload,
+  XCircle,
 } from "lucide-react";
 import { AlertBanner, Field, Modal, PageHeader } from "@/components/ui";
 import { fmtDate, moneyTk, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
@@ -57,8 +60,12 @@ type AgentStatementData = {
     advanceBalance: number;
     unallocatedAdvance?: number;
     commissionPayable?: number | null;
+    commissionPaid?: number;
     openingBalanceClass?: string;
   };
+  receipts?: AgentReceiptRow[];
+  commissions?: AgentCommissionRow[];
+  commissionPayouts?: AgentCommissionPayoutRow[];
   statement: {
     _id: string;
     entryDate: string;
@@ -75,6 +82,7 @@ type AgentStatementData = {
     _id: string;
     invoiceNo: string;
     purposeName: string;
+    purposeCode?: string;
     totalAmount: number;
     paidAmount: number;
     outstandingAmount: number;
@@ -83,7 +91,70 @@ type AgentStatementData = {
   }[];
   documents?: AgentDocMeta[];
   canManageDocuments?: boolean;
+  canManageFinance?: boolean;
 };
+
+type AgentReceiptAllocation = {
+  invoiceId?: string | { _id?: string; invoiceNo?: string; purposeName?: string; outstandingAmount?: number };
+  passengerId?: string | { fullName?: string; paxCode?: string };
+  amount: number;
+  source?: "receipt" | "advance";
+  appliedAt?: string;
+};
+
+type AgentReceiptRow = {
+  _id: string;
+  receiptNo: string;
+  amount: number;
+  method: "cash" | "bank" | string;
+  bankName?: string;
+  bankAccount?: string;
+  transactionRef?: string;
+  paymentDate?: string;
+  note?: string;
+  status: "posted" | "reversed" | string;
+  unallocatedAmount?: number;
+  allocations?: AgentReceiptAllocation[];
+};
+
+type AgentCommissionRow = {
+  _id: string;
+  commissionNo: string;
+  amount: number;
+  paidAmount?: number;
+  outstandingAmount?: number;
+  approvalStatus: "pending" | "approved" | "rejected" | string;
+  status: string;
+  accrualPostedAt?: string | null;
+  note?: string;
+  createdAt?: string;
+  invoiceId?: { _id?: string; invoiceNo?: string; purposeName?: string; purposeCode?: string };
+  passengerId?: { fullName?: string; paxCode?: string };
+};
+
+type AgentCommissionPayoutRow = {
+  _id: string;
+  payoutNo: string;
+  commissionId?: string | { _id?: string };
+  amount: number;
+  method: "cash" | "bank" | string;
+  bankName?: string;
+  transactionRef?: string;
+  paymentDate?: string;
+  status: "posted" | "reversed" | string;
+};
+
+type OpenInvoiceOption = {
+  invoiceId?: string;
+  invoiceNo?: string;
+  passengerName?: string;
+  debtorName?: string;
+  purposeName?: string;
+  outstandingAmount?: number;
+  paymentStatus?: string;
+};
+
+type BankOption = { id: string; name: string; label?: string; accountNoMasked?: string };
 
 function fmtDocBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
@@ -111,6 +182,45 @@ export default function AgentStatementPage() {
     documentSide: string;
     _id: string;
   } | null>(null);
+
+  const [financeNotice, setFinanceNotice] = useState("");
+  const [financeError, setFinanceError] = useState("");
+  const [financeBusy, setFinanceBusy] = useState(false);
+  const [banks, setBanks] = useState<BankOption[]>([]);
+  const [openInvoices, setOpenInvoices] = useState<OpenInvoiceOption[]>([]);
+  const [invoiceSearch, setInvoiceSearch] = useState("");
+  const [receiptOpen, setReceiptOpen] = useState(false);
+  const [receiptForm, setReceiptForm] = useState({
+    amount: "",
+    method: "cash" as "cash" | "bank",
+    bankAccountId: "",
+    paymentDate: new Date().toISOString().slice(0, 10),
+    transactionRef: "",
+    note: "",
+  });
+  const [receiptAlloc, setReceiptAlloc] = useState<Record<string, string>>({});
+  const [receiptError, setReceiptError] = useState("");
+  const [receiptBusy, setReceiptBusy] = useState(false);
+  const [advanceOpen, setAdvanceOpen] = useState<AgentReceiptRow | null>(null);
+  const [advanceInvoiceId, setAdvanceInvoiceId] = useState("");
+  const [advanceAmount, setAdvanceAmount] = useState("");
+  const [advanceError, setAdvanceError] = useState("");
+  const [advanceBusy, setAdvanceBusy] = useState(false);
+  const [commissionOpen, setCommissionOpen] = useState(false);
+  const [commissionForm, setCommissionForm] = useState({ invoiceId: "", amount: "", note: "" });
+  const [commissionError, setCommissionError] = useState("");
+  const [commissionBusy, setCommissionBusy] = useState(false);
+  const [payoutCommission, setPayoutCommission] = useState<AgentCommissionRow | null>(null);
+  const [payoutForm, setPayoutForm] = useState({
+    amount: "",
+    method: "cash" as "cash" | "bank",
+    bankAccountId: "",
+    paymentDate: new Date().toISOString().slice(0, 10),
+    transactionRef: "",
+    note: "",
+  });
+  const [payoutError, setPayoutError] = useState("");
+  const [payoutBusy, setPayoutBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -202,6 +312,299 @@ export default function AgentStatementPage() {
     }
   }
 
+  async function loadBanks() {
+    const res = await fetch("/api/travel/payment-accounts");
+    const json = await res.json().catch(() => ({}));
+    if (res.ok) setBanks(Array.isArray(json.banks) ? json.banks : []);
+  }
+
+  async function loadOpenInvoices() {
+    const res = await fetch("/api/travel/due-list?all=1");
+    const json = await res.json().catch(() => ({}));
+    if (res.ok) setOpenInvoices(Array.isArray(json.data) ? json.data : []);
+    else setFinanceError(json.message || json.error || "Could not load open invoices.");
+  }
+
+  async function openReceiptModal() {
+    setFinanceError("");
+    setReceiptError("");
+    setReceiptForm({
+      amount: "",
+      method: "cash",
+      bankAccountId: "",
+      paymentDate: new Date().toISOString().slice(0, 10),
+      transactionRef: "",
+      note: "",
+    });
+    setReceiptAlloc({});
+    setInvoiceSearch("");
+    setReceiptOpen(true);
+    await Promise.all([loadBanks(), loadOpenInvoices()]);
+  }
+
+  async function submitReceipt() {
+    setReceiptError("");
+    const amount = Number(receiptForm.amount || 0);
+    if (amount <= 0) {
+      setReceiptError("Enter a receipt amount greater than zero.");
+      return;
+    }
+    if (receiptForm.method === "bank" && !receiptForm.bankAccountId) {
+      setReceiptError("Select a bank account for a bank receipt.");
+      return;
+    }
+    const allocations = Object.entries(receiptAlloc)
+      .map(([invoiceId, amountText]) => ({ invoiceId, amount: Number(amountText || 0) }))
+      .filter((a) => a.amount > 0);
+    const allocated = allocations.reduce((s, a) => s + a.amount, 0);
+    if (allocated > amount + 0.005) {
+      setReceiptError("Allocated amounts cannot exceed the receipt amount.");
+      return;
+    }
+    setReceiptBusy(true);
+    try {
+      const res = await fetch(`/api/travel/agents/${params.id}/receipts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          amount,
+          method: receiptForm.method,
+          bankAccountId: receiptForm.method === "bank" ? receiptForm.bankAccountId : undefined,
+          paymentDate: receiptForm.paymentDate,
+          transactionRef: receiptForm.transactionRef,
+          note: receiptForm.note,
+          allocations,
+          idempotencyKey: `agent-ui-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || json.error || "Could not record the receipt.");
+      setReceiptOpen(false);
+      setFinanceNotice(`Agent receipt ${json?.data?.receipt?.receiptNo || ""} recorded.`);
+      await load();
+    } catch (err) {
+      setReceiptError(err instanceof Error ? err.message : "Could not record the receipt.");
+    } finally {
+      setReceiptBusy(false);
+    }
+  }
+
+  async function openAdvanceModal(receipt: AgentReceiptRow) {
+    setFinanceError("");
+    setAdvanceError("");
+    setAdvanceInvoiceId("");
+    setAdvanceAmount(String(receipt.unallocatedAmount || ""));
+    setInvoiceSearch("");
+    setAdvanceOpen(receipt);
+    await loadOpenInvoices();
+  }
+
+  async function submitAdvance() {
+    if (!advanceOpen) return;
+    setAdvanceError("");
+    const amount = Number(advanceAmount || 0);
+    if (!advanceInvoiceId || amount <= 0) {
+      setAdvanceError("Select an open invoice and enter a positive amount.");
+      return;
+    }
+    setAdvanceBusy(true);
+    try {
+      const res = await fetch(`/api/travel/agents/${params.id}/receipts/${advanceOpen._id}/apply-advance`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          allocations: [{ invoiceId: advanceInvoiceId, amount }],
+          idempotencyKey: `advance-ui-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || json.error || "Could not apply the advance.");
+      setAdvanceOpen(null);
+      setFinanceNotice("Advance applied without a new cash movement.");
+      await load();
+    } catch (err) {
+      setAdvanceError(err instanceof Error ? err.message : "Could not apply the advance.");
+    } finally {
+      setAdvanceBusy(false);
+    }
+  }
+
+  async function reverseReceipt(receipt: AgentReceiptRow) {
+    const reason = window.prompt(`Reason for reversing receipt ${receipt.receiptNo}?`, "Correction / reversal");
+    if (reason === null) return;
+    setFinanceBusy(true);
+    setFinanceError("");
+    try {
+      const res = await fetch(`/api/travel/agents/${params.id}/receipts/${receipt._id}/reverse`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || json.error || "Could not reverse the receipt.");
+      setFinanceNotice(`Receipt ${receipt.receiptNo} reversed; invoices, cash/bank and GL were reversed.`);
+      await load();
+    } catch (err) {
+      setFinanceError(err instanceof Error ? err.message : "Could not reverse the receipt.");
+    } finally {
+      setFinanceBusy(false);
+    }
+  }
+
+  async function openCommissionModal() {
+    setFinanceError("");
+    setCommissionError("");
+    setCommissionForm({ invoiceId: "", amount: "", note: "" });
+    setCommissionOpen(true);
+  }
+
+  async function submitCommission() {
+    setCommissionError("");
+    const amount = Number(commissionForm.amount || 0);
+    if (!commissionForm.invoiceId || amount <= 0) {
+      setCommissionError("Select an invoice and enter a positive commission amount.");
+      return;
+    }
+    setCommissionBusy(true);
+    try {
+      const res = await fetch(`/api/travel/agents/${params.id}/commissions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          invoiceId: commissionForm.invoiceId,
+          amount,
+          note: commissionForm.note,
+          idempotencyKey: `commission-ui-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || json.error || "Could not record the commission.");
+      setCommissionOpen(false);
+      setFinanceNotice("Commission recorded as pending approval.");
+      await load();
+    } catch (err) {
+      setCommissionError(err instanceof Error ? err.message : "Could not record the commission.");
+    } finally {
+      setCommissionBusy(false);
+    }
+  }
+
+  async function approveCommission(commission: AgentCommissionRow) {
+    setFinanceBusy(true);
+    setFinanceError("");
+    try {
+      const res = await fetch(`/api/travel/agents/${params.id}/commissions/${commission._id}/approve`, { method: "POST" });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || json.error || "Could not approve the commission.");
+      setFinanceNotice(json?.data?.payable
+        ? `Commission ${commission.commissionNo} approved and posted as payable.`
+        : `Commission ${commission.commissionNo} approved; it will become payable after package completion + full settlement.`);
+      await load();
+    } catch (err) {
+      setFinanceError(err instanceof Error ? err.message : "Could not approve the commission.");
+    } finally {
+      setFinanceBusy(false);
+    }
+  }
+
+  async function rejectCommission(commission: AgentCommissionRow) {
+    const reason = window.prompt(`Rejection reason for ${commission.commissionNo}?`, "");
+    if (reason === null) return;
+    setFinanceBusy(true);
+    setFinanceError("");
+    try {
+      const res = await fetch(`/api/travel/agents/${params.id}/commissions/${commission._id}/reject`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || json.error || "Could not reject the commission.");
+      setFinanceNotice(`Commission ${commission.commissionNo} rejected.`);
+      await load();
+    } catch (err) {
+      setFinanceError(err instanceof Error ? err.message : "Could not reject the commission.");
+    } finally {
+      setFinanceBusy(false);
+    }
+  }
+
+  async function openPayoutModal(commission: AgentCommissionRow) {
+    setFinanceError("");
+    setPayoutError("");
+    setPayoutForm({
+      amount: String(commission.outstandingAmount || ""),
+      method: "cash",
+      bankAccountId: "",
+      paymentDate: new Date().toISOString().slice(0, 10),
+      transactionRef: "",
+      note: "",
+    });
+    setPayoutCommission(commission);
+    await loadBanks();
+  }
+
+  async function submitPayout() {
+    if (!payoutCommission) return;
+    const amount = Number(payoutForm.amount || 0);
+    if (amount <= 0) {
+      setPayoutError("Enter a payout amount greater than zero.");
+      return;
+    }
+    if (payoutForm.method === "bank" && !payoutForm.bankAccountId) {
+      setPayoutError("Select a bank account for a bank payout.");
+      return;
+    }
+    setPayoutBusy(true);
+    setPayoutError("");
+    try {
+      const res = await fetch(`/api/travel/agents/${params.id}/commissions/${payoutCommission._id}/payouts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          amount,
+          method: payoutForm.method,
+          bankAccountId: payoutForm.method === "bank" ? payoutForm.bankAccountId : undefined,
+          paymentDate: payoutForm.paymentDate,
+          transactionRef: payoutForm.transactionRef,
+          note: payoutForm.note,
+          idempotencyKey: `payout-ui-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || json.error || "Could not record the commission payout.");
+      setPayoutCommission(null);
+      setFinanceNotice("Commission payout recorded. No new commission expense was posted.");
+      await load();
+    } catch (err) {
+      setPayoutError(err instanceof Error ? err.message : "Could not record the commission payout.");
+    } finally {
+      setPayoutBusy(false);
+    }
+  }
+
+  async function reversePayout(commission: AgentCommissionRow, payout: AgentCommissionPayoutRow) {
+    const reason = window.prompt(`Reason for reversing payout ${payout.payoutNo}?`, "Correction / reversal");
+    if (reason === null) return;
+    setFinanceBusy(true);
+    setFinanceError("");
+    try {
+      const res = await fetch(`/api/travel/agents/${params.id}/commissions/${commission._id}/payouts/${payout._id}/reverse`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || json.error || "Could not reverse the commission payout.");
+      setFinanceNotice(`Payout ${payout.payoutNo} reversed; payable was restored without duplicating expense.`);
+      await load();
+    } catch (err) {
+      setFinanceError(err instanceof Error ? err.message : "Could not reverse the commission payout.");
+    } finally {
+      setFinanceBusy(false);
+    }
+  }
+
   if (loading) return <div className="gp-desk p-6 text-sm text-[#64748B]">Loading agent ledger...</div>;
   if (!data) return <AlertBanner tone="error" message={error || "Agent not found"} />;
 
@@ -210,6 +613,21 @@ export default function AgentStatementPage() {
   const hasIdCard = docs.some((d) => d.documentType === "ID_CARD");
   const hasPassport = docs.some((d) => d.documentType === "PASSPORT");
   const canManageDocs = Boolean(data.canManageDocuments);
+  const canManageFinance = Boolean(data.canManageFinance);
+  const receipts = data.receipts || [];
+  const commissions = data.commissions || [];
+  const commissionPayouts = data.commissionPayouts || [];
+  const commissionInvoiceOptions = (data.invoices || []).filter((inv) => ["umrah", "hajj"].includes(String(inv.purposeCode || "")));
+  const receiptSearchLower = invoiceSearch.trim().toLowerCase();
+  const filteredOpenInvoices = openInvoices
+    .filter((row) => {
+      if (!receiptSearchLower) return true;
+      return [row.invoiceNo, row.passengerName, row.debtorName, row.purposeName]
+        .some((value) => String(value || "").toLowerCase().includes(receiptSearchLower));
+    })
+    .slice(0, 40);
+  const receiptAllocatedPreview = Object.values(receiptAlloc).reduce((sum, value) => sum + Number(value || 0), 0);
+  const receiptAdvancePreview = Math.max(0, Number(receiptForm.amount || 0) - receiptAllocatedPreview);
 
   return (
     <div className="gp-desk">
@@ -248,12 +666,12 @@ export default function AgentStatementPage() {
         <div className="gp-card p-3.5">
           <span className="text-xs font-bold uppercase text-sky-700">Unallocated Advance</span>
           <p className="gp-money mt-1 text-xl text-sky-700">{moneyTk(data.summary.unallocatedAdvance ?? data.summary.advanceBalance)}</p>
-          <p className="text-[0.68rem] text-[#64748B]">Legacy net advance; receipt-level allocations are not yet enabled</p>
+          <p className="text-[0.68rem] text-[#64748B]">Unapplied receipt balances owned by this paying agent</p>
         </div>
         <div className="gp-card p-3.5">
           <span className="text-xs font-bold uppercase text-violet-700">Commission Payable</span>
           <p className="gp-money mt-1 text-xl text-violet-700">{data.summary.commissionPayable == null ? "Not tracked" : moneyTk(data.summary.commissionPayable)}</p>
-          <p className="text-[0.68rem] text-[#64748B]">Commission subledger / account mapping pending approval</p>
+          <p className="text-[0.68rem] text-[#64748B]">Approved commission payable; payout reduces only this liability</p>
         </div>
       </div>
 
@@ -271,6 +689,9 @@ export default function AgentStatementPage() {
           <span className="ml-2 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[0.64rem] font-bold text-amber-800">Legacy — not backfilled</span>
         ) : null}
       </div>
+
+      {financeError ? <AlertBanner tone="error" message={financeError} onClose={() => setFinanceError("")} /> : null}
+      {financeNotice ? <AlertBanner tone="success" message={financeNotice} onClose={() => setFinanceNotice("")} /> : null}
 
       <div className="dash-panel grid gap-2 p-3 sm:grid-cols-3 sm:items-end no-print">
         <Field label="From Date"><input type="date" className="gp-input" value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
@@ -498,6 +919,367 @@ export default function AgentStatementPage() {
             </div>
           </div>
         ) : null}
+      </Modal>
+
+      <div className="dash-panel space-y-3 no-print">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="font-bold text-[#0F172A]">Receipts &amp; Advances ({receipts.length})</h2>
+            <p className="mt-1 text-xs text-[#64748B]">
+              One receipt can be allocated across multiple passenger invoices or passenger shares. Any unallocated amount remains an advance owned by this paying agent; applying it later moves no cash again.
+            </p>
+          </div>
+          {canManageFinance ? (
+            <button type="button" className="gp-btn gp-btn-primary text-xs" onClick={() => void openReceiptModal()}>
+              <Plus className="h-3.5 w-3.5" /> Record Agent Receipt
+            </button>
+          ) : null}
+        </div>
+        <div className="gp-table-wrap">
+          <table className="gp-table">
+            <thead>
+              <tr><th>Date</th><th>Receipt</th><th>Method</th><th>Amount</th><th>Allocated</th><th>Advance</th><th>Status</th><th>Actions</th></tr>
+            </thead>
+            <tbody>
+              {receipts.length === 0 ? (
+                <tr><td colSpan={8} className="p-4 text-center text-xs text-[#64748B]">No agent receipts yet.</td></tr>
+              ) : receipts.map((receipt) => {
+                const allocated = (receipt.allocations || []).reduce((sum, a) => sum + Number(a.amount || 0), 0);
+                return (
+                  <tr key={receipt._id}>
+                    <td>{receipt.paymentDate ? fmtDate(receipt.paymentDate) : "—"}</td>
+                    <td>
+                      <div className="font-mono text-xs font-bold">{receipt.receiptNo}</div>
+                      <div className="mt-0.5 text-[0.68rem] text-[#64748B]">
+                        {(receipt.allocations || []).length
+                          ? (receipt.allocations || []).map((a) => {
+                              const inv = typeof a.invoiceId === "object" && a.invoiceId ? a.invoiceId.invoiceNo || "Invoice" : "Invoice";
+                              const pax = typeof a.passengerId === "object" && a.passengerId ? a.passengerId.fullName || "" : "";
+                              return `${inv}${pax ? ` (${pax})` : ""}: ${moneyTk(Number(a.amount || 0))}`;
+                            }).join(" · ")
+                          : "Advance only"}
+                      </div>
+                    </td>
+                    <td>{receipt.method}{receipt.bankName ? ` · ${receipt.bankName}` : ""}</td>
+                    <td className="gp-money">{moneyTk(receipt.amount)}</td>
+                    <td className="gp-money">{moneyTk(allocated)}</td>
+                    <td className="gp-money text-sky-700">{moneyTk(receipt.unallocatedAmount || 0)}</td>
+                    <td>
+                      <span className={`rounded-full px-2 py-0.5 text-[0.64rem] font-bold ${receipt.status === "posted" ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-rose-50 text-rose-700 border border-rose-200"}`}>
+                        {receipt.status}
+                      </span>
+                    </td>
+                    <td>
+                      <div className="flex flex-wrap gap-1">
+                        {canManageFinance && receipt.status === "posted" && Number(receipt.unallocatedAmount || 0) > 0 ? (
+                          <button type="button" className="gp-btn gp-btn-ghost px-2 py-1 text-[11px] text-sky-700" disabled={financeBusy} onClick={() => void openAdvanceModal(receipt)}>Apply Advance</button>
+                        ) : null}
+                        {canManageFinance && receipt.status === "posted" ? (
+                          <button type="button" className="gp-btn gp-btn-ghost px-2 py-1 text-[11px] text-rose-700" disabled={financeBusy} onClick={() => void reverseReceipt(receipt)}>Reverse</button>
+                        ) : null}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="dash-panel space-y-3 no-print">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="font-bold text-[#0F172A]">Commission Approvals &amp; Payouts ({commissions.length})</h2>
+            <p className="mt-1 text-xs text-[#64748B]">
+              Commission stays pending until approved. Approved commission becomes payable only after package completion and full settlement; payout reduces the payable liability and never creates a second commission expense.
+            </p>
+          </div>
+          {canManageFinance ? (
+            <button type="button" className="gp-btn gp-btn-primary text-xs" onClick={() => void openCommissionModal()}>
+              <Plus className="h-3.5 w-3.5" /> Record Commission
+            </button>
+          ) : null}
+        </div>
+        <div className="gp-table-wrap">
+          <table className="gp-table">
+            <thead>
+              <tr><th>Commission</th><th>Invoice / Passenger</th><th>Amount</th><th>Approval</th><th>Status</th><th>Paid</th><th>Payable</th><th>Actions</th></tr>
+            </thead>
+            <tbody>
+              {commissions.length === 0 ? (
+                <tr><td colSpan={8} className="p-4 text-center text-xs text-[#64748B]">No commission records yet.</td></tr>
+              ) : commissions.map((commission) => (
+                <tr key={commission._id}>
+                  <td>
+                    <div className="font-mono text-xs font-bold">{commission.commissionNo}</div>
+                    <div className="text-[0.68rem] text-[#64748B]">{commission.createdAt ? fmtDate(commission.createdAt) : ""}</div>
+                  </td>
+                  <td>
+                    <div>{commission.invoiceId?.invoiceNo || "—"}</div>
+                    <div className="text-[0.68rem] text-[#64748B]">{commission.passengerId?.fullName || "—"}</div>
+                  </td>
+                  <td className="gp-money">{moneyTk(commission.amount)}</td>
+                  <td className="text-xs font-bold uppercase">{commission.approvalStatus}</td>
+                  <td className="text-xs font-bold uppercase">{commission.status}</td>
+                  <td className="gp-money text-emerald-700">{moneyTk(commission.paidAmount || 0)}</td>
+                  <td className="gp-money text-violet-700">{moneyTk(commission.outstandingAmount || 0)}</td>
+                  <td>
+                    <div className="flex flex-wrap gap-1">
+                      {canManageFinance && commission.approvalStatus === "pending" ? (
+                        <>
+                          <button type="button" className="gp-btn gp-btn-ghost px-2 py-1 text-[11px] text-emerald-700" disabled={financeBusy} onClick={() => void approveCommission(commission)}>
+                            <CheckCircle2 className="h-3.5 w-3.5" /> Approve
+                          </button>
+                          <button type="button" className="gp-btn gp-btn-ghost px-2 py-1 text-[11px] text-rose-700" disabled={financeBusy} onClick={() => void rejectCommission(commission)}>
+                            <XCircle className="h-3.5 w-3.5" /> Reject
+                          </button>
+                        </>
+                      ) : null}
+                      {commission.approvalStatus === "approved" && commission.status === "pending" ? (
+                        <span className="text-[0.68rem] font-semibold text-amber-700">Awaiting completion + full settlement</span>
+                      ) : null}
+                      {canManageFinance && ["payable", "partially_paid"].includes(commission.status) ? (
+                        <button type="button" className="gp-btn gp-btn-ghost px-2 py-1 text-[11px] text-violet-700" disabled={financeBusy} onClick={() => void openPayoutModal(commission)}>
+                          <CreditCard className="h-3.5 w-3.5" /> Payout
+                        </button>
+                      ) : null}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {commissionPayouts.length > 0 ? (
+          <div className="pt-2">
+            <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-[#64748B]">Commission Payout History</h3>
+            <div className="gp-table-wrap">
+              <table className="gp-table">
+                <thead><tr><th>Payout</th><th>Commission</th><th>Date</th><th>Method</th><th>Amount</th><th>Status</th><th>Actions</th></tr></thead>
+                <tbody>
+                  {commissionPayouts.map((payout) => {
+                    const pid = typeof payout.commissionId === "object" && payout.commissionId ? payout.commissionId._id : payout.commissionId;
+                    const commission = commissions.find((c) => String(c._id) === String(pid));
+                    return (
+                      <tr key={payout._id}>
+                        <td className="font-mono text-xs">{payout.payoutNo}</td>
+                        <td className="font-mono text-xs">{commission?.commissionNo || "—"}</td>
+                        <td>{payout.paymentDate ? fmtDate(payout.paymentDate) : "—"}</td>
+                        <td>{payout.method}{payout.bankName ? ` · ${payout.bankName}` : ""}</td>
+                        <td className="gp-money">{moneyTk(payout.amount)}</td>
+                        <td className="text-xs font-bold uppercase">{payout.status}</td>
+                        <td>
+                          {canManageFinance && commission && payout.status === "posted" ? (
+                            <button type="button" className="gp-btn gp-btn-ghost px-2 py-1 text-[11px] text-rose-700" disabled={financeBusy} onClick={() => void reversePayout(commission, payout)}>Reverse</button>
+                          ) : null}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      <Modal
+        open={receiptOpen}
+        onClose={() => { if (!receiptBusy) setReceiptOpen(false); }}
+        title="Record Agent Receipt"
+        wide
+      >
+        <form onSubmit={(e) => { e.preventDefault(); void submitReceipt(); }} className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Field label="Receipt Amount (BDT)">
+              <input type="number" min="0" step="0.01" className="gp-input" value={receiptForm.amount} onChange={(e) => setReceiptForm({ ...receiptForm, amount: e.target.value })} />
+            </Field>
+            <Field label="Method">
+              <select className="gp-input" value={receiptForm.method} onChange={(e) => setReceiptForm({ ...receiptForm, method: e.target.value === "bank" ? "bank" : "cash" })}>
+                <option value="cash">Cash</option>
+                <option value="bank">Bank</option>
+              </select>
+            </Field>
+            {receiptForm.method === "bank" ? (
+              <Field label="Bank Account">
+                <select className="gp-input" value={receiptForm.bankAccountId} onChange={(e) => setReceiptForm({ ...receiptForm, bankAccountId: e.target.value })}>
+                  <option value="">Select bank</option>
+                  {banks.map((bank) => <option key={bank.id} value={bank.id}>{bank.label || bank.name}</option>)}
+                </select>
+              </Field>
+            ) : null}
+            <Field label="Payment Date">
+              <input type="date" className="gp-input" value={receiptForm.paymentDate} onChange={(e) => setReceiptForm({ ...receiptForm, paymentDate: e.target.value })} />
+            </Field>
+            <Field label="Transaction Ref">
+              <input className="gp-input" value={receiptForm.transactionRef} onChange={(e) => setReceiptForm({ ...receiptForm, transactionRef: e.target.value })} />
+            </Field>
+            <Field label="Note">
+              <input className="gp-input" value={receiptForm.note} onChange={(e) => setReceiptForm({ ...receiptForm, note: e.target.value })} />
+            </Field>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[#475569]">Search open invoices (invoice, passenger, debtor or purpose)</label>
+            <input className="gp-input" value={invoiceSearch} onChange={(e) => setInvoiceSearch(e.target.value)} placeholder="Type to find an open invoice, including directly billed passenger invoices" />
+          </div>
+          <div className="max-h-64 overflow-y-auto rounded-xl border border-[#E2E8F0]">
+            <table className="gp-table">
+              <thead><tr><th>Allocate</th><th>Invoice</th><th>Passenger / Debtor</th><th>Purpose</th><th>Due</th><th>Allocation (BDT)</th></tr></thead>
+              <tbody>
+                {filteredOpenInvoices.length === 0 ? (
+                  <tr><td colSpan={6} className="p-3 text-center text-xs text-[#64748B]">No open invoice matches this search.</td></tr>
+                ) : filteredOpenInvoices.map((row) => {
+                  const id = String(row.invoiceId || "");
+                  const checked = receiptAlloc[id] !== undefined;
+                  return (
+                    <tr key={id}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            if (e.target.checked) setReceiptAlloc((prev) => ({ ...prev, [id]: String(row.outstandingAmount || "") }));
+                            else setReceiptAlloc((prev) => { const next = { ...prev }; delete next[id]; return next; });
+                          }}
+                        />
+                      </td>
+                      <td className="font-mono text-xs">{row.invoiceNo}</td>
+                      <td>{row.passengerName || "—"}<div className="text-[0.68rem] text-[#64748B]">{row.debtorName || ""}</div></td>
+                      <td>{row.purposeName}</td>
+                      <td className="gp-money">{moneyTk(Number(row.outstandingAmount || 0))}</td>
+                      <td>
+                        {checked ? (
+                          <input type="number" min="0" step="0.01" className="gp-input w-28" value={receiptAlloc[id]} onChange={(e) => setReceiptAlloc((prev) => ({ ...prev, [id]: e.target.value }))} />
+                        ) : <span className="text-xs text-[#94A3B8]">Not allocated</span>}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex flex-wrap gap-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-xs">
+            <span>Receipt total: <strong>{moneyTk(Number(receiptForm.amount || 0))}</strong></span>
+            <span>Allocated to invoices: <strong>{moneyTk(receiptAllocatedPreview)}</strong></span>
+            <span>Unallocated advance: <strong className="text-sky-700">{moneyTk(receiptAdvancePreview)}</strong></span>
+          </div>
+          {receiptError ? <AlertBanner tone="error" message={receiptError} /> : null}
+          <div className="flex justify-end gap-2">
+            <button type="button" className="gp-btn gp-btn-ghost" disabled={receiptBusy} onClick={() => setReceiptOpen(false)}>Cancel</button>
+            <button type="submit" className="gp-btn gp-btn-primary" disabled={receiptBusy}>{receiptBusy ? "Recording..." : "Record Receipt"}</button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(advanceOpen)}
+        onClose={() => { if (!advanceBusy) setAdvanceOpen(null); }}
+        title={advanceOpen ? `Apply Advance — ${advanceOpen.receiptNo}` : "Apply Advance"}
+      >
+        <div className="space-y-3">
+          <div className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs">
+            Unallocated advance available: <strong>{moneyTk(advanceOpen?.unallocatedAmount || 0)}</strong>. Applying it reduces the advance and invoice receivable without moving cash again.
+          </div>
+          <Field label="Search open invoices">
+            <input className="gp-input" value={invoiceSearch} onChange={(e) => setInvoiceSearch(e.target.value)} placeholder="Invoice, passenger, debtor or purpose" />
+          </Field>
+          <Field label="Invoice to settle from the advance">
+            <select className="gp-input" value={advanceInvoiceId} onChange={(e) => setAdvanceInvoiceId(e.target.value)}>
+              <option value="">Select open invoice</option>
+              {filteredOpenInvoices.map((row) => (
+                <option key={String(row.invoiceId)} value={String(row.invoiceId)}>
+                  {row.invoiceNo} — {row.passengerName || row.debtorName || "—"} — due {moneyTk(Number(row.outstandingAmount || 0))}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Advance amount to apply (BDT)">
+            <input type="number" min="0" step="0.01" className="gp-input" value={advanceAmount} onChange={(e) => setAdvanceAmount(e.target.value)} />
+          </Field>
+          {advanceError ? <AlertBanner tone="error" message={advanceError} /> : null}
+          <div className="flex justify-end gap-2">
+            <button type="button" className="gp-btn gp-btn-ghost" disabled={advanceBusy} onClick={() => setAdvanceOpen(null)}>Cancel</button>
+            <button type="button" className="gp-btn gp-btn-primary" disabled={advanceBusy} onClick={() => void submitAdvance()}>{advanceBusy ? "Applying..." : "Apply Advance"}</button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={commissionOpen}
+        onClose={() => { if (!commissionBusy) setCommissionOpen(false); }}
+        title="Record Hajj/Umrah Commission"
+      >
+        <form onSubmit={(e) => { e.preventDefault(); void submitCommission(); }} className="space-y-3">
+          <Field label="Hajj / Umrah invoice (billed to this agent)">
+            <select className="gp-input" value={commissionForm.invoiceId} onChange={(e) => setCommissionForm({ ...commissionForm, invoiceId: e.target.value })}>
+              <option value="">Select invoice</option>
+              {commissionInvoiceOptions.map((inv) => (
+                <option key={inv._id} value={inv._id}>
+                  {inv.invoiceNo} — {inv.purposeName} — {inv.passengerId?.fullName || "—"} — {moneyTk(inv.totalAmount)} {inv.purposeCode ? `(${inv.purposeCode})` : ""}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Commission amount (BDT)">
+            <input type="number" min="0" step="0.01" className="gp-input" value={commissionForm.amount} onChange={(e) => setCommissionForm({ ...commissionForm, amount: e.target.value })} />
+          </Field>
+          <Field label="Note">
+            <input className="gp-input" value={commissionForm.note} onChange={(e) => setCommissionForm({ ...commissionForm, note: e.target.value })} />
+          </Field>
+          <p className="text-[0.68rem] text-[#64748B]">Commission is created pending. It becomes payable only after approval AND package completion/full settlement; standalone ticket airline commission is intentionally not supported.</p>
+          {commissionError ? <AlertBanner tone="error" message={commissionError} /> : null}
+          <div className="flex justify-end gap-2">
+            <button type="button" className="gp-btn gp-btn-ghost" disabled={commissionBusy} onClick={() => setCommissionOpen(false)}>Cancel</button>
+            <button type="submit" className="gp-btn gp-btn-primary" disabled={commissionBusy}>{commissionBusy ? "Saving..." : "Record Commission"}</button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(payoutCommission)}
+        onClose={() => { if (!payoutBusy) setPayoutCommission(null); }}
+        title={payoutCommission ? `Commission Payout — ${payoutCommission.commissionNo}` : "Commission Payout"}
+      >
+        <form onSubmit={(e) => { e.preventDefault(); void submitPayout(); }} className="space-y-3">
+          <div className="rounded-xl border border-violet-200 bg-violet-50 p-3 text-xs">
+            Payable balance: <strong>{moneyTk(payoutCommission?.outstandingAmount || 0)}</strong>. A payout reduces commission payable and cash/bank only; it never posts another commission expense.
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Payout amount (BDT)">
+              <input type="number" min="0" step="0.01" className="gp-input" value={payoutForm.amount} onChange={(e) => setPayoutForm({ ...payoutForm, amount: e.target.value })} />
+            </Field>
+            <Field label="Method">
+              <select className="gp-input" value={payoutForm.method} onChange={(e) => setPayoutForm({ ...payoutForm, method: e.target.value === "bank" ? "bank" : "cash" })}>
+                <option value="cash">Cash</option>
+                <option value="bank">Bank</option>
+              </select>
+            </Field>
+            {payoutForm.method === "bank" ? (
+              <Field label="Bank Account">
+                <select className="gp-input" value={payoutForm.bankAccountId} onChange={(e) => setPayoutForm({ ...payoutForm, bankAccountId: e.target.value })}>
+                  <option value="">Select bank</option>
+                  {banks.map((bank) => <option key={bank.id} value={bank.id}>{bank.label || bank.name}</option>)}
+                </select>
+              </Field>
+            ) : null}
+            <Field label="Payment Date">
+              <input type="date" className="gp-input" value={payoutForm.paymentDate} onChange={(e) => setPayoutForm({ ...payoutForm, paymentDate: e.target.value })} />
+            </Field>
+            <Field label="Transaction Ref">
+              <input className="gp-input" value={payoutForm.transactionRef} onChange={(e) => setPayoutForm({ ...payoutForm, transactionRef: e.target.value })} />
+            </Field>
+            <Field label="Note">
+              <input className="gp-input" value={payoutForm.note} onChange={(e) => setPayoutForm({ ...payoutForm, note: e.target.value })} />
+            </Field>
+          </div>
+          {payoutError ? <AlertBanner tone="error" message={payoutError} /> : null}
+          <div className="flex justify-end gap-2">
+            <button type="button" className="gp-btn gp-btn-ghost" disabled={payoutBusy} onClick={() => setPayoutCommission(null)}>Cancel</button>
+            <button type="submit" className="gp-btn gp-btn-primary" disabled={payoutBusy}>{payoutBusy ? "Posting..." : "Record Payout"}</button>
+          </div>
+        </form>
       </Modal>
 
       <div className="dash-panel space-y-2">

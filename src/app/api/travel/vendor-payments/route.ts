@@ -3,6 +3,7 @@ import { connectDB, runInTransaction } from "@/lib/db";
 import { ensureTravelDefaults, nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
 import { calcBillStatus, roundMoney } from "@/lib/travel/money";
 import { paymentAccountSnapshot, paymentErrorMessage, postAccountMovement, resolvePaymentAccount } from "@/lib/travel/payment-accounts";
+import { postTravelJournal } from "@/lib/travel/accounting";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { VendorBill, VendorPayment } from "@/models/travel";
 
@@ -131,6 +132,31 @@ export async function POST(req: NextRequest) {
         actorId: session.id,
         actorName: session.name,
         session: txSession,
+      });
+
+      await postTravelJournal({
+        postingKey: `vendor_payment:${String(payment._id)}:payment`,
+        action: "payment",
+        sourceType: "VendorPayment",
+        sourceId: String(payment._id),
+        sourceNo: paymentNo,
+        entryDate: payDate,
+        memo: `Vendor payment ${paymentNo} for ${bill.billNo}`,
+        lines: [
+          { role: "payable", debit: amount, memo: `Settle vendor bill ${bill.billNo}` },
+          { walletId: String(wallet._id), credit: amount, memo: `Vendor payment ${paymentNo}` },
+        ],
+        meta: {
+          vendorBillId: String(bill._id),
+          billNo: bill.billNo,
+          vendorId: String(bill.vendorId),
+          method,
+          amount,
+        },
+        actorId: session.id,
+        actorName: session.name,
+        session: txSession,
+        optional: true,
       });
 
       await recordTravelAudit({

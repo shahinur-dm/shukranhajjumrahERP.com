@@ -2,9 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { validateAgentDocumentInput, type ValidatedAgentDocument } from "@/lib/travel/agent-documents";
 import { ensureTravelDefaults, nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
+import { postTravelJournal } from "@/lib/travel/accounting";
 import { roundMoney } from "@/lib/travel/money";
 import { requireTravelPermission } from "@/lib/travel/rbac";
-import { AgentDocument, AgentLedgerEntry, Passenger, TravelAgent, TravelInvoice } from "@/models/travel";
+import { AgentDocument, AgentLedgerEntry, Passenger, TravelAgent, TravelCommission, TravelInvoice, TravelReceipt } from "@/models/travel";
 
 export async function GET(req: NextRequest) {
   const { error } = await requireTravelPermission("travel:agents.view");
@@ -32,7 +33,7 @@ export async function GET(req: NextRequest) {
   const agents = await TravelAgent.find(filter).sort({ createdAt: -1 }).lean();
   const agentIds = agents.map((a) => a._id);
 
-  const [paxCounts, ledgerAgg, docAgg, invoiceAgg] = await Promise.all([
+  const [paxCounts, ledgerAgg, docAgg, invoiceAgg, advanceAgg, commissionAgg] = await Promise.all([
     agentIds.length
       ? Passenger.aggregate([
           { $match: { isDeleted: false, agentId: { $in: agentIds } } },
@@ -41,7 +42,7 @@ export async function GET(req: NextRequest) {
       : [],
     agentIds.length
       ? AgentLedgerEntry.aggregate([
-          { $match: { agentId: { $in: agentIds } } },
+          { $match: { agentId: { $in: agentIds }, isReversed: { $ne: true } } },
           {
             $group: {
               _id: "$agentId",
@@ -67,6 +68,18 @@ export async function GET(req: NextRequest) {
       ? TravelInvoice.aggregate([
           { $match: { isVoided: false, clientType: "agent", agentId: { $in: agentIds } } },
           { $group: { _id: "$agentId", outstanding: { $sum: "$outstandingAmount" } } },
+        ])
+      : [],
+    agentIds.length
+      ? TravelReceipt.aggregate([
+          { $match: { status: "posted", agentId: { $in: agentIds }, unallocatedAmount: { $gt: 0 } } },
+          { $group: { _id: "$agentId", advance: { $sum: "$unallocatedAmount" } } },
+        ])
+      : [],
+    agentIds.length
+      ? TravelCommission.aggregate([
+          { $match: { agentId: { $in: agentIds }, approvalStatus: "approved", status: { $in: ["payable", "partially_paid"] } } },
+          { $group: { _id: "$agentId", commissionPayable: { $sum: "$outstandingAmount" } } },
         ])
       : [],
   ]);
@@ -98,6 +111,10 @@ export async function GET(req: NextRequest) {
 
   const receivableMap = new Map<string, number>();
   for (const row of invoiceAgg) receivableMap.set(String(row._id), roundMoney(row.outstanding || 0));
+  const advanceMap = new Map<string, number>();
+  for (const row of advanceAgg) advanceMap.set(String(row._id), roundMoney(row.advance || 0));
+  const commissionMap = new Map<string, number>();
+  for (const row of commissionAgg) commissionMap.set(String(row._id), roundMoney(row.commissionPayable || 0));
 
   const data = agents.map((agent) => {
     const agg = ledgerMap.get(String(agent._id)) || { totalBill: 0, totalCollected: 0 };
@@ -119,9 +136,8 @@ export async function GET(req: NextRequest) {
       invoiceReceivable: receivableMap.get(String(agent._id)) || 0,
       outstandingBalance: net > 0 ? net : 0,
       advanceBalance: net < 0 ? Math.abs(net) : 0,
-      unallocatedAdvance: net < 0 ? Math.abs(net) : 0,
-      /** Commission subledger is not present yet; do not invent a payable value. */
-      commissionPayable: null,
+      unallocatedAdvance: advanceMap.get(String(agent._id)) || 0,
+      commissionPayable: commissionMap.get(String(agent._id)) || 0,
       openingBalanceClass: agent.openingBalanceType || (opening !== 0 ? (opening > 0 ? "legacy_agent_owes" : "legacy_advance_held") : "none"),
       documentSummary: docSummary,
     };
@@ -134,7 +150,7 @@ export async function GET(req: NextRequest) {
       { $group: { _id: "$clientType", count: { $sum: 1 } } },
     ]),
     AgentLedgerEntry.aggregate([
-      { $match: { clientType: { $in: ["direct", "walk_in"] } } },
+      { $match: { clientType: { $in: ["direct", "walk_in"] }, isReversed: { $ne: true } } },
       {
         $group: {
           _id: "$clientType",
@@ -311,6 +327,39 @@ export async function POST(req: NextRequest) {
       TravelAgent.deleteOne({ _id: created._id }),
     ]);
     throw err;
+  }
+
+  if (openingAmount > 0 && openingBalanceType) {
+    try {
+      await postTravelJournal({
+        postingKey: `agent-opening:${String(created._id)}:opening`,
+        action: "opening_balance",
+        sourceType: "TravelAgent",
+        sourceId: String(created._id),
+        sourceNo: openingBalanceRef,
+        entryDate: openingBalanceDate || new Date(),
+        memo: `Opening balance for ${created.agentCode} ${created.name} (${openingBalanceType})`,
+        lines: openingBalanceType === "agent_owes"
+          ? [
+              { role: "receivable", debit: openingAmount, memo: `Opening receivable ${created.agentCode}` },
+              { role: "openingEquity", credit: openingAmount, memo: `Opening equity ${created.agentCode}` },
+            ]
+          : [
+              { role: "openingEquity", debit: openingAmount, memo: `Opening advance equity ${created.agentCode}` },
+              { role: "advances", credit: openingAmount, memo: `Opening advance held ${created.agentCode}` },
+            ],
+        meta: { agentId: String(created._id), agentCode: created.agentCode, openingBalanceType, openingAmount, openingBalanceRef },
+        actorId: session.id,
+        actorName: session.name,
+        optional: true,
+      });
+    } catch (err) {
+      await Promise.allSettled([
+        AgentDocument.deleteMany({ agentId: created._id }),
+        TravelAgent.deleteOne({ _id: created._id }),
+      ]);
+      throw err;
+    }
   }
 
   await recordTravelAudit({

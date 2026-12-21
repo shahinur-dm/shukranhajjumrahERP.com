@@ -29,6 +29,17 @@ type InvoiceDetail = {
   isOverdue: boolean;
   notes?: string;
   payments: { _id: string; receiptNo: string; amount: number; method: string; bankName?: string; transactionRef?: string; paymentDate: string }[];
+  agentReceiptAllocations?: {
+    _id: string;
+    receiptNo: string;
+    amount: number;
+    method: string;
+    bankName?: string;
+    transactionRef?: string;
+    paymentDate: string;
+    payerName?: string;
+    source?: string;
+  }[];
   vendorBills: { _id: string; billNo: string; vendorId?: { name: string }; totalCost: number; paidAmount: number; status: string }[];
 };
 
@@ -177,6 +188,36 @@ export default function TravelInvoiceDetailPage() {
                     <td className="border border-[#E2E8F0] px-2.5 py-1.5">{fmtDate(p.paymentDate)}</td>
                     <td className="border border-[#E2E8F0] px-2.5 py-1.5 uppercase">{p.method}</td>
                     <td className="border border-[#E2E8F0] px-2.5 py-1.5">{[p.bankName, p.transactionRef].filter(Boolean).join(" / ") || "—"}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5 text-right gp-money">{moneyTk(p.amount)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+
+        {(inv.agentReceiptAllocations || []).length > 0 ? (
+          <div className="mt-6">
+            <h3 className="mb-2 text-xs font-extrabold uppercase tracking-wider text-[#0F172A]">Agent Receipt Allocations</h3>
+            <table className="w-full border-collapse border border-[#E2E8F0] text-xs">
+              <thead>
+                <tr className="bg-[#F0F9FF]">
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left">Receipt No</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left">Date</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left">Payer</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left">Method</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left">Source</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-right">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(inv.agentReceiptAllocations || []).map((p) => (
+                  <tr key={p._id}>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5 font-mono font-bold">{p.receiptNo}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5">{fmtDate(p.paymentDate)}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5">{p.payerName || "—"}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5 uppercase">{p.method}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5">{p.source === "agent_advance_application" ? "Advance applied" : "Receipt allocation"}</td>
                     <td className="border border-[#E2E8F0] px-2.5 py-1.5 text-right gp-money">{moneyTk(p.amount)}</td>
                   </tr>
                 ))}

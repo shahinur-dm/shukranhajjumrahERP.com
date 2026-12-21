@@ -5,6 +5,7 @@ import { acquireOperationLock, releaseOperationLock } from "@/lib/travel/operati
 import { ActiveMembershipError, findActiveUmrahMemberships } from "@/lib/travel/umrah-membership";
 import { calcBillStatus, calcInvoiceAmounts, roundMoney } from "@/lib/travel/money";
 import { paymentAccountSnapshot, postAccountMovement, resolvePaymentAccount } from "@/lib/travel/payment-accounts";
+import { postTravelJournal } from "@/lib/travel/accounting";
 import {
   AgentLedgerEntry,
   HajjRegistration,
@@ -192,6 +193,40 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
       );
     }
 
+    await postTravelJournal({
+      postingKey: `invoice:${String(created._id)}:issue`,
+      action: "issue",
+      sourceType: "TravelInvoice",
+      sourceId: String(created._id),
+      sourceNo: invoiceNo,
+      entryDate: invoiceDate,
+      memo: `Invoice ${invoiceNo} — ${purpose.name}`,
+      lines: [
+        { role: "receivable", debit: calc.totalAmount, memo: `Invoice due ${invoiceNo}` },
+        { role: purpose.code === "air_ticket" ? "ticketRevenue" : "revenue", credit: calc.subtotal, memo: `${purpose.name} revenue` },
+        ...(calc.discount > 0 ? [{ role: "discount" as const, debit: calc.discount, memo: "Invoice discount" }] : []),
+        ...(calc.tax > 0 ? [{ role: "taxPayable" as const, credit: calc.tax, memo: "Invoice tax" }] : []),
+      ],
+      meta: {
+        invoiceNo,
+        purposeCode: purpose.code,
+        purposeName: purpose.name,
+        passengerId: String(passenger._id),
+        clientType,
+        agentId: resolvedAgentId || null,
+        subtotal: calc.subtotal,
+        discount: calc.discount,
+        tax: calc.tax,
+        totalAmount: calc.totalAmount,
+        umrahGroupId: input.umrahGroupId || null,
+        hajjRegistrationId: input.hajjRegistrationId || null,
+      },
+      actorId: input.actorId,
+      actorName: input.actorName,
+      session,
+      optional: true,
+    });
+
     if (calc.paidAmount > 0 && input.initialPayment) {
       const receiptNo = await nextTravelCode("travel_receipt_no", "SHU-RCP", session);
       const payDate = input.initialPayment.paymentDate
@@ -265,12 +300,37 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
         ],
         session ? { session } : undefined,
       );
+
+      await postTravelJournal({
+        postingKey: `payment:${String(payDoc._id)}:receipt`,
+        action: "receipt",
+        sourceType: "TravelPayment",
+        sourceId: String(payDoc._id),
+        sourceNo: receiptNo,
+        entryDate: payDate,
+        memo: `Receipt ${receiptNo} for invoice ${invoiceNo}`,
+        lines: [
+          { walletId: String(wallet._id), debit: calc.paidAmount, memo: `Receipt ${receiptNo}` },
+          { role: "receivable", credit: calc.paidAmount, memo: `Invoice ${invoiceNo} settled` },
+        ],
+        meta: {
+          invoiceId: String(created._id),
+          invoiceNo,
+          passengerId: String(passenger._id),
+          payerAgentId: initialPayerAgentId || null,
+          method: payMethod,
+        },
+        actorId: input.actorId,
+        actorName: input.actorName,
+        session,
+        optional: true,
+      });
     }
 
     if (input.vendorCostEntry && roundMoney(input.vendorCostEntry.totalCost) > 0) {
       const billNo = await nextTravelCode("travel_vendor_bill_no", "SHU-VB", session);
       const billState = calcBillStatus(input.vendorCostEntry.totalCost, 0);
-      await VendorBill.create(
+      const [vendorBill] = await VendorBill.create(
         [
           {
             billNo,
@@ -294,6 +354,31 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
         ],
         session ? { session } : undefined,
       );
+      await postTravelJournal({
+        postingKey: `vendor_bill:${String(vendorBill._id)}:issue`,
+        action: "issue",
+        sourceType: "VendorBill",
+        sourceId: String(vendorBill._id),
+        sourceNo: billNo,
+        entryDate: invoiceDate,
+        memo: `Vendor bill ${billNo} for invoice ${invoiceNo}`,
+        lines: [
+          { role: "directCost", debit: billState.totalCost, memo: `${purpose.name} vendor cost` },
+          { role: "payable", credit: billState.totalCost, memo: `Vendor payable ${billNo}` },
+        ],
+        meta: {
+          billNo,
+          invoiceId: String(created._id),
+          invoiceNo,
+          passengerId: String(passenger._id),
+          vendorId: String(input.vendorCostEntry.vendorId),
+          serviceType: purpose.code,
+        },
+        actorId: input.actorId,
+        actorName: input.actorName,
+        session,
+        optional: true,
+      });
     }
 
     await recordTravelAudit({
@@ -453,6 +538,31 @@ export async function recordTravelPaymentAtomic(input: {
         ],
         session ? { session } : undefined,
       );
+
+      await postTravelJournal({
+        postingKey: `payment:${String(payment._id)}:receipt`,
+        action: "receipt",
+        sourceType: "TravelPayment",
+        sourceId: String(payment._id),
+        sourceNo: receiptNo,
+        entryDate: payDate,
+        memo: `Receipt ${receiptNo} for invoice ${invoice.invoiceNo}`,
+        lines: [
+          { walletId: String(wallet._id), debit: amount, memo: `Receipt ${receiptNo}` },
+          { role: "receivable", credit: amount, memo: `Invoice ${invoice.invoiceNo} settled` },
+        ],
+        meta: {
+          invoiceId: String(invoice._id),
+          invoiceNo: invoice.invoiceNo,
+          passengerId: String(invoice.passengerId),
+          payerAgentId: payerAgentId || null,
+          method: input.method,
+        },
+        actorId: input.actorId,
+        actorName: input.actorName,
+        session,
+        optional: true,
+      });
 
       if (invoice.hajjRegistrationId) {
         const reg = await HajjRegistration.findById(invoice.hajjRegistrationId).session(session || null);
@@ -773,6 +883,44 @@ export async function recordTravelPaymentOperationAtomic(input: {
           session ? { session } : undefined,
         );
 
+        await postTravelJournal({
+          postingKey: `payment:${String(created._id)}:receipt`,
+          action: "receipt",
+          sourceType: "TravelPayment",
+          sourceId: String(created._id),
+          sourceNo: receiptNo,
+          entryDate: payDate,
+          memo: `Receipt ${receiptNo} for invoice ${invoice.invoiceNo}`,
+          lines: [
+            ...resolved.map((line) => ({
+              walletId: String(line.wallet._id),
+              debit: line.amount,
+              memo: `Receipt ${receiptNo} (${line.method})`,
+            })),
+            ...(discountAmount > 0
+              ? [{ role: "discount" as const, debit: discountAmount, memo: `Discount on invoice ${invoice.invoiceNo}` }]
+              : []),
+            {
+              role: "receivable" as const,
+              credit: roundMoney(paymentsTotal + discountAmount),
+              memo: `Invoice ${invoice.invoiceNo} settled`,
+            },
+          ],
+          meta: {
+            invoiceId: String(invoice._id),
+            invoiceNo: invoice.invoiceNo,
+            passengerId: String(invoice.passengerId),
+            payerAgentId: payerAgentId || null,
+            method: single ? resolved[0].method : "split",
+            paymentsTotal,
+            discountAmount,
+          },
+          actorId: input.actorId,
+          actorName: input.actorName,
+          session,
+          optional: true,
+        });
+
         if (invoice.hajjRegistrationId) {
           const reg = await HajjRegistration.findById(invoice.hajjRegistrationId).session(session || null);
           if (reg) await applyPaymentToHajjInstallments(reg, paymentsTotal, receiptNo, payDate, session);
@@ -816,6 +964,32 @@ export async function recordTravelPaymentOperationAtomic(input: {
           ],
           session ? { session } : undefined,
         );
+
+        if (!payment) {
+          await postTravelJournal({
+            postingKey: `invoice:${String(invoice._id)}:discount:${operationKey}`,
+            action: "discount",
+            sourceType: "TravelInvoice",
+            sourceId: String(invoice._id),
+            sourceNo: invoice.invoiceNo,
+            entryDate: payDate,
+            memo: `Discount on invoice ${invoice.invoiceNo}: ${discountEntry.reason}`,
+            lines: [
+              { role: "discount", debit: discountAmount, memo: `Discount: ${discountEntry.reason}` },
+              { role: "receivable", credit: discountAmount, memo: `Invoice ${invoice.invoiceNo} discount` },
+            ],
+            meta: {
+              invoiceId: String(invoice._id),
+              invoiceNo: invoice.invoiceNo,
+              discountAmount,
+              reason: discountEntry.reason,
+            },
+            actorId: input.actorId,
+            actorName: input.actorName,
+            session,
+            optional: true,
+          });
+        }
 
         if (invoice.hajjRegistrationId) {
           const reg = await HajjRegistration.findById(invoice.hajjRegistrationId).session(session || null);

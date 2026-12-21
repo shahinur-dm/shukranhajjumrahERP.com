@@ -218,6 +218,9 @@ const PassengerTaskSchema = new Schema(
     flightDate: { type: Date, default: null },
     /** Actual date the ticket was delivered; intentionally separate from document upload timestamp. */
     ticketDeliveredAt: { type: Date, default: null },
+    ticketMode: { type: String, enum: ["standalone", "package_included", null], default: null },
+    ticketInvoiceId: { type: Schema.Types.ObjectId, ref: "TravelInvoice", default: null, index: true },
+    ticketVendorBillId: { type: Schema.Types.ObjectId, ref: "VendorBill", default: null, index: true },
     ticketDocumentId: { type: Schema.Types.ObjectId, ref: "TicketDocument", default: null },
     ticketDocumentMeta: {
       fileName: { type: String, default: "" },
@@ -586,6 +589,7 @@ const AgentLedgerEntrySchema = new Schema(
     passengerId: { type: Schema.Types.ObjectId, ref: "Passenger", index: true },
     invoiceId: { type: Schema.Types.ObjectId, ref: "TravelInvoice", index: true },
     paymentId: { type: Schema.Types.ObjectId, ref: "TravelPayment" },
+    receiptId: { type: Schema.Types.ObjectId, ref: "TravelReceipt", index: true },
     entryType: { type: String, enum: ["bill", "payment", "adjustment", "refund"], required: true },
     debit: { type: Number, default: 0, min: 0 },
     credit: { type: Number, default: 0, min: 0 },
@@ -593,6 +597,9 @@ const AgentLedgerEntrySchema = new Schema(
     note: { type: String, default: "" },
     entryDate: { type: Date, default: Date.now, index: true },
     idempotencyKey: { type: String, unique: true, sparse: true },
+    isReversed: { type: Boolean, default: false, index: true },
+    reversedAt: { type: Date, default: null },
+    reversedBy: { type: Schema.Types.ObjectId, ref: "User" },
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
   },
   { timestamps: true },
@@ -843,6 +850,127 @@ const FlightSmsJobSchema = new Schema(
 FlightSmsJobSchema.index({ status: 1, scheduledAt: 1 });
 FlightSmsJobSchema.index({ flightId: 1, status: 1 });
 
+const TravelAccountingConfigSchema = new Schema(
+  {
+    key: { type: String, required: true, unique: true, default: "default" },
+    enabled: { type: Boolean, default: false },
+    accounts: {
+      receivable: { type: Schema.Types.ObjectId, ref: "LedgerAccount", default: null },
+      advances: { type: Schema.Types.ObjectId, ref: "LedgerAccount", default: null },
+      payable: { type: Schema.Types.ObjectId, ref: "LedgerAccount", default: null },
+      revenue: { type: Schema.Types.ObjectId, ref: "LedgerAccount", default: null },
+      ticketRevenue: { type: Schema.Types.ObjectId, ref: "LedgerAccount", default: null },
+      discount: { type: Schema.Types.ObjectId, ref: "LedgerAccount", default: null },
+      taxPayable: { type: Schema.Types.ObjectId, ref: "LedgerAccount", default: null },
+      directCost: { type: Schema.Types.ObjectId, ref: "LedgerAccount", default: null },
+      commissionExpense: { type: Schema.Types.ObjectId, ref: "LedgerAccount", default: null },
+      commissionPayable: { type: Schema.Types.ObjectId, ref: "LedgerAccount", default: null },
+      openingEquity: { type: Schema.Types.ObjectId, ref: "LedgerAccount", default: null },
+    },
+    wallets: [
+      {
+        walletId: { type: Schema.Types.ObjectId, ref: "Account", required: true },
+        ledgerAccountId: { type: Schema.Types.ObjectId, ref: "LedgerAccount", required: true },
+      },
+    ],
+    updatedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    updatedByName: { type: String, default: "" },
+  },
+  { timestamps: true },
+);
+
+const TravelReceiptSchema = new Schema(
+  {
+    receiptNo: { type: String, required: true, unique: true },
+    /** The paying agent; independent from the billed agent on allocated invoices. */
+    agentId: { type: Schema.Types.ObjectId, ref: "TravelAgent", index: true },
+    payerType: { type: String, enum: ["agent", "direct", "walk_in", "other"], default: "agent" },
+    payerName: { type: String, default: "" },
+    amount: { type: Number, required: true, min: 0.01 },
+    method: { type: String, enum: ["cash", "bank"], required: true, default: "cash" },
+    walletAccountId: { type: Schema.Types.ObjectId, ref: "Account" },
+    bankAccountId: { type: Schema.Types.ObjectId, ref: "Account" },
+    bankName: { type: String, default: "" },
+    bankAccount: { type: String, default: "" },
+    transactionRef: { type: String, default: "" },
+    note: { type: String, default: "" },
+    paymentDate: { type: Date, default: Date.now, index: true },
+    allocations: [
+      {
+        invoiceId: { type: Schema.Types.ObjectId, ref: "TravelInvoice", required: true },
+        passengerId: { type: Schema.Types.ObjectId, ref: "Passenger" },
+        amount: { type: Number, required: true, min: 0.01 },
+        source: { type: String, enum: ["receipt", "advance"], default: "receipt" },
+        appliedAt: { type: Date, default: Date.now },
+      },
+    ],
+    unallocatedAmount: { type: Number, default: 0, min: 0 },
+    advanceApplicationKeys: { type: [String], default: [] },
+    status: { type: String, enum: ["posted", "reversed"], default: "posted", index: true },
+    idempotencyKey: { type: String, unique: true, sparse: true },
+    reversedAt: { type: Date, default: null },
+    reversedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    reversalReason: { type: String, default: "" },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true },
+);
+TravelReceiptSchema.index({ agentId: 1, paymentDate: -1 });
+TravelReceiptSchema.index({ "allocations.invoiceId": 1 });
+
+const TravelCommissionSchema = new Schema(
+  {
+    commissionNo: { type: String, required: true, unique: true },
+    agentId: { type: Schema.Types.ObjectId, ref: "TravelAgent", required: true, index: true },
+    passengerId: { type: Schema.Types.ObjectId, ref: "Passenger", required: true, index: true },
+    invoiceId: { type: Schema.Types.ObjectId, ref: "TravelInvoice", required: true, index: true },
+    purposeCode: { type: String, default: "" },
+    serviceType: { type: String, default: "" },
+    basisAmount: { type: Number, default: 0, min: 0 },
+    rate: { type: Number, default: null },
+    amount: { type: Number, required: true, min: 0.01 },
+    approvalStatus: { type: String, enum: ["pending", "approved", "rejected"], default: "pending", index: true },
+    status: { type: String, enum: ["pending", "payable", "partially_paid", "paid", "rejected", "reversed"], default: "pending", index: true },
+    approvedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    approvedAt: { type: Date, default: null },
+    rejectedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    rejectedAt: { type: Date, default: null },
+    rejectionReason: { type: String, default: "" },
+    accrualPostedAt: { type: Date, default: null },
+    paidAmount: { type: Number, default: 0, min: 0 },
+    outstandingAmount: { type: Number, default: 0, min: 0 },
+    idempotencyKey: { type: String, unique: true, sparse: true },
+    note: { type: String, default: "" },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true },
+);
+TravelCommissionSchema.index({ invoiceId: 1, status: 1 });
+
+const TravelCommissionPayoutSchema = new Schema(
+  {
+    payoutNo: { type: String, required: true, unique: true },
+    commissionId: { type: Schema.Types.ObjectId, ref: "TravelCommission", required: true, index: true },
+    agentId: { type: Schema.Types.ObjectId, ref: "TravelAgent", required: true, index: true },
+    amount: { type: Number, required: true, min: 0.01 },
+    method: { type: String, enum: ["cash", "bank"], required: true, default: "cash" },
+    walletAccountId: { type: Schema.Types.ObjectId, ref: "Account" },
+    bankAccountId: { type: Schema.Types.ObjectId, ref: "Account" },
+    bankName: { type: String, default: "" },
+    bankAccount: { type: String, default: "" },
+    transactionRef: { type: String, default: "" },
+    note: { type: String, default: "" },
+    paymentDate: { type: Date, default: Date.now, index: true },
+    status: { type: String, enum: ["posted", "reversed"], default: "posted", index: true },
+    idempotencyKey: { type: String, unique: true, sparse: true },
+    reversedAt: { type: Date, default: null },
+    reversedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    reversalReason: { type: String, default: "" },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true },
+);
+
 export const TravelOperationLock = models.TravelOperationLock || model("TravelOperationLock", TravelOperationLockSchema);
 export const FlightSmsSetting = models.FlightSmsSetting || model("FlightSmsSetting", FlightSmsSettingSchema);
 export const FlightSmsJob = models.FlightSmsJob || model("FlightSmsJob", FlightSmsJobSchema);
@@ -874,3 +1002,7 @@ export const VendorPayment = models.VendorPayment || model("VendorPayment", Vend
 export const TravelExpense = models.TravelExpense || model("TravelExpense", TravelExpenseSchema);
 export const TravelRefund = models.TravelRefund || model("TravelRefund", TravelRefundSchema);
 export const TravelAuditLog = models.TravelAuditLog || model("TravelAuditLog", TravelAuditLogSchema);
+export const TravelAccountingConfig = models.TravelAccountingConfig || model("TravelAccountingConfig", TravelAccountingConfigSchema);
+export const TravelReceipt = models.TravelReceipt || model("TravelReceipt", TravelReceiptSchema);
+export const TravelCommission = models.TravelCommission || model("TravelCommission", TravelCommissionSchema);
+export const TravelCommissionPayout = models.TravelCommissionPayout || model("TravelCommissionPayout", TravelCommissionPayoutSchema);

@@ -490,13 +490,20 @@ const AccountLedgerEntrySchema = new Schema(
     balanceAfter: { type: Number, required: true },
     sourceType: {
       type: String,
-      enum: ["opening_balance", "travel_invoice_payment", "travel_vendor_payment", "payment_reversal"],
+      enum: [
+        "opening_balance",
+        "travel_invoice_payment",
+        "travel_vendor_payment",
+        "travel_agent_receipt",
+        "travel_commission_payout",
+        "payment_reversal",
+      ],
       required: true,
     },
     sourceId: { type: Schema.Types.ObjectId, required: true, index: true },
     sourceNo: { type: String, default: "" },
     transactionRef: { type: String, default: "" },
-    referenceType: { type: String, enum: ["opening", "invoice", "vendor_bill"], required: true },
+    referenceType: { type: String, enum: ["opening", "invoice", "vendor_bill", "receipt", "payout"], required: true },
     referenceId: { type: Schema.Types.ObjectId },
     referenceNo: { type: String, default: "" },
     note: { type: String, default: "" },
@@ -552,9 +559,21 @@ const JournalEntrySchema = new Schema(
     totalCredit: { type: Number, default: 0 },
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
     postedAt: Date,
+    /** Durable source identity for automated travel postings and idempotent retries. */
+    sourceModule: { type: String, default: "" },
+    sourceType: { type: String, default: "" },
+    sourceId: { type: String, default: "" },
+    action: { type: String, default: "" },
+    postingKey: { type: String, default: null },
+    meta: { type: Schema.Types.Mixed, default: {} },
+    isReversal: { type: Boolean, default: false },
+    reversalOf: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
+    reversedBy: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
   },
   { timestamps: true },
 );
+JournalEntrySchema.index({ postingKey: 1 }, { unique: true, sparse: true });
+JournalEntrySchema.index({ sourceModule: 1, sourceType: 1, sourceId: 1, action: 1 });
 
 /** Cylinder / returnable packaging movement (not a financial sale) */
 const CylinderMovementSchema = new Schema(

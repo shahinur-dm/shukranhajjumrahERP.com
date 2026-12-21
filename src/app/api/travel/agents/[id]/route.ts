@@ -3,7 +3,7 @@ import { connectDB } from "@/lib/db";
 import { recordTravelAudit } from "@/lib/travel/defaults";
 import { roundMoney } from "@/lib/travel/money";
 import { hasTravelPermission, requireTravelPermission } from "@/lib/travel/rbac";
-import { AgentDocument, AgentLedgerEntry, Passenger, TravelAgent, TravelInvoice } from "@/models/travel";
+import { AgentDocument, AgentLedgerEntry, Passenger, TravelAgent, TravelCommission, TravelCommissionPayout, TravelInvoice, TravelReceipt } from "@/models/travel";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -24,7 +24,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   } | null;
   if (!agent) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const ledgerFilter: Record<string, unknown> = { agentId: id };
+  const ledgerFilter: Record<string, unknown> = { agentId: id, isReversed: { $ne: true } };
   if (from || to) {
     const range: Record<string, Date> = {};
     if (from) range.$gte = new Date(`${from}T00:00:00.000Z`);
@@ -32,7 +32,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     ledgerFilter.entryDate = range;
   }
 
-  const [passengers, invoices, ledgerEntries, documents] = await Promise.all([
+  const [passengers, invoices, ledgerEntries, documents, receipts, commissions, commissionPayouts] = await Promise.all([
     Passenger.find({ agentId: id, isDeleted: false })
       .select("-photoDataUrl -passportCopyDataUrl")
       .sort({ createdAt: -1 })
@@ -50,6 +50,17 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       .select("_id documentType documentSide originalFileName mimeType fileSize uploadedByName createdAt updatedAt")
       .sort({ documentType: 1, createdAt: 1 })
       .lean(),
+    TravelReceipt.find({ agentId: id })
+      .populate("allocations.invoiceId", "invoiceNo purposeName passengerId totalAmount outstandingAmount paymentStatus clientType")
+      .populate("allocations.passengerId", "fullName paxCode")
+      .sort({ paymentDate: -1, createdAt: -1 })
+      .lean(),
+    TravelCommission.find({ agentId: id })
+      .populate("invoiceId", "invoiceNo purposeName totalAmount paidAmount outstandingAmount purposeCode")
+      .populate("passengerId", "fullName paxCode")
+      .sort({ createdAt: -1 })
+      .lean(),
+    TravelCommissionPayout.find({ agentId: id }).sort({ paymentDate: -1 }).lean(),
   ]);
 
   let running = roundMoney(agent.openingBalance || 0);
@@ -70,6 +81,21 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     invoices.reduce((sum, inv) => sum + roundMoney((inv as { outstandingAmount?: number }).outstandingAmount || 0), 0),
   );
   const opening = roundMoney(agent.openingBalance || 0);
+  const unallocatedAdvance = roundMoney(
+    receipts
+      .filter((r) => r.status === "posted")
+      .reduce((sum, r) => sum + roundMoney((r as { unallocatedAmount?: number }).unallocatedAmount || 0), 0),
+  );
+  const commissionPayable = roundMoney(
+    commissions
+      .filter((c) => c.approvalStatus === "approved" && ["payable", "partially_paid"].includes(String(c.status)))
+      .reduce((sum, c) => sum + roundMoney((c as { outstandingAmount?: number }).outstandingAmount || 0), 0),
+  );
+  const commissionPaid = roundMoney(
+    commissions
+      .filter((c) => c.approvalStatus === "approved")
+      .reduce((sum, c) => sum + roundMoney((c as { paidAmount?: number }).paidAmount || 0), 0),
+  );
 
   return NextResponse.json({
     data: {
@@ -81,15 +107,20 @@ export async function GET(req: NextRequest, ctx: Ctx) {
         invoiceReceivable,
         outstandingBalance: net > 0 ? net : 0,
         advanceBalance: net < 0 ? Math.abs(net) : 0,
-        unallocatedAdvance: net < 0 ? Math.abs(net) : 0,
-        commissionPayable: null,
+        unallocatedAdvance,
+        commissionPayable,
+        commissionPaid,
         openingBalanceClass: agent.openingBalanceType || (opening !== 0 ? (opening > 0 ? "legacy_agent_owes" : "legacy_advance_held") : "none"),
       },
       passengers,
       invoices,
       statement,
       documents,
+      receipts,
+      commissions,
+      commissionPayouts,
       canManageDocuments: hasTravelPermission(session.role, "travel:agents.manage"),
+      canManageFinance: hasTravelPermission(session.role, "travel:finance.manage"),
     },
   });
 }

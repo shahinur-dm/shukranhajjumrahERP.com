@@ -2,12 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { recordTravelAudit } from "@/lib/travel/defaults";
 import { roundMoney } from "@/lib/travel/money";
+import { syncCommissionsForInvoice } from "@/lib/travel/commission-service";
 import { hasTravelPermission, requireTravelPermission } from "@/lib/travel/rbac";
 import {
   FlightPassenger,
   FlightSegment,
   PassengerTask,
   TravelAuditLog,
+  TravelInvoice,
   UmrahGroup,
   UmrahGroupMember,
 } from "@/models/travel";
@@ -218,6 +220,19 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
   if (body.transport !== undefined) group.transport = String(body.transport).trim();
   if (body.notes !== undefined) group.notes = String(body.notes).trim();
   await group.save();
+
+  if (body.status === "completed") {
+    // Provisional completion event; approved commissions become payable only when
+    // each passenger invoice is also fully settled.
+    const groupInvoices = await TravelInvoice.find({ umrahGroupId: id, isVoided: false }).select("_id").lean();
+    for (const invoice of groupInvoices) {
+      try {
+        await syncCommissionsForInvoice(String(invoice._id));
+      } catch (err) {
+        console.error("[umrah] commission eligibility sync failed", String(invoice._id), err);
+      }
+    }
+  }
 
   await recordTravelAudit({
     module: "umrah",

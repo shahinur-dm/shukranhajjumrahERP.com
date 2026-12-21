@@ -2,13 +2,17 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectDB, runInTransaction } from "@/lib/db";
 import { recordTravelAudit } from "@/lib/travel/defaults";
 import { recordTravelPaymentAtomic, recordTravelPaymentOperationAtomic } from "@/lib/travel/invoice-service";
+import { syncCommissionsForInvoice } from "@/lib/travel/commission-service";
+import { reverseTravelJournal } from "@/lib/travel/accounting";
 import { paymentErrorMessage } from "@/lib/travel/payment-accounts";
 import { hasTravelPermission, requireTravelPermission } from "@/lib/travel/rbac";
 import { accessAllows, resolveUserAccess } from "@/lib/access/server";
+import { JournalEntry } from "@/models";
 import {
   AgentLedgerEntry,
   TravelInvoice,
   TravelPayment,
+  TravelReceipt,
   VendorBill,
 } from "@/models/travel";
 
@@ -28,10 +32,13 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     .lean();
   if (!invoice) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const [payments, vendorBills] = await Promise.all([
+  const [payments, vendorBills, agentReceipts] = await Promise.all([
     TravelPayment.find({ invoiceId: id, isReversed: false }).sort({ paymentDate: -1 }).lean(),
     VendorBill.find({ invoiceId: id, isVoided: false })
       .populate("vendorId", "name category")
+      .lean(),
+    TravelReceipt.find({ status: "posted", "allocations.invoiceId": id })
+      .populate("agentId", "name agentCode")
       .lean(),
   ]);
 
@@ -43,8 +50,30 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     due && Number((invoice as { outstandingAmount?: number }).outstandingAmount || 0) > 0 && due.getTime() < now.getTime(),
   );
 
+  const agentReceiptAllocations = agentReceipts.flatMap((receipt) =>
+    ((receipt.allocations as Array<{
+      invoiceId?: unknown;
+      amount?: number;
+      source?: string;
+      appliedAt?: Date | string;
+    }>) || [])
+      .filter((alloc) => String(alloc.invoiceId) === id)
+      .map((alloc) => ({
+        _id: `${String(receipt._id)}-${alloc.source || "receipt"}`,
+        receiptId: receipt._id,
+        receiptNo: receipt.receiptNo,
+        amount: alloc.amount,
+        method: receipt.method,
+        bankName: receipt.bankName,
+        transactionRef: receipt.transactionRef,
+        paymentDate: alloc.source === "advance" && alloc.appliedAt ? alloc.appliedAt : receipt.paymentDate,
+        payerName: receipt.agentId && typeof receipt.agentId === "object" ? (receipt.agentId as { name?: string }).name || "" : "",
+        source: alloc.source === "advance" ? "agent_advance_application" : "agent_receipt",
+      })),
+  );
+
   return NextResponse.json({
-    data: { ...invoice, isOverdue, payments, vendorBills },
+    data: { ...invoice, isOverdue, payments, vendorBills, agentReceipts, agentReceiptAllocations },
   });
 }
 
@@ -115,7 +144,13 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         actorId: session.id,
         actorName: session.name,
       });
-      return NextResponse.json({ data: result }, { status: result.deduplicated ? 200 : 201 });
+      let commissionSync: unknown = null;
+      try {
+        commissionSync = await syncCommissionsForInvoice(id);
+      } catch (syncErr) {
+        commissionSync = { error: syncErr instanceof Error ? syncErr.message : "commission_sync_failed" };
+      }
+      return NextResponse.json({ data: { ...result, commissionSync } }, { status: result.deduplicated ? 200 : 201 });
     }
 
     const result = await recordTravelPaymentAtomic({
@@ -133,7 +168,13 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       actorId: session.id,
       actorName: session.name,
     });
-    return NextResponse.json({ data: result }, { status: result.deduplicated ? 200 : 201 });
+    let commissionSync: unknown = null;
+    try {
+      commissionSync = await syncCommissionsForInvoice(id);
+    } catch (syncErr) {
+      commissionSync = { error: syncErr instanceof Error ? syncErr.message : "commission_sync_failed" };
+    }
+    return NextResponse.json({ data: { ...result, commissionSync } }, { status: result.deduplicated ? 200 : 201 });
   } catch (err) {
     const code = err instanceof Error ? err.message : "error";
     return NextResponse.json({ error: code, message: paymentErrorMessage(code) }, { status: 400 });
@@ -178,6 +219,24 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
       ],
       txSession ? { session: txSession } : undefined,
     );
+
+    // Reverse posted revenue/AR journals for the voided invoice (e.g. revenue and any discount).
+    const invoiceJournals = await JournalEntry.find({
+      sourceType: "TravelInvoice",
+      sourceId: id,
+      isReversal: false,
+      reversedBy: null,
+    }).session(txSession || null).lean();
+    for (const journal of invoiceJournals) {
+      await reverseTravelJournal({
+        journal: journal as unknown as Record<string, unknown>,
+        reason: `Invoice void ${invoice.invoiceNo}: ${reason}`,
+        actorId: session.id,
+        actorName: session.name,
+        session: txSession,
+        optional: true,
+      });
+    }
 
     await recordTravelAudit({
       module: "invoices",

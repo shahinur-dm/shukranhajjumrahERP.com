@@ -210,6 +210,7 @@ export function pageRequirement(pathname: string): string[] | null {
   if (p.startsWith("/travel/due-list")) return ["master-due-list"];
   if (p.startsWith("/travel/invoices")) return ["invoices"];
   if (p.startsWith("/travel/finance")) return ["vendor-finance"];
+  if (p.startsWith("/travel/management-profit")) return ["vendor-finance"];
   if (p.startsWith("/contacts/customers")) return ["customers"];
   if (p.startsWith("/contacts/employees")) return ["employees"];
   if (p.startsWith("/contacts/payslips")) return ["payroll"];
@@ -380,6 +381,12 @@ export function apiRequirement(method: string, pathname: string, search: URLSear
       return { modules: ["invoices"], action: generic };
     }
     if (sec === "finance" || sec === "vendor-bills" || sec === "vendor-payments" || sec === "refunds") {
+      return { modules: ["vendor-finance"], action: generic };
+    }
+    if (sec === "management-profit") {
+      return { modules: ["vendor-finance"], action: generic };
+    }
+    if (sec === "accounting") {
       return { modules: ["vendor-finance"], action: generic };
     }
     if (sec === "payment-accounts") {

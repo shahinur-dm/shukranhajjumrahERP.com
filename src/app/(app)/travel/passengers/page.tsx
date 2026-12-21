@@ -59,6 +59,9 @@ type TaskInfo = {
   ticketNumber?: string;
   flightDate?: string | null;
   ticketDeliveredAt?: string | null;
+  ticketMode?: "standalone" | "package_included" | null;
+  ticketInvoiceId?: string | null;
+  ticketVendorBillId?: string | null;
   ticketDocumentId?: string | null;
   ticketDocumentMeta?: TicketDocumentMeta | null;
   notes?: string;
@@ -906,6 +909,9 @@ export default function TravelPassengersPage() {
                                   ticketNumber: t.ticketNumber || "",
                                   flightDate: t.flightDate ? String(t.flightDate).slice(0, 10) : "",
                                   ticketDeliveredAt: t.ticketDeliveredAt ? String(t.ticketDeliveredAt).slice(0, 10) : "",
+                                  ticketMode: t.ticketMode || null,
+                                  ticketInvoiceId: t.ticketInvoiceId || null,
+                                  ticketVendorBillId: t.ticketVendorBillId || null,
                                   notes: t.notes || "",
                                   ticketDocumentId: t.ticketDocumentId || null,
                                   ticketDocumentMeta: t.ticketDocumentMeta || null,

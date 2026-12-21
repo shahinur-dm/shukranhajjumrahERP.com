@@ -11,6 +11,7 @@ import {
   TravelAuditLog,
   TravelInvoice,
   TravelPayment,
+  TravelReceipt,
   TravelSettings,
   VendorBill,
 } from "@/models/travel";
@@ -70,7 +71,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     .lean();
   if (!pax) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const [docMeta, tasks, invoices, vendorBills, payments, audits] = await Promise.all([
+  const [docMeta, tasks, invoices, vendorBills, payments, agentReceipts, audits] = await Promise.all([
     Passenger.findById(id)
       .select("photoName photoMime passportCopyName passportCopyMime")
       .lean() as Promise<{
@@ -98,6 +99,10 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
       .populate("payerAgentId", "name agentCode")
       .sort({ paymentDate: -1, createdAt: -1 })
       .lean(),
+    TravelReceipt.find({ status: "posted", "allocations.passengerId": id })
+      .populate("agentId", "name agentCode")
+      .sort({ paymentDate: -1, createdAt: -1 })
+      .lean(),
     TravelAuditLog.find({ entityId: id }).sort({ createdAt: -1 }).limit(30).lean(),
   ]);
 
@@ -110,13 +115,58 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     ...pay,
     paidBy: paidByLabel(pay as { payerAgentId?: unknown; clientType?: string; agentId?: unknown; invoiceId?: unknown }),
   }));
+  const invoiceMap = new Map(invoiceRows.map((inv) => [String(inv._id), inv]));
+  const receiptRows = agentReceipts.flatMap((receipt) =>
+    ((receipt.allocations as Array<{
+      invoiceId?: unknown;
+      passengerId?: unknown;
+      amount?: number;
+      source?: string;
+      appliedAt?: Date | string;
+    }>) || [])
+      .filter((alloc) => String(alloc.passengerId) === id)
+      .map((alloc) => {
+        const inv = invoiceMap.get(String(alloc.invoiceId));
+        return {
+          _id: `${String(receipt._id)}-${String(alloc.invoiceId)}-${alloc.source || "receipt"}`,
+          receiptNo: receipt.receiptNo,
+          receiptId: receipt._id,
+          invoiceId: inv || alloc.invoiceId,
+          passengerId: alloc.passengerId,
+          clientType: inv?.clientType || receipt.payerType,
+          agentId: inv?.agentId,
+          payerAgentId: receipt.agentId,
+          amount: alloc.amount,
+          method: receipt.method,
+          bankName: receipt.bankName,
+          bankAccount: receipt.bankAccount,
+          transactionRef: receipt.transactionRef,
+          paymentDate: alloc.source === "advance" && alloc.appliedAt ? alloc.appliedAt : receipt.paymentDate,
+          note: alloc.source === "advance"
+            ? `Advance applied from ${receipt.receiptNo}`
+            : receipt.note,
+          paidBy: paidByLabel({
+            payerAgentId: receipt.agentId,
+            invoiceId: inv,
+            clientType: receipt.payerType,
+          }),
+          source: alloc.source === "advance" ? "agent_advance_application" : "agent_receipt",
+        };
+      }),
+  );
+  const allPaymentRows = [...paymentRows, ...receiptRows].sort(
+    (a, b) => new Date((b as { paymentDate?: Date | string }).paymentDate || 0).getTime() - new Date((a as { paymentDate?: Date | string }).paymentDate || 0).getTime(),
+  );
+  const receiptNos = new Set(
+    [...paymentRows.map((p) => String((p as { receiptNo?: string }).receiptNo || "")), ...receiptRows.map((r) => String(r.receiptNo || ""))].filter(Boolean),
+  );
   const billing = {
     referralAgent: referralLabel(pax as { clientType?: string; agentId?: unknown }),
     invoiceCount: invoiceRows.length,
-    receiptCount: paymentRows.length,
+    receiptCount: receiptNos.size,
     invoiced: roundMoney(invoiceRows.reduce((sum, inv) => sum + Number(inv.totalAmount || 0), 0)),
     discount: roundMoney(invoiceRows.reduce((sum, inv) => sum + Number(inv.discount || 0), 0)),
-    received: roundMoney(paymentRows.reduce((sum, pay) => sum + Number(pay.amount || 0), 0)),
+    received: roundMoney(allPaymentRows.reduce((sum, pay) => sum + Number((pay as { amount?: number }).amount || 0), 0)),
     due: roundMoney(invoiceRows.reduce((sum, inv) => sum + Number(inv.outstandingAmount || 0), 0)),
     vendorCost: roundMoney(vendorBills.reduce((sum, bill) => sum + Number(bill.totalCost || 0), 0)),
     vendorPaid: roundMoney(vendorBills.reduce((sum, bill) => sum + Number(bill.paidAmount || 0), 0)),
@@ -135,7 +185,8 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
       tasks,
       invoices: invoiceRows,
       vendorBills,
-      payments: paymentRows,
+      payments: allPaymentRows,
+      agentReceipts,
       billing,
       audits,
     },

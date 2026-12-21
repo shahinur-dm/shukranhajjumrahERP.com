@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import mongoose from "mongoose";
 import { connectDB } from "@/lib/db";
 import { recordTravelAudit } from "@/lib/travel/defaults";
 import {
@@ -11,7 +12,7 @@ import {
 } from "@/lib/travel/medical-documents";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { validateTicketDocumentInput } from "@/lib/travel/ticket-documents";
-import { MedicalDocument, PassengerTask, TicketDocument, TravelVendor } from "@/models/travel";
+import { MedicalDocument, PassengerTask, TicketDocument, TravelInvoice, TravelVendor, VendorBill } from "@/models/travel";
 
 const VALID_TASKS = new Set(["medical", "ttc", "finger", "clearance", "ticket"]);
 const VALID_STATUSES = new Set(["pending", "in_progress", "completed", "rejected"]);
@@ -330,6 +331,56 @@ export async function PUT(
         );
       }
       task.ticketDeliveredAt = delivered;
+    }
+
+    // Explicit ticket mode and purchase/sale linkage. Legacy tasks without a mode are not
+    // forced through this validation.
+    if (body.ticketMode !== undefined) {
+      const rawMode = body.ticketMode === null || body.ticketMode === "" ? null : String(body.ticketMode);
+      if (rawMode !== null && !["standalone", "package_included"].includes(rawMode)) {
+        return NextResponse.json({ error: "invalid_ticket_mode" }, { status: 400 });
+      }
+      task.ticketMode = rawMode;
+    }
+    if (body.ticketInvoiceId !== undefined) {
+      const raw = String(body.ticketInvoiceId || "").trim();
+      if (!raw) task.ticketInvoiceId = null;
+      else {
+        if (!mongoose.isValidObjectId(raw)) return NextResponse.json({ error: "invalid_ticket_invoice" }, { status: 400 });
+        const invoice = await TravelInvoice.findOne({ _id: raw, passengerId: id, isVoided: false }).select("purposeCode passengerId agentId").lean();
+        if (!invoice) return NextResponse.json({ error: "ticket_invoice_not_found" }, { status: 400 });
+        task.ticketInvoiceId = invoice._id as never;
+      }
+    }
+    if (body.ticketVendorBillId !== undefined) {
+      const raw = String(body.ticketVendorBillId || "").trim();
+      if (!raw) task.ticketVendorBillId = null;
+      else {
+        if (!mongoose.isValidObjectId(raw)) return NextResponse.json({ error: "invalid_ticket_vendor_bill" }, { status: 400 });
+        const bill = await VendorBill.findOne({ _id: raw, passengerId: id, isVoided: false }).select("invoiceId serviceType").lean();
+        if (!bill) return NextResponse.json({ error: "ticket_vendor_bill_not_found" }, { status: 400 });
+        task.ticketVendorBillId = bill._id as never;
+      }
+    }
+    if (task.ticketMode) {
+      if (!task.ticketInvoiceId || !task.ticketVendorBillId) {
+        return NextResponse.json(
+          { error: "ticket_links_required", message: "Select both the sale/package invoice and the purchase vendor bill for the ticket mode." },
+          { status: 400 },
+        );
+      }
+      const linkedInvoice = await TravelInvoice.findById(task.ticketInvoiceId).select("purposeCode passengerId").lean();
+      const linkedBill = await VendorBill.findById(task.ticketVendorBillId).select("invoiceId passengerId").lean();
+      if (!linkedInvoice || !linkedBill) return NextResponse.json({ error: "ticket_links_required" }, { status: 400 });
+      if (task.ticketMode === "standalone" && linkedInvoice.purposeCode !== "air_ticket") {
+        return NextResponse.json({ error: "standalone_ticket_requires_air_ticket_invoice" }, { status: 400 });
+      }
+      if (task.ticketMode === "package_included" && !["umrah", "hajj"].includes(String(linkedInvoice.purposeCode))) {
+        return NextResponse.json({ error: "package_ticket_requires_package_invoice" }, { status: 400 });
+      }
+      if (linkedBill.invoiceId && String(linkedBill.invoiceId) !== String(linkedInvoice._id)) {
+        return NextResponse.json({ error: "ticket_vendor_bill_invoice_mismatch" }, { status: 400 });
+      }
     }
 
     const ticketAction = String(body.ticketAction || "");

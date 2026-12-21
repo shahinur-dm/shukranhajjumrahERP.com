@@ -18,6 +18,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { moneyTk } from "@/components/travel/TravelUI";
 
 export type TicketDocumentMeta = {
   fileName: string;
@@ -35,6 +36,9 @@ export type TicketModalTaskData = {
   ticketNumber: string;
   flightDate: string;
   ticketDeliveredAt: string;
+  ticketMode?: "standalone" | "package_included" | null;
+  ticketInvoiceId?: string | null;
+  ticketVendorBillId?: string | null;
   notes: string;
   ticketDocumentId: string | null;
   ticketDocumentMeta: TicketDocumentMeta | null;
@@ -81,6 +85,13 @@ function TicketProcessingModalInner({
   const [ticketNumber, setTicketNumber] = useState(initial.ticketNumber || "");
   const [flightDate, setFlightDate] = useState(initial.flightDate || "");
   const [ticketDeliveredAt, setTicketDeliveredAt] = useState(initial.ticketDeliveredAt || "");
+  const [ticketMode, setTicketMode] = useState<"" | "standalone" | "package_included">(initial.ticketMode || "");
+  const [ticketInvoiceId, setTicketInvoiceId] = useState(initial.ticketInvoiceId || "");
+  const [ticketVendorBillId, setTicketVendorBillId] = useState(initial.ticketVendorBillId || "");
+  const [linkInvoices, setLinkInvoices] = useState<Array<{ _id: string; invoiceNo?: string; purposeCode?: string; purposeName?: string; totalAmount?: number; outstandingAmount?: number }>>([]);
+  const [linkBills, setLinkBills] = useState<Array<{ _id: string; billNo?: string; serviceType?: string; totalCost?: number; invoiceId?: string | { _id?: string; invoiceNo?: string } }>>([]);
+  const [linkLoading, setLinkLoading] = useState(false);
+  const [linkError, setLinkError] = useState("");
   const [notes, setNotes] = useState(initial.notes || "");
 
   const persistedDocId = initial.ticketDocumentId || null;
@@ -126,6 +137,50 @@ function TicketProcessingModalInner({
       clearPreviewBlob();
     };
   }, [saving, onClose, clearPreviewBlob]);
+
+  // Finance links: load this passenger's sale invoices and vendor purchase bills.
+  useEffect(() => {
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      setLinkLoading(true);
+      setLinkError("");
+      fetch(`/api/travel/passengers/${initial.paxId}`)
+        .then(async (res) => {
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(json.message || json.error || "Could not load invoices and vendor bills.");
+          if (cancelled) return;
+          setLinkInvoices(Array.isArray(json.data?.invoices) ? json.data.invoices : []);
+          setLinkBills(Array.isArray(json.data?.vendorBills) ? json.data.vendorBills : []);
+        })
+        .catch((err) => {
+          if (!cancelled) setLinkError(err instanceof Error ? err.message : "Could not load invoice/bill links.");
+        })
+        .finally(() => {
+          if (!cancelled) setLinkLoading(false);
+        });
+    }, 0);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [initial.paxId]);
+
+  const eligibleInvoices = useMemo(
+    () => linkInvoices.filter((inv) => {
+      if (ticketMode === "standalone") return inv.purposeCode === "air_ticket";
+      if (ticketMode === "package_included") return ["umrah", "hajj"].includes(String(inv.purposeCode));
+      return false;
+    }),
+    [linkInvoices, ticketMode],
+  );
+  const eligibleBills = useMemo(
+    () => linkBills.filter((bill) => {
+      if (!ticketInvoiceId) return false;
+      const billInvoiceId = typeof bill.invoiceId === "object" && bill.invoiceId ? bill.invoiceId._id : bill.invoiceId;
+      return String(billInvoiceId || "") === ticketInvoiceId;
+    }),
+    [linkBills, ticketInvoiceId],
+  );
 
   const activeDocInfo = useMemo(() => {
     if (stagedDoc) {
@@ -404,6 +459,9 @@ function TicketProcessingModalInner({
         payload.ticketNumber = ticketNumber.trim();
         payload.flightDate = flightDate || null;
         payload.ticketDeliveredAt = ticketDeliveredAt || null;
+        payload.ticketMode = ticketMode || null;
+        payload.ticketInvoiceId = ticketInvoiceId || null;
+        payload.ticketVendorBillId = ticketVendorBillId || null;
       }
 
       if (stagedDoc) {
@@ -589,6 +647,77 @@ function TicketProcessingModalInner({
                   </div>
                   <p className="mt-1 text-[0.68rem] text-[#64748B]">
                     Uploading a ticket document does not change this delivery date. Status/document saves create no financial posting.
+                  </p>
+                </div>
+                <div className="md:col-span-2 border-t border-[#E2E8F0] pt-4">
+                  <p className="text-xs font-bold text-[#0B0F19]">Ticket finance linkage</p>
+                  <p className="mt-1 text-[0.68rem] text-[#64748B]">
+                    Link this ticket to its existing sale/package invoice and purchase vendor bill. A standalone ticket needs an Air Ticket invoice; a package-included ticket links to the Umrah/Hajj package invoice and is not a separate ticket sale. The ticket document, status and delivery date do not post any accounting entry.
+                  </p>
+                  {linkError ? <p className="mt-2 text-xs font-semibold text-rose-600">{linkError}</p> : null}
+                  <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
+                    <div>
+                      <label htmlFor="ticket-finance-mode" className="mb-1.5 block text-xs font-semibold text-[#475569]">Ticket Classification</label>
+                      <select
+                        id="ticket-finance-mode"
+                        className="gp-input"
+                        disabled={linkLoading || saving}
+                        value={ticketMode}
+                        onChange={(e) => {
+                          setTicketMode(e.target.value as "" | "standalone" | "package_included");
+                          setTicketInvoiceId("");
+                          setTicketVendorBillId("");
+                        }}
+                      >
+                        <option value="">Not linked yet</option>
+                        <option value="standalone">Standalone ticket</option>
+                        <option value="package_included">Included in package</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="ticket-finance-invoice" className="mb-1.5 block text-xs font-semibold text-[#475569]">Sale / Package Invoice</label>
+                      <select
+                        id="ticket-finance-invoice"
+                        className="gp-input"
+                        disabled={!ticketMode || linkLoading || saving}
+                        value={ticketInvoiceId}
+                        onChange={(e) => {
+                          setTicketInvoiceId(e.target.value);
+                          setTicketVendorBillId("");
+                        }}
+                      >
+                        <option value="">Select invoice</option>
+                        {eligibleInvoices.map((inv) => (
+                          <option key={inv._id} value={inv._id}>
+                            {inv.invoiceNo} — {inv.purposeName || inv.purposeCode} — {moneyTk(Number(inv.totalAmount || 0))}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="ticket-finance-bill" className="mb-1.5 block text-xs font-semibold text-[#475569]">Purchase Vendor Bill</label>
+                      <select
+                        id="ticket-finance-bill"
+                        className="gp-input"
+                        disabled={!ticketInvoiceId || linkLoading || saving}
+                        value={ticketVendorBillId}
+                        onChange={(e) => setTicketVendorBillId(e.target.value)}
+                      >
+                        <option value="">Select vendor bill</option>
+                        {eligibleBills.map((bill) => (
+                          <option key={bill._id} value={bill._id}>
+                            {bill.billNo} — {bill.serviceType} — {moneyTk(Number(bill.totalCost || 0))}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <p className="mt-2 text-[0.68rem] text-[#64748B]">
+                    {ticketMode && !eligibleInvoices.length && !linkLoading
+                      ? "No matching invoice is available yet. Create the invoice first, then return here."
+                      : ticketInvoiceId && !eligibleBills.length && !linkLoading
+                        ? "No vendor bill linked to this invoice is available yet. Create the purchase bill first."
+                        : "Choose both an invoice and a purchase bill to complete the linkage. Cost is counted once from the linked vendor bill."}
                   </p>
                 </div>
               </div>

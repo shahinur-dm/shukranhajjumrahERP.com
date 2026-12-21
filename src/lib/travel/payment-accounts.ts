@@ -66,11 +66,17 @@ type LedgerEntryDoc = {
   direction: "in" | "out";
   amount: number;
   balanceAfter: number;
-  sourceType: "opening_balance" | "travel_invoice_payment" | "travel_vendor_payment" | "payment_reversal";
+  sourceType:
+    | "opening_balance"
+    | "travel_invoice_payment"
+    | "travel_vendor_payment"
+    | "travel_agent_receipt"
+    | "travel_commission_payout"
+    | "payment_reversal";
   sourceId: unknown;
   sourceNo?: string;
   transactionRef?: string;
-  referenceType: "opening" | "invoice" | "vendor_bill";
+  referenceType: "opening" | "invoice" | "vendor_bill" | "receipt" | "payout";
   referenceId?: unknown;
   referenceNo?: string;
   note?: string;
@@ -101,6 +107,36 @@ const PAYMENT_ERROR_MESSAGES: Record<string, string> = {
   payment_required: "A discount without a payment must settle the remaining balance. Add a payment line or discount the full outstanding.",
   discount_forbidden: "You are not authorized to apply discounts.",
   payer_agent_not_found: "The selected paying agent was not found or has been removed.",
+  accounting_not_configured: "Travel accounting posting is not configured. Ask an administrator to approve and set the account mapping first.",
+  accounting_mapping_incomplete: "Travel accounting account mapping is incomplete. No financial posting was made.",
+  accounting_not_balanced: "The journal entry is not balanced.",
+  journal_already_reversed: "This posted transaction has already been reversed.",
+  commission_not_approved: "The commission must be approved before it can be paid.",
+  commission_not_payable: "This commission is not yet eligible/payable.",
+  payout_exceeds_payable: "The payout exceeds the commission payable balance.",
+  receipt_not_found: "Agent receipt was not found.",
+  receipt_reversed: "This agent receipt has already been reversed.",
+  allocation_exceeds_receipt: "Allocated invoices exceed the receipt amount.",
+  advance_exceeds_unallocated: "The application exceeds the receipt's unallocated advance.",
+  invalid_allocation: "Enter a positive allocation amount and a valid invoice.",
+  duplicate_invoice_allocation: "The same invoice cannot be allocated twice in one receipt.",
+  invalid_method: "Select cash or bank.",
+  invalid_payment_date: "Enter a valid payment date.",
+  commission_not_found: "Commission record was not found.",
+  commission_not_pending_approval: "This commission is not pending approval.",
+  commission_requires_agent_invoice: "Commission requires an agent-billed invoice.",
+  commission_agent_invoice_mismatch: "The selected invoice is not billed to this agent.",
+  commission_requires_hajj_or_umrah_invoice: "Commission is supported only for Hajj/Umrah package invoices.",
+  commission_exceeds_invoice: "Commission cannot exceed the invoice amount.",
+  ticket_links_required: "Select both the sale/package invoice and the purchase vendor bill.",
+  ticket_vendor_bill_not_found: "The purchase vendor bill was not found for this passenger.",
+  ticket_invoice_not_found: "The sale/package invoice was not found for this passenger.",
+  invalid_ticket_mode: "Select Standalone or Included in package.",
+  standalone_ticket_requires_air_ticket_invoice: "A standalone ticket must link to an Air Ticket invoice.",
+  package_ticket_requires_package_invoice: "A package-included ticket must link to an Umrah or Hajj package invoice.",
+  ticket_vendor_bill_invoice_mismatch: "The purchase bill must belong to the same invoice selected for the ticket.",
+  invoice_payment_conflict: "This invoice has been paid further; reverse the later receipt first.",
+  receipt_reversal_hajj_pending_policy: "Receipt reversal for a Hajj-linked invoice is pending the approved instalment reversal policy.",
 };
 
 export function paymentErrorMessage(code: string) {
@@ -729,10 +765,15 @@ export async function postAccountMovement(input: {
   account: AccountDoc;
   direction: "in" | "out";
   amount: number;
-  sourceType: "travel_invoice_payment" | "travel_vendor_payment" | "payment_reversal";
+  sourceType:
+    | "travel_invoice_payment"
+    | "travel_vendor_payment"
+    | "travel_agent_receipt"
+    | "travel_commission_payout"
+    | "payment_reversal";
   sourceId: unknown;
   sourceNo: string;
-  referenceType: "invoice" | "vendor_bill";
+  referenceType: "invoice" | "vendor_bill" | "receipt" | "payout";
   referenceId: unknown;
   referenceNo: string;
   transactionRef?: string;
