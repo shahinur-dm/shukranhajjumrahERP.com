@@ -4,23 +4,41 @@ import { requireTravelPermission } from "@/lib/travel/rbac";
 import { roundMoney } from "@/lib/travel/money";
 import { getTravelAccountingConfig, type TravelAccountingConfigDoc } from "@/lib/travel/accounting";
 import { getInvoiceEligibility, type InvoiceEligibility } from "@/lib/travel/profit-eligibility";
+import { getManagementExpenseSummary } from "@/lib/travel/management-expenses";
+import { businessDateString, businessDayBounds } from "@/lib/travel/flights";
 import { JournalEntry } from "@/models";
 import {
   Passenger,
   TravelCommission,
+  TravelGroupCost,
   TravelInvoice,
+  TravelPayment,
+  TravelReceipt,
   VendorBill,
 } from "@/models/travel";
 
 function dateRange(req: NextRequest) {
   const now = new Date();
-  const defFrom = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const defTo = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0, 23, 59, 59, 999));
-  const fromRaw = req.nextUrl.searchParams.get("from");
-  const toRaw = req.nextUrl.searchParams.get("to");
-  const from = fromRaw ? new Date(`${fromRaw}T00:00:00.000Z`) : defFrom;
-  const to = toRaw ? new Date(`${toRaw}T23:59:59.999Z`) : defTo;
-  return { from, to, fromRaw: fromRaw || from.toISOString().slice(0, 10), toRaw: toRaw || to.toISOString().slice(0, 10) };
+  const todayDhaka = businessDateString(now);
+  const currentMonth = todayDhaka.slice(0, 7);
+  const [year, month] = currentMonth.split("-").map(Number);
+  const defaultFrom = `${currentMonth}-01`;
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const defaultTo = `${currentMonth}-${String(lastDay).padStart(2, "0")}`;
+  const isDateParam = (v: string | null) => Boolean(v && /^\d{4}-\d{2}-\d{2}$/.test(v));
+  const fromRaw = isDateParam(req.nextUrl.searchParams.get("from")) ? req.nextUrl.searchParams.get("from")! : defaultFrom;
+  const toRaw = isDateParam(req.nextUrl.searchParams.get("to")) ? req.nextUrl.searchParams.get("to")! : defaultTo;
+  const fromBounds = businessDayBounds(fromRaw);
+  const toBounds = businessDayBounds(toRaw);
+  const from = fromBounds?.start || new Date(`${defaultFrom}T00:00:00+06:00`);
+  const toExclusive = toBounds?.end || new Date(`${defaultTo}T00:00:00+06:00`);
+  return {
+    from,
+    toExclusive,
+    fromRaw,
+    toRaw,
+    timezone: "Asia/Dhaka",
+  };
 }
 
 function accountsFor(config: TravelAccountingConfigDoc) {
@@ -68,7 +86,7 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const { from, to, fromRaw, toRaw } = dateRange(req);
+  const { from, toExclusive, fromRaw, toRaw, timezone } = dateRange(req);
   const agentId = req.nextUrl.searchParams.get("agentId") || "";
   const purposeFilter = req.nextUrl.searchParams.get("purposeCode") || "";
   const query: Record<string, unknown> = { isVoided: false, purposeCode: { $in: ["air_ticket", "umrah", "hajj"] } };
@@ -90,7 +108,7 @@ export async function GET(req: NextRequest) {
     for (const row of results) {
       if (!row.eligibility) continue;
       const e = row.eligibility;
-      if (e.eligible && e.eligibilityDate && e.eligibilityDate.getTime() >= from.getTime() && e.eligibilityDate.getTime() <= to.getTime()) {
+      if (e.eligible && e.eligibilityDate && e.eligibilityDate.getTime() >= from.getTime() && e.eligibilityDate.getTime() < toExclusive.getTime()) {
         eligibilityRows.push({ invoice: row.invoice, eligibility: e });
       } else {
         const key = e.eligible ? "outside_period" : (e.reasons[0] || "not_eligible");
@@ -107,8 +125,12 @@ export async function GET(req: NextRequest) {
   const bills = eligibleIds.length
     ? await VendorBill.find({ invoiceId: { $in: eligible.map((i) => i._id) }, isVoided: false }).lean()
     : [];
+  const sharedCosts = eligibleIds.length
+    ? await TravelGroupCost.find({ "allocations.invoiceId": { $in: eligible.map((i) => i._id) } }).lean()
+    : [];
+  const sharedBillIds = [...new Set(sharedCosts.map((c) => String(c.vendorBillId)))];
   const billIds = bills.map((b) => String(b._id));
-  const [invoiceJournals, billJournals, commissionJournals, passengers] = await Promise.all([
+  const [invoiceJournals, billJournals, commissionJournals, passengers, sharedBills, sharedBillJournals] = await Promise.all([
     eligibleIds.length
       ? JournalEntry.find({ sourceType: "TravelInvoice", sourceId: { $in: eligibleIds }, status: "posted" }).lean()
       : Promise.resolve([]),
@@ -119,6 +141,12 @@ export async function GET(req: NextRequest) {
       ? JournalEntry.find({ sourceType: "TravelCommission", sourceId: { $in: commissionRows.map((c) => String(c._id)) }, status: "posted", action: "accrual" }).lean()
       : Promise.resolve([]),
     eligible.length ? Passenger.find({ _id: { $in: eligible.map((i) => i.passengerId) } }).select("fullName paxCode").lean() : Promise.resolve([]),
+    sharedBillIds.length
+      ? VendorBill.find({ _id: { $in: sharedBillIds }, isVoided: false }).lean()
+      : Promise.resolve([]),
+    sharedBillIds.length
+      ? JournalEntry.find({ sourceType: "VendorBill", sourceId: { $in: sharedBillIds }, status: "posted" }).lean()
+      : Promise.resolve([]),
   ]);
 
   const passengerMap = new Map(passengers.map((p) => [String(p._id), p]));
@@ -140,6 +168,60 @@ export async function GET(req: NextRequest) {
     const amount = journalNetForAccount(j as never, accounts.directCostId, "debit-minus-credit");
     costByInvoice.set(invId, roundMoney((costByInvoice.get(invId) || 0) + amount));
   }
+  // Shared group costs are posted once on the vendor bill; each eligible package
+  // invoice receives only its explicit passenger allocation, never the whole bill.
+  const directBillIds = new Set(bills.map((b) => String(b._id)));
+  const sharedBillById = new Map(sharedBills.map((b) => [String(b._id), b]));
+  const sharedBillPostedCost = new Map<string, number>();
+  for (const j of sharedBillJournals) {
+    const billId = String(j.sourceId || "");
+    const amount = journalNetForAccount(j as never, accounts.directCostId, "debit-minus-credit");
+    sharedBillPostedCost.set(billId, roundMoney((sharedBillPostedCost.get(billId) || 0) + amount));
+  }
+  const sharedCostByInvoice = new Map<string, {
+    amount: number;
+    allocationCount: number;
+    billIds: string[];
+    flags: string[];
+  }>();
+  for (const shared of sharedCosts) {
+    const billId = String(shared.vendorBillId);
+    const bill = sharedBillById.get(billId);
+    const allocationSum = roundMoney((shared.allocations || []).reduce((sum: number, a: { amount?: number }) => sum + Number(a.amount || 0), 0));
+    const allocationIntegrityOk = Math.abs(allocationSum - Number(shared.totalCost || 0)) <= 0.01;
+    const billCostOk = bill && Math.abs(Number(bill.totalCost || 0) - Number(shared.totalCost || 0)) <= 0.01;
+    const postedCost = sharedBillPostedCost.get(billId) || 0;
+    for (const alloc of shared.allocations || []) {
+      const invId = String(alloc.invoiceId || "");
+      if (!invId || !eligibleIds.includes(invId) || directBillIds.has(billId)) continue;
+      const cur = sharedCostByInvoice.get(invId) || { amount: 0, allocationCount: 0, billIds: [], flags: [] };
+      sharedCostByInvoice.set(invId, cur);
+      cur.allocationCount += 1;
+      if (!cur.billIds.includes(billId)) cur.billIds.push(billId);
+      if (!bill) {
+        if (!cur.flags.includes("shared_cost_bill_missing")) cur.flags.push("shared_cost_bill_missing");
+        continue;
+      }
+      if (!allocationIntegrityOk) {
+        if (!cur.flags.includes("shared_allocation_sum_mismatch")) cur.flags.push("shared_allocation_sum_mismatch");
+        continue;
+      }
+      if (!billCostOk) {
+        if (!cur.flags.includes("shared_bill_cost_mismatch")) cur.flags.push("shared_bill_cost_mismatch");
+        continue;
+      }
+      if (postedCost <= 0) {
+        if (!cur.flags.includes("shared_cost_not_posted")) cur.flags.push("shared_cost_not_posted");
+        continue;
+      }
+      if (Math.abs(postedCost - Number(shared.totalCost || 0)) > 1) {
+        if (!cur.flags.includes("shared_cost_posting_mismatch")) cur.flags.push("shared_cost_posting_mismatch");
+      }
+      cur.amount = roundMoney(cur.amount + Number(alloc.amount || 0));
+      sharedCostByInvoice.set(invId, cur);
+    }
+  }
+
   const commissionByInvoice = new Map<string, number>();
   const commissionDocsByInvoice = new Map<string, typeof commissionRows>();
   for (const c of commissionRows) {
@@ -156,17 +238,20 @@ export async function GET(req: NextRequest) {
     commissionByInvoice.set(invId, roundMoney(amount));
   }
 
-  const missingData: Array<{ invoiceId: string; invoiceNo: string; flags: string[]; linkedBills: number; commissionRecords: number }> = [];
+  const missingData: Array<{ invoiceId: string; invoiceNo: string; flags: string[]; linkedBills: number; sharedAllocations?: number; commissionRecords: number }> = [];
   const items = eligibilityRows.map(({ invoice, eligibility }) => {
     const id = String(invoice._id);
     const linkedBills = bills.filter((b) => String(b.invoiceId) === id);
+    const linkedShared = sharedCostByInvoice.get(id);
     const linkedCommissions = commissionDocsByInvoice.get(id) || [];
     const revenue = roundMoney(revenueByInvoice.get(id) || 0);
-    const directCost = roundMoney(costByInvoice.get(id) || 0);
+    const sharedCost = roundMoney(linkedShared?.amount || 0);
+    const directCost = roundMoney((costByInvoice.get(id) || 0) + sharedCost);
     const commissionExpense = roundMoney(commissionByInvoice.get(id) || 0);
     const flags: string[] = [];
-    if (!linkedBills.length) flags.push("missing_cost");
-    else if (directCost <= 0 && linkedBills.some((b) => Number(b.totalCost || 0) > 0)) flags.push("cost_not_posted");
+    if (!linkedBills.length && !linkedShared?.allocationCount) flags.push("missing_cost");
+    else if (directCost <= 0 && (linkedBills.some((b) => Number(b.totalCost || 0) > 0) || sharedCost > 0)) flags.push("cost_not_posted");
+    if (linkedShared?.flags.length) flags.push(...linkedShared.flags);
     if (["umrah", "hajj"].includes(String(invoice.purposeCode)) && invoice.clientType === "agent" && invoice.agentId && !linkedCommissions.length) {
       flags.push("missing_commission");
     }
@@ -175,7 +260,14 @@ export async function GET(req: NextRequest) {
       flags.push("commission_not_posted");
     }
     if (flags.length) {
-      missingData.push({ invoiceId: id, invoiceNo: invoice.invoiceNo, flags, linkedBills: linkedBills.length, commissionRecords: linkedCommissions.length });
+      missingData.push({
+        invoiceId: id,
+        invoiceNo: invoice.invoiceNo,
+        flags,
+        linkedBills: linkedBills.length,
+        sharedAllocations: linkedShared?.allocationCount || 0,
+        commissionRecords: linkedCommissions.length,
+      });
     }
     const pax = passengerMap.get(String(invoice.passengerId));
     return {
@@ -191,10 +283,13 @@ export async function GET(req: NextRequest) {
       completionSource: eligibility.completionSource,
       revenue,
       directCost,
+      sharedCost,
+      sharedAllocationCount: linkedShared?.allocationCount || 0,
+      sharedBillIds: linkedShared?.billIds || [],
       commissionExpense,
       margin: roundMoney(revenue - directCost - commissionExpense),
       flags,
-      costSource: "posted JournalEntry lines; invoices without vendor bills are flagged rather than treated as zero cost",
+      costSource: "Posted VendorBill direct-cost lines plus explicit shared group-cost allocations; invoices without vendor bills/shared allocations are flagged rather than treated as zero cost",
     };
   });
 
@@ -225,26 +320,108 @@ export async function GET(req: NextRequest) {
     },
   );
 
+  const [
+    expenseSummary,
+    invoicePaymentAgg,
+    agentReceiptAgg,
+    receivableAgg,
+    advanceAgg,
+    payableAgg,
+    commissionPayableAgg,
+  ] = await Promise.all([
+    getManagementExpenseSummary({ start: from, endExclusive: toExclusive }),
+    TravelPayment.aggregate([
+      { $match: { isReversed: false, paymentDate: { $gte: from, $lt: toExclusive } } },
+      { $group: { _id: null, total: { $sum: "$amount" }, count: { $sum: 1 } } },
+    ]),
+    TravelReceipt.aggregate([
+      { $match: { status: "posted", paymentDate: { $gte: from, $lt: toExclusive } } },
+      { $group: { _id: null, total: { $sum: "$amount" }, count: { $sum: 1 } } },
+    ]),
+    TravelInvoice.aggregate([
+      { $match: { isVoided: false, outstandingAmount: { $gt: 0 } } },
+      { $group: { _id: null, total: { $sum: "$outstandingAmount" }, count: { $sum: 1 } } },
+    ]),
+    TravelReceipt.aggregate([
+      { $match: { status: "posted", unallocatedAmount: { $gt: 0 } } },
+      { $group: { _id: null, total: { $sum: "$unallocatedAmount" }, count: { $sum: 1 } } },
+    ]),
+    VendorBill.aggregate([
+      { $match: { isVoided: false, outstandingAmount: { $gt: 0 } } },
+      { $group: { _id: null, total: { $sum: "$outstandingAmount" }, count: { $sum: 1 } } },
+    ]),
+    TravelCommission.aggregate([
+      { $match: { approvalStatus: "approved", status: { $in: ["payable", "partially_paid"] }, outstandingAmount: { $gt: 0 } } },
+      { $group: { _id: null, total: { $sum: "$outstandingAmount" }, count: { $sum: 1 } } },
+    ]),
+  ]);
+
+  const invoicePaymentCollections = roundMoney(invoicePaymentAgg[0]?.total || 0);
+  const agentReceiptCollections = roundMoney(agentReceiptAgg[0]?.total || 0);
+  const totalCollections = roundMoney(invoicePaymentCollections + agentReceiptCollections);
+  const serviceMargin = totals.margin;
+  const operatingProfit = roundMoney(
+    serviceMargin - expenseSummary.operatingExpenses - expenseSummary.tripDirectExpenses,
+  );
+  const accountsReceivable = roundMoney(receivableAgg[0]?.total || 0);
+  const unallocatedAdvance = roundMoney(advanceAgg[0]?.total || 0);
+  const vendorPayable = roundMoney(payableAgg[0]?.total || 0);
+  const commissionPayable = roundMoney(commissionPayableAgg[0]?.total || 0);
+
   return NextResponse.json({
     data: {
-      period: { from: fromRaw, to: toRaw },
+      period: { from: fromRaw, to: toRaw, timezone },
       ruleStatus: "PROPOSED — pending client approval",
+      scopeNote: agentId
+        ? "Agent filter limits eligible service margin to that agent. Overhead, collections and balance metrics are company-wide."
+        : "Company-wide eligible service margin, overhead, collections and balance metrics.",
       rule: {
-        eligibility: "Later of package completion/delivery and full settlement of the relevant passenger invoice/share.",
+        eligibility: "Later of package completion/delivery and full settlement of the relevant passenger invoice/share, assessed with Asia/Dhaka month boundaries.",
         packageCompletion: "Umrah: UmrahGroup.status === 'completed' (effective returnDate or last update). Hajj: completion event is not defined in legacy data; Hajj items are not recognized in this provisional report.",
         ticket: "Standalone air-ticket invoice requires linked ticket task with ticketDeliveredAt. Package-included tickets are not standalone sales; the ticket cost is counted once inside the package via its vendor bill.",
-        amounts: "Revenue, direct cost, sales discounts and commission expense are read from posted travel JournalEntry lines mapped to the approved travel control accounts. Receipts, advances, vendor payments and commission payouts are balance-sheet movements and are not margin.",
+        amounts: "Eligible service revenue, direct costs, discounts and commission expense are read from posted travel JournalEntry lines mapped to approved travel control accounts. Receipts, advances, vendor payments and commission payouts are balance-sheet movements and are not service margin.",
+        overhead: "Office expenses and payroll are taken from recorded Expense, TravelExpense and paid Payslip sources in the Dhaka period. Payslip salary/bonus is counted once; an Expense linked to a payslip is excluded. Exact duplicate Expense/TravelExpense rows are counted once and reported separately. Trip-cost-classified expenses reduce operating profit as direct trip costs.",
         missingData: "Missing costs/commissions are flagged, not silently treated as zero.",
       },
-      source: "posted_journals",
+      glPolicy: {
+        serviceMargin: "Posted travel GL journals (approved mapping required).",
+        overhead: "Source-document recognition pending approved production mapping for office/payroll GL posting.",
+        timingDifference: "Management profit includes recorded office expenses/payroll in the Dhaka period. Until those sources are posted to GL under an approved policy, the GL P&L will differ by the unposted overhead amount.",
+      },
+      source: "posted_journals_plus_recorded_expenses_payroll",
       summary: {
         eligibleInvoices: items.length,
         ...totals,
+        serviceMargin,
+        sharedGroupCost: roundMoney(items.reduce((sum, it) => sum + Number(it.sharedCost || 0), 0)),
+        operatingExpenses: expenseSummary.operatingExpenses,
+        tripDirectExpenses: expenseSummary.tripDirectExpenses,
+        payrollExpenses: expenseSummary.payrollExpenses,
+        nonPayrollOperatingExpenses: expenseSummary.nonPayrollOperatingExpenses,
+        operatingProfit,
+        monthlyOperatingProfitLoss: operatingProfit,
+        duplicateSuppressedCount: expenseSummary.duplicateSuppressedCount,
+        duplicateSuppressedAmount: expenseSummary.duplicateSuppressedAmount,
+        periodInvoicePaymentCollections: invoicePaymentCollections,
+        periodAgentReceiptCollections: agentReceiptCollections,
+        periodCollections: totalCollections,
+        accountsReceivable,
+        unallocatedAdvance,
+        vendorPayable,
+        commissionPayable,
         missingCost: missingData.filter((m) => m.flags.some((f) => f.includes("cost"))).length,
         missingCommission: missingData.filter((m) => m.flags.some((f) => f.includes("commission"))).length,
         itemsWithFlags: missingData.length,
         excludedByReason: excludedReasons,
       },
+      balances: {
+        asOf: new Date().toISOString(),
+        accountsReceivable,
+        unallocatedAdvance,
+        vendorPayable,
+        commissionPayable,
+      },
+      expenses: expenseSummary,
       items,
       missingData,
     },

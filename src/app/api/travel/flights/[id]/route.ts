@@ -20,6 +20,7 @@ import {
   HajjSeason,
   TravelInvoice,
   TravelPayment,
+  TravelReceipt,
   TravelVendor,
   UmrahGroup,
 } from "@/models/travel";
@@ -61,13 +62,50 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
         .lean()
     : [];
   const invoiceIds = invoices.map((i) => i._id);
-  const payments = invoiceIds.length
-    ? await TravelPayment.find({ invoiceId: { $in: invoiceIds }, isReversed: false })
-        .select("receiptNo amount method paymentDate invoiceId passengerId transactionRef")
-        .sort({ paymentDate: -1 })
-        .limit(300)
-        .lean()
-    : [];
+  const [paymentRows, receiptDocs] = await Promise.all([
+    invoiceIds.length
+      ? TravelPayment.find({ invoiceId: { $in: invoiceIds }, isReversed: false })
+          .select("receiptNo amount method paymentDate invoiceId passengerId transactionRef")
+          .sort({ paymentDate: -1 })
+          .limit(300)
+          .lean()
+      : Promise.resolve([]),
+    passengerIds.length
+      ? TravelReceipt.find({ status: "posted", "allocations.passengerId": { $in: passengerIds } })
+          .select("receiptNo amount method paymentDate transactionRef allocations")
+          .sort({ paymentDate: -1 })
+          .limit(300)
+          .lean()
+      : Promise.resolve([]),
+  ]);
+  const receiptPayments = (receiptDocs as Array<{
+    _id: unknown;
+    receiptNo: string;
+    method: string;
+    transactionRef?: string;
+    paymentDate?: Date;
+    allocations?: Array<{ passengerId?: unknown; invoiceId?: unknown; amount?: number; source?: string; appliedAt?: Date }>;
+  }>).flatMap((receipt) =>
+    (receipt.allocations || [])
+      .filter((a) => passengerIds.includes(String(a.passengerId)) && invoiceIds.some((id) => String(id) === String(a.invoiceId)))
+      .map((a) => ({
+        _id: `${String(receipt._id)}-${String(a.invoiceId)}-${a.source || "receipt"}`,
+        receiptNo: receipt.receiptNo,
+        amount: a.amount,
+        method: receipt.method,
+        bankName: "",
+        transactionRef: receipt.transactionRef || "",
+        paymentDate: a.source === "advance" && a.appliedAt ? a.appliedAt : receipt.paymentDate,
+        invoiceId: a.invoiceId,
+        passengerId: a.passengerId,
+        source: a.source === "advance" ? "agent_advance_application" : "agent_receipt",
+      })),
+  );
+  const payments = [...(paymentRows as Array<Record<string, unknown>>), ...receiptPayments].sort((a, b) => {
+    const ad = new Date((a.paymentDate as Date | string) || 0).getTime();
+    const bd = new Date((b.paymentDate as Date | string) || 0).getTime();
+    return bd - ad;
+  });
   const documents = await FlightDocument.find({ flightId: id })
     .select("originalFileName mimeType fileSize uploadedByName createdAt dataUrl")
     .sort({ createdAt: -1 })

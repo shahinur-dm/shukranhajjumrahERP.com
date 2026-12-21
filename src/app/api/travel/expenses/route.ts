@@ -13,7 +13,9 @@ export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   const from = sp.get("from");
   const to = sp.get("to");
+  const costClass = sp.get("costClass");
   const filter: Record<string, unknown> = { isVoided: false };
+  if (costClass === "operating" || costClass === "trip_direct") filter.costClass = costClass;
   if (from || to) {
     const range: Record<string, Date> = {};
     if (from) range.$gte = new Date(`${from}T00:00:00.000Z`);
@@ -53,6 +55,7 @@ export async function POST(req: NextRequest) {
     referenceNo: String(body.referenceNo || "").trim(),
     expenseDate: body.expenseDate ? new Date(body.expenseDate) : new Date(),
     note: String(body.note || "").trim(),
+    costClass: body.costClass === "trip_direct" ? "trip_direct" : "operating",
     idempotencyKey: body.idempotencyKey ? String(body.idempotencyKey) : undefined,
     createdBy: session.id,
   });

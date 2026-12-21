@@ -16,6 +16,8 @@ import {
   Passenger,
   PassengerTask,
   TravelInvoice,
+  TravelPayment,
+  TravelReceipt,
   UmrahGroup,
   UmrahGroupMember,
 } from "@/models/travel";
@@ -237,6 +239,8 @@ export type PassengerFinancials = {
   paidAmount: number;
   outstanding: number;
   paymentStatus: "paid" | "partial" | "unpaid" | "none";
+  lastPaymentDate: Date | null;
+  receiptCount: number;
 };
 
 export type PassengerFlightData = {
@@ -266,7 +270,7 @@ export async function loadPassengerFlightData(passengerIds: string[]): Promise<M
   if (!passengerIds.length) return map;
 
   // Minimal projection: never load document blobs.
-  const [paxDocs, taskDocs, invAgg] = await Promise.all([
+  const [paxDocs, taskDocs, invAgg, paymentAgg, receiptAgg] = await Promise.all([
     Passenger.find({ _id: { $in: passengerIds }, isDeleted: false })
       .select(
         "fullName passportNumber paxCode mobile nationality ageCategory passportExpiryDate agentId clientType photoName passportCopyName",
@@ -292,6 +296,51 @@ export async function loadPassengerFlightData(passengerIds: string[]): Promise<M
         },
       },
     ]),
+    TravelPayment.aggregate([
+      {
+        $match: {
+          passengerId: { $in: passengerIds.map((id) => new mongoose.Types.ObjectId(id)) },
+          isReversed: false,
+        },
+      },
+      {
+        $group: {
+          _id: "$passengerId",
+          lastPaymentDate: { $max: "$paymentDate" },
+          receiptCount: { $sum: 1 },
+        },
+      },
+    ]),
+    TravelReceipt.aggregate([
+      {
+        $match: {
+          status: "posted",
+          "allocations.passengerId": { $in: passengerIds.map((id) => new mongoose.Types.ObjectId(id)) },
+        },
+      },
+      { $unwind: "$allocations" },
+      {
+        $match: {
+          "allocations.passengerId": { $in: passengerIds.map((id) => new mongoose.Types.ObjectId(id)) },
+        },
+      },
+      {
+        $group: {
+          _id: "$allocations.passengerId",
+          // Advance allocations become effective when applied, not when the cash was received.
+          lastPaymentDate: {
+            $max: {
+              $cond: [
+                { $eq: ["$allocations.source", "advance"] },
+                "$allocations.appliedAt",
+                "$paymentDate",
+              ],
+            },
+          },
+          receiptCount: { $sum: 1 },
+        },
+      },
+    ]),
   ]);
 
   const invMap = new Map<string, { invoiceCount: number; invoiceTotal: number; paidAmount: number; outstanding: number }>();
@@ -301,6 +350,23 @@ export async function loadPassengerFlightData(passengerIds: string[]): Promise<M
       invoiceTotal: roundMoney(row.invoiceTotal || 0),
       paidAmount: roundMoney(row.paidAmount || 0),
       outstanding: roundMoney(row.outstanding || 0),
+    });
+  }
+  const paymentMap = new Map<string, { lastPaymentDate: Date | null; receiptCount: number }>();
+  for (const row of paymentAgg) {
+    const prev = paymentMap.get(String(row._id)) || { lastPaymentDate: null, receiptCount: 0 };
+    const rowDate = row.lastPaymentDate ? new Date(row.lastPaymentDate) : null;
+    paymentMap.set(String(row._id), {
+      lastPaymentDate: prev.lastPaymentDate && (!rowDate || prev.lastPaymentDate > rowDate) ? prev.lastPaymentDate : rowDate,
+      receiptCount: prev.receiptCount + Number(row.receiptCount || 0),
+    });
+  }
+  for (const row of receiptAgg) {
+    const prev = paymentMap.get(String(row._id)) || { lastPaymentDate: null, receiptCount: 0 };
+    const rowDate = row.lastPaymentDate ? new Date(row.lastPaymentDate) : null;
+    paymentMap.set(String(row._id), {
+      lastPaymentDate: prev.lastPaymentDate && (!rowDate || prev.lastPaymentDate > rowDate) ? prev.lastPaymentDate : rowDate,
+      receiptCount: prev.receiptCount + Number(row.receiptCount || 0),
     });
   }
 
@@ -327,6 +393,7 @@ export async function loadPassengerFlightData(passengerIds: string[]): Promise<M
     const invoiceCount = inv?.invoiceCount || 0;
     const outstanding = inv?.outstanding || 0;
     const paidAmount = inv?.paidAmount || 0;
+    const paymentInfo = paymentMap.get(pid) || { lastPaymentDate: null, receiptCount: 0 };
     const paymentStatus: PassengerFinancials["paymentStatus"] =
       invoiceCount === 0 ? "none" : outstanding <= 0 ? "paid" : paidAmount > 0 ? "partial" : "unpaid";
     const processingPending = ["medical", "ttc", "finger", "clearance"].some(
@@ -357,6 +424,8 @@ export async function loadPassengerFlightData(passengerIds: string[]): Promise<M
         paidAmount,
         outstanding,
         paymentStatus,
+        lastPaymentDate: paymentInfo.lastPaymentDate,
+        receiptCount: paymentInfo.receiptCount,
       },
       processingPending,
     });

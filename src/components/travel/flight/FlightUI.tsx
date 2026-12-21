@@ -184,6 +184,8 @@ export type FlightPassengerRow = {
     paidAmount: number;
     outstanding: number;
     paymentStatus: string;
+    lastPaymentDate?: string | null;
+    receiptCount?: number;
   };
   issues: string[];
   seatOccupancy: number;
@@ -229,6 +231,9 @@ export type FlightDetailData = {
     paymentDate?: string;
     passengerId?: string;
     invoiceId?: string;
+    bankName?: string;
+    transactionRef?: string;
+    source?: string;
   }>;
   documents: Array<{
     _id: string;

@@ -12,7 +12,9 @@ export async function GET(req: NextRequest) {
   const from = searchParams.get("from");
   const to = searchParams.get("to");
   const q = searchParams.get("q")?.trim();
+  const costClass = searchParams.get("costClass");
   const filter: Record<string, unknown> = {};
+  if (costClass === "operating" || costClass === "trip_direct") filter.costClass = costClass;
   if (from || to) {
     filter.expenseDate = {};
     if (from) (filter.expenseDate as Record<string, Date>).$gte = new Date(from);
@@ -47,6 +49,7 @@ export async function POST(req: NextRequest) {
     paymentMethod: body.paymentMethod || "cash",
     note: body.note,
     expenseDate: body.expenseDate ? new Date(body.expenseDate) : new Date(),
+    costClass: body.costClass === "trip_direct" ? "trip_direct" : "operating",
     createdBy: session.id,
   });
   return NextResponse.json({ data: expense }, { status: 201 });

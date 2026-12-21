@@ -260,6 +260,16 @@ export const CRUD_CONFIG: Record<string, CrudConfig> = {
         { value: "bank", labelBn: "ব্যাংক", labelEn: "Bank" },
       ]},
       { key: "note", labelBn: "নোট", labelEn: "Note", type: "textarea" },
+      {
+        key: "costClass",
+        labelBn: "খরচের ধরন",
+        labelEn: "Cost Class",
+        type: "select",
+        options: [
+          { value: "operating", labelBn: "অফিস/পরিচালন ব্যয়", labelEn: "Office / Operating Expense" },
+          { value: "trip_direct", labelBn: "ট্রিপের সরাসরি ব্যয়", labelEn: "Trip Direct Cost" },
+        ],
+      },
     ],
   },
   "expense-categories": {

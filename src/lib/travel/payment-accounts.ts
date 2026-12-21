@@ -76,7 +76,7 @@ type LedgerEntryDoc = {
   sourceId: unknown;
   sourceNo?: string;
   transactionRef?: string;
-  referenceType: "opening" | "invoice" | "vendor_bill" | "receipt" | "payout";
+  referenceType: "opening" | "invoice" | "vendor_bill" | "receipt" | "payout" | "refund";
   referenceId?: unknown;
   referenceNo?: string;
   note?: string;
@@ -770,10 +770,11 @@ export async function postAccountMovement(input: {
     | "travel_vendor_payment"
     | "travel_agent_receipt"
     | "travel_commission_payout"
+    | "travel_refund"
     | "payment_reversal";
   sourceId: unknown;
   sourceNo: string;
-  referenceType: "invoice" | "vendor_bill" | "receipt" | "payout";
+  referenceType: "invoice" | "vendor_bill" | "receipt" | "payout" | "refund";
   referenceId: unknown;
   referenceNo: string;
   transactionRef?: string;

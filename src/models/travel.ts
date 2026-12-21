@@ -221,6 +221,8 @@ const PassengerTaskSchema = new Schema(
     ticketMode: { type: String, enum: ["standalone", "package_included", null], default: null },
     ticketInvoiceId: { type: Schema.Types.ObjectId, ref: "TravelInvoice", default: null, index: true },
     ticketVendorBillId: { type: Schema.Types.ObjectId, ref: "VendorBill", default: null, index: true },
+    /** Generic service-invoice link for non-ticket processing records. */
+    serviceInvoiceId: { type: Schema.Types.ObjectId, ref: "TravelInvoice", default: null, index: true },
     ticketDocumentId: { type: Schema.Types.ObjectId, ref: "TicketDocument", default: null },
     ticketDocumentMeta: {
       fileName: { type: String, default: "" },
@@ -533,6 +535,7 @@ const TravelInvoiceSchema = new Schema(
     agentId: { type: Schema.Types.ObjectId, ref: "TravelAgent", index: true },
     umrahGroupId: { type: Schema.Types.ObjectId, ref: "UmrahGroup", index: true },
     hajjRegistrationId: { type: Schema.Types.ObjectId, ref: "HajjRegistration", index: true },
+    salesOrderId: { type: Schema.Types.ObjectId, ref: "Sale", default: null, index: true },
     serviceDetails: { type: Schema.Types.Mixed, default: {} },
     subtotal: { type: Number, required: true, min: 0 },
     discount: { type: Number, default: 0, min: 0 },
@@ -611,6 +614,7 @@ const VendorBillSchema = new Schema(
     vendorId: { type: Schema.Types.ObjectId, ref: "TravelVendor", required: true, index: true },
     passengerId: { type: Schema.Types.ObjectId, ref: "Passenger", index: true },
     invoiceId: { type: Schema.Types.ObjectId, ref: "TravelInvoice", index: true },
+    umrahGroupId: { type: Schema.Types.ObjectId, ref: "UmrahGroup", index: true },
     serviceType: { type: String, required: true, default: "other" },
     description: { type: String, default: "" },
     totalCost: { type: Number, required: true, min: 0 },
@@ -657,6 +661,8 @@ const TravelExpenseSchema = new Schema(
     referenceNo: { type: String, default: "" },
     expenseDate: { type: Date, default: Date.now, index: true },
     note: { type: String, default: "" },
+    /** Office/payroll overhead vs a direct trip cost; legacy rows default to operating until reviewed. */
+    costClass: { type: String, enum: ["operating", "trip_direct"], default: "operating", index: true },
     idempotencyKey: { type: String, unique: true, sparse: true },
     isVoided: { type: Boolean, default: false, index: true },
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
@@ -675,6 +681,11 @@ const TravelRefundSchema = new Schema(
     vendorId: { type: Schema.Types.ObjectId, ref: "TravelVendor", index: true },
     amount: { type: Number, required: true, min: 0.01 },
     method: { type: String, enum: ["cash", "bank"], default: "cash" },
+    walletAccountId: { type: Schema.Types.ObjectId, ref: "Account" },
+    bankAccountId: { type: Schema.Types.ObjectId, ref: "Account" },
+    bankName: { type: String, default: "" },
+    bankAccount: { type: String, default: "" },
+    transactionRef: { type: String, default: "" },
     referenceNo: { type: String, default: "" },
     reason: { type: String, default: "" },
     refundDate: { type: Date, default: Date.now, index: true },
@@ -683,6 +694,34 @@ const TravelRefundSchema = new Schema(
   },
   { timestamps: true },
 );
+
+const TravelGroupCostAllocationSchema = new Schema(
+  {
+    passengerId: { type: Schema.Types.ObjectId, ref: "Passenger", required: true },
+    invoiceId: { type: Schema.Types.ObjectId, ref: "TravelInvoice", default: null },
+    weight: { type: Number, default: 1 },
+    amount: { type: Number, required: true, min: 0 },
+  },
+  { _id: false },
+);
+
+const TravelGroupCostSchema = new Schema(
+  {
+    costNo: { type: String, required: true, unique: true },
+    groupId: { type: Schema.Types.ObjectId, ref: "UmrahGroup", required: true, index: true },
+    vendorBillId: { type: Schema.Types.ObjectId, ref: "VendorBill", required: true, index: true },
+    vendorId: { type: Schema.Types.ObjectId, ref: "TravelVendor", required: true },
+    serviceType: { type: String, required: true, default: "other" },
+    description: { type: String, default: "" },
+    totalCost: { type: Number, required: true, min: 0.01 },
+    basis: { type: String, enum: ["equal", "agreed_price", "invoice_amount", "custom"], required: true },
+    allocations: { type: [TravelGroupCostAllocationSchema], default: [] },
+    idempotencyKey: { type: String, unique: true, sparse: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true, collection: "travel_group_costs" },
+);
+TravelGroupCostSchema.index({ vendorBillId: 1 }, { unique: true });
 
 const TravelAuditLogSchema = new Schema(
   {
@@ -999,6 +1038,7 @@ export const TravelPayment = models.TravelPayment || model("TravelPayment", Trav
 export const AgentLedgerEntry = models.AgentLedgerEntry || model("AgentLedgerEntry", AgentLedgerEntrySchema);
 export const VendorBill = models.VendorBill || model("VendorBill", VendorBillSchema);
 export const VendorPayment = models.VendorPayment || model("VendorPayment", VendorPaymentSchema);
+export const TravelGroupCost = models.TravelGroupCost || model("TravelGroupCost", TravelGroupCostSchema);
 export const TravelExpense = models.TravelExpense || model("TravelExpense", TravelExpenseSchema);
 export const TravelRefund = models.TravelRefund || model("TravelRefund", TravelRefundSchema);
 export const TravelAuditLog = models.TravelAuditLog || model("TravelAuditLog", TravelAuditLogSchema);

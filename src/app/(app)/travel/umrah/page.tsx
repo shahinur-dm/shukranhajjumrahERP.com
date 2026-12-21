@@ -97,6 +97,17 @@ type DetailData = {
   group: GroupRow;
   summary: { occupiedSeats: number; availableSeats: number; totalGroupPrice: number; totalBilling: number; totalCollected: number; totalOutstanding: number };
   members: MemberRow[];
+  sharedCosts?: Array<{
+    _id: string;
+    costNo: string;
+    serviceType: string;
+    description?: string;
+    totalCost: number;
+    basis: string;
+    vendorId?: { name?: string; vendorCode?: string } | null;
+    vendorBillId?: { _id?: string; billNo?: string; totalCost?: number; paidAmount?: number; outstandingAmount?: number; status?: string } | null;
+    allocations?: Array<{ passengerId?: { fullName?: string; paxCode?: string } | null; invoiceId?: { invoiceNo?: string } | null; weight?: number; amount: number }>;
+  }>;
   flights: Array<Record<string, unknown>>;
   activity: Array<{ _id?: string; action?: string; summary?: string; actorName?: string; createdAt?: string }>;
   canManage: boolean;
@@ -219,6 +230,17 @@ export default function UmrahGroupsPage() {
 
   const [editOpen, setEditOpen] = useState(false);
   const [editForm, setEditForm] = useState<Record<string, string>>({});
+
+  const [sharedCostOpen, setSharedCostOpen] = useState(false);
+  const [sharedCostBusy, setSharedCostBusy] = useState(false);
+  const [vendorOptions, setVendorOptions] = useState<Array<{ _id: string; name: string; vendorCode?: string }>>([]);
+  const [sharedCostForm, setSharedCostForm] = useState({
+    vendorId: "",
+    serviceType: "hotel",
+    description: "",
+    totalCost: "",
+    basis: "equal",
+  });
   const [editBusy, setEditBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -472,6 +494,45 @@ export default function UmrahGroupsPage() {
       await Promise.all([openDetail(detail.group._id, "Members"), load()]);
     } catch (err) {
       setBanner({ tone: "error", message: err instanceof Error ? err.message : "Remove failed" });
+    }
+  }
+
+  async function openSharedCostModal() {
+    if (!detail) return;
+    try {
+      const res = await fetch("/api/travel/vendors", { cache: "no-store" });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || json.error || "Could not load vendors.");
+      setVendorOptions(Array.isArray(json.data) ? json.data : []);
+      setSharedCostForm({ vendorId: "", serviceType: "hotel", description: "", totalCost: "", basis: "equal" });
+      setSharedCostOpen(true);
+    } catch (err) {
+      setBanner({ tone: "error", message: err instanceof Error ? err.message : "Could not load vendors." });
+    }
+  }
+
+  async function createSharedCost(e: FormEvent) {
+    e.preventDefault();
+    if (!detail) return;
+    setSharedCostBusy(true);
+    try {
+      const res = await fetch(`/api/travel/umrah/groups/${detail.group._id}/shared-costs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...sharedCostForm,
+          totalCost: Number(sharedCostForm.totalCost),
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || json.error || "Could not allocate shared cost.");
+      setSharedCostOpen(false);
+      setBanner({ tone: "success", message: "Shared cost allocated across group passengers and its vendor bill posted once." });
+      await Promise.all([openDetail(detail.group._id, "Financials"), load()]);
+    } catch (err) {
+      setBanner({ tone: "error", message: err instanceof Error ? err.message : "Could not allocate shared cost." });
+    } finally {
+      setSharedCostBusy(false);
     }
   }
 
@@ -1073,6 +1134,45 @@ export default function UmrahGroupsPage() {
                     </tbody>
                   </table>
                 </div>
+                <div className="rounded-xl border border-[#E2E8F0] bg-white p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-[#0F172A]">Shared Group Costs</h3>
+                      <p className="text-[11px] text-[#64748B]">Each source vendor bill posts cost once; the selected basis allocates it across all group passengers, and the allocations must sum exactly to the source cost.</p>
+                    </div>
+                    {detail.canManage ? (
+                      <button type="button" className="gp-btn gp-btn-primary text-xs" onClick={() => void openSharedCostModal()}>
+                        <Plus className="h-3.5 w-3.5" /> Allocate Shared Cost
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="mt-2 overflow-auto">
+                    <table className="gp-table w-full min-w-[860px]">
+                      <thead><tr><th>Cost No</th><th>Vendor / Bill</th><th>Cost Type</th><th>Basis</th><th className="text-right">Source Cost</th><th>Passenger Allocation</th></tr></thead>
+                      <tbody>
+                        {(detail.sharedCosts || []).length === 0 ? (
+                          <tr><td colSpan={6} className="px-3 py-4 text-center text-xs text-[#64748B]">No shared group costs allocated yet.</td></tr>
+                        ) : (detail.sharedCosts || []).map((cost) => (
+                          <tr key={cost._id}>
+                            <td className="font-mono text-xs">{cost.costNo}</td>
+                            <td className="text-xs">
+                              <div>{cost.vendorId?.name || "—"}</div>
+                              <div className="font-mono text-[10px] text-[#64748B]">{cost.vendorBillId?.billNo || "—"}</div>
+                            </td>
+                            <td className="text-xs capitalize">{String(cost.serviceType || "other").replace("_", " ")}</td>
+                            <td className="text-xs">{String(cost.basis || "").replace("_", " ")}</td>
+                            <td className="gp-money text-right text-xs">{moneyTk(cost.totalCost)}</td>
+                            <td className="text-[11px] text-[#475569]">
+                              {(cost.allocations || []).map((a, idx) => (
+                                <div key={`${cost._id}-${idx}`}>{a.passengerId?.fullName || "—"}: {moneyTk(a.amount)}</div>
+                              ))}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               </div>
             ) : null}
 
@@ -1212,6 +1312,45 @@ export default function UmrahGroupsPage() {
           <div className="flex justify-end gap-2 sm:col-span-2">
             <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setEditOpen(false)}>Cancel</button>
             <button type="submit" disabled={editBusy} className="gp-btn gp-btn-primary">{editBusy ? "Saving..." : "Save Changes"}</button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={sharedCostOpen} title="Allocate Shared Group Cost" onClose={() => { if (!sharedCostBusy) setSharedCostOpen(false); }} wide>
+        <form onSubmit={createSharedCost} className="space-y-3">
+          <p className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-xs text-[#475569]">
+            A vendor bill is created for the source cost once. Passenger allocations are computed from existing group membership and the explicit basis; no second purchase or cost ledger is created.
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Vendor *">
+              <select required className="gp-input" value={sharedCostForm.vendorId} onChange={(e) => setSharedCostForm({ ...sharedCostForm, vendorId: e.target.value })}>
+                <option value="">Select vendor</option>
+                {vendorOptions.map((v) => <option key={v._id} value={v._id}>{v.name}{v.vendorCode ? ` (${v.vendorCode})` : ""}</option>)}
+              </select>
+            </Field>
+            <Field label="Cost Type *">
+              <select required className="gp-input" value={sharedCostForm.serviceType} onChange={(e) => setSharedCostForm({ ...sharedCostForm, serviceType: e.target.value })}>
+                {["air_ticket", "visa", "hotel", "food", "moallem", "transport", "stamping", "manpower", "medical", "other"].map((s) => (
+                  <option key={s} value={s}>{s.replace("_", " ")}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Allocation Basis *">
+              <select required className="gp-input" value={sharedCostForm.basis} onChange={(e) => setSharedCostForm({ ...sharedCostForm, basis: e.target.value })}>
+                <option value="equal">Equal per passenger</option>
+                <option value="agreed_price">Member agreed package price</option>
+                <option value="invoice_amount">Member invoice value</option>
+              </select>
+            </Field>
+            <Field label="Source Cost (BDT) *">
+              <input type="number" min="0.01" step="0.01" required className="gp-input" value={sharedCostForm.totalCost} onChange={(e) => setSharedCostForm({ ...sharedCostForm, totalCost: e.target.value })} />
+            </Field>
+          </div>
+          <Field label="Description"><input className="gp-input" value={sharedCostForm.description} onChange={(e) => setSharedCostForm({ ...sharedCostForm, description: e.target.value })} placeholder="e.g. Makkah hotel 12 nights for group" /></Field>
+          <p className="text-[11px] text-[#64748B]">Members without an invoice still receive an allocation, but that share stays outside invoice profit until that passenger is invoiced.</p>
+          <div className="flex justify-end gap-2">
+            <button type="button" className="gp-btn gp-btn-ghost" disabled={sharedCostBusy} onClick={() => setSharedCostOpen(false)}>Cancel</button>
+            <button type="submit" disabled={sharedCostBusy || !detail?.members.length} className="gp-btn gp-btn-primary">{sharedCostBusy ? "Allocating..." : "Create Bill & Allocate"}</button>
           </div>
         </form>
       </Modal>

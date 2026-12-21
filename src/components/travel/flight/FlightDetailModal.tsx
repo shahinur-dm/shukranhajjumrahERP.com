@@ -683,6 +683,13 @@ export default function FlightDetailModal({
                             <div className={`mt-0.5 text-[11px] font-bold ${p.financials.outstanding > 0 ? "text-rose-700" : "text-[#64748B]"}`}>
                               {moneyTk(p.financials.outstanding)}
                             </div>
+                            <div className="mt-0.5 text-[10px] text-[#64748B]">
+                              Billed {moneyTk(p.financials.invoiceTotal)} · Paid {moneyTk(p.financials.paidAmount)}
+                            </div>
+                            <div className="text-[10px] text-[#64748B]">
+                              {p.financials.receiptCount || 0} receipt(s)
+                              {p.financials.lastPaymentDate ? ` · Last ${fmtDateTime(p.financials.lastPaymentDate)}` : ""}
+                            </div>
                           </td>
                           <td>
                             <div className="flex items-center gap-1">
@@ -792,7 +799,11 @@ export default function FlightDetailModal({
                         const pax = paxRows.find((p) => p.passengerId === String(inv.passengerId));
                         return (
                           <tr key={inv._id}>
-                            <td className="font-mono text-xs font-bold">{inv.invoiceNo}</td>
+                            <td className="font-mono text-xs font-bold">
+                              <Link href={`/travel/invoices/${inv._id}`} className="text-[#0284C7] hover:underline">
+                                {inv.invoiceNo}
+                              </Link>
+                            </td>
                             <td className="text-xs">{pax?.fullName || "—"}</td>
                             <td className="text-xs">{inv.purposeName}</td>
                             <td className="text-xs">{fmtDateTime(inv.invoiceDate)}</td>
@@ -813,6 +824,8 @@ export default function FlightDetailModal({
                     <tr>
                       <th>Receipt</th>
                       <th>Passenger</th>
+                      <th>Invoice</th>
+                      <th>Type</th>
                       <th>Method</th>
                       <th>Date</th>
                       <th className="text-right">Amount</th>
@@ -820,15 +833,22 @@ export default function FlightDetailModal({
                   </thead>
                   <tbody>
                     {(data.payments || []).length === 0 ? (
-                      <tr><td colSpan={5} className="px-3 py-6 text-center text-xs text-[#64748B]">No payments recorded for the linked invoices.</td></tr>
+                      <tr><td colSpan={7} className="px-3 py-6 text-center text-xs text-[#64748B]">No payments recorded for the linked invoices.</td></tr>
                     ) : (
                       data.payments.map((pay) => {
                         const pax = paxRows.find((p) => p.passengerId === String(pay.passengerId));
+                        const inv = (data.invoices || []).find((i) => String(i._id) === String(pay.invoiceId));
                         return (
                           <tr key={pay._id}>
                             <td className="font-mono text-xs font-bold">{pay.receiptNo}</td>
                             <td className="text-xs">{pax?.fullName || "—"}</td>
-                            <td className="text-xs uppercase">{pay.method}</td>
+                            <td className="font-mono text-xs">
+                              {inv ? <Link href={`/travel/invoices/${inv._id}`} className="text-[#0284C7] hover:underline">{inv.invoiceNo}</Link> : "—"}
+                            </td>
+                            <td className="text-[11px] uppercase">
+                              {pay.source === "agent_receipt" ? "Agent receipt" : pay.source === "agent_advance_application" ? "Advance applied" : "Receipt"}
+                            </td>
+                            <td className="text-xs uppercase">{pay.method}{pay.bankName ? ` · ${pay.bankName}` : ""}</td>
                             <td className="text-xs">{fmtDateTime(pay.paymentDate)}</td>
                             <td className="gp-money text-right text-xs text-emerald-700">{moneyTk(pay.amount)}</td>
                           </tr>

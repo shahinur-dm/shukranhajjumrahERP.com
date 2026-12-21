@@ -83,11 +83,29 @@ export default function TravelFinancePage() {
   const [accountsRefreshKey, setAccountsRefreshKey] = useState(0);
 
   const [expModal, setExpModal] = useState(false);
-  const [expForm, setExpForm] = useState({ title: "", category: "Office & Admin", amount: "", method: "cash", note: "" });
+  const [expForm, setExpForm] = useState({ title: "", category: "Office Rent", amount: "", method: "cash", note: "", costClass: "operating" });
   const [expKey, setExpKey] = useState("");
 
   const [refModal, setRefModal] = useState(false);
-  const [refForm, setRefForm] = useState({ refundType: "customer_refund", passengerId: "", amount: "", method: "cash", reason: "" });
+  const [refForm, setRefForm] = useState({
+    refundType: "customer_refund" as "customer_refund" | "vendor_refund",
+    passengerId: "",
+    invoiceId: "",
+    vendorBillId: "",
+    amount: "",
+    method: "cash" as "cash" | "bank",
+    bankAccountId: "",
+    transactionRef: "",
+    reason: "",
+  });
+  const [refInvoices, setRefInvoices] = useState<Array<{
+    _id: string;
+    invoiceNo: string;
+    purposeName?: string;
+    totalAmount: number;
+    paidAmount: number;
+    outstandingAmount: number;
+  }>>([]);
   const [refKey, setRefKey] = useState("");
 
   const load = useCallback(async () => {
@@ -113,6 +131,28 @@ export default function TravelFinancePage() {
     }, 0);
     return () => clearTimeout(timer);
   }, [load]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      if (!refModal || !refForm.passengerId) {
+        setRefInvoices([]);
+        return;
+      }
+      fetch(`/api/travel/passengers/${refForm.passengerId}`)
+        .then((res) => res.json())
+        .then((json) => {
+          if (!cancelled) setRefInvoices(Array.isArray(json.data?.invoices) ? json.data.invoices : []);
+        })
+        .catch(() => {
+          if (!cancelled) setRefInvoices([]);
+        });
+    }, 0);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [refModal, refForm.passengerId]);
 
   async function createBill(e: FormEvent) {
     e.preventDefault();
@@ -236,7 +276,21 @@ export default function TravelFinancePage() {
               <button type="button" className="gp-btn gp-btn-ghost" onClick={() => { setExpKey(newIdempotencyKey("exp")); setExpModal(true); }}>
                 <Plus className="h-4 w-4" /> Add Expense
               </button>
-              <button type="button" className="gp-btn gp-btn-ghost" onClick={() => { setRefKey(newIdempotencyKey("rfd")); setRefModal(true); }}>
+              <button type="button" className="gp-btn gp-btn-ghost" onClick={() => {
+                setRefKey(newIdempotencyKey("rfd"));
+                setRefForm({
+                  refundType: "customer_refund",
+                  passengerId: "",
+                  invoiceId: "",
+                  vendorBillId: "",
+                  amount: "",
+                  method: "cash",
+                  bankAccountId: "",
+                  transactionRef: "",
+                  reason: "",
+                });
+                setRefModal(true);
+              }}>
                 <Plus className="h-4 w-4" /> Record Refund
               </button>
               <button type="button" className="gp-btn gp-btn-primary" onClick={() => setBillModal(true)}>
@@ -519,6 +573,12 @@ export default function TravelFinancePage() {
         <form onSubmit={createExpense} className="space-y-3">
           <Field label="Expense Title *"><input className="gp-input" required value={expForm.title} onChange={(e) => setExpForm({ ...expForm, title: e.target.value })} /></Field>
           <Field label="Category"><input className="gp-input" value={expForm.category} onChange={(e) => setExpForm({ ...expForm, category: e.target.value })} /></Field>
+          <Field label="Cost Class">
+            <select className="gp-input" value={expForm.costClass} onChange={(e) => setExpForm({ ...expForm, costClass: e.target.value })}>
+              <option value="operating">Office / Operating Expense</option>
+              <option value="trip_direct">Trip Direct Cost</option>
+            </select>
+          </Field>
           <Field label="Amount (BDT) *"><input type="number" step="0.01" min="0.01" required className="gp-input" value={expForm.amount} onChange={(e) => setExpForm({ ...expForm, amount: e.target.value })} /></Field>
           <Field label="Method">
             <select className="gp-input" value={expForm.method} onChange={(e) => setExpForm({ ...expForm, method: e.target.value })}>
@@ -534,22 +594,84 @@ export default function TravelFinancePage() {
       </Modal>
 
       {/* Record Refund Modal */}
-      <Modal open={refModal} title="Record Refund" onClose={() => setRefModal(false)} compact>
+      <Modal open={refModal} title="Record Refund" onClose={() => setRefModal(false)} wide>
         <form onSubmit={createRefund} className="space-y-3">
           <Field label="Refund Type">
-            <select className="gp-input" value={refForm.refundType} onChange={(e) => setRefForm({ ...refForm, refundType: e.target.value })}>
-              <option value="customer_refund">Customer Refund</option>
-              <option value="vendor_refund">Vendor Refund</option>
+            <select
+              className="gp-input"
+              value={refForm.refundType}
+              onChange={(e) => setRefForm({
+                ...refForm,
+                refundType: e.target.value === "vendor_refund" ? "vendor_refund" : "customer_refund",
+                invoiceId: "",
+                vendorBillId: "",
+              })}
+            >
+              <option value="customer_refund">Customer Refund (refund of recorded payment)</option>
+              <option value="vendor_refund">Vendor Refund (refund of recorded vendor payment)</option>
             </select>
           </Field>
-          <Field label="Passenger">
-            <select className="gp-input" value={refForm.passengerId} onChange={(e) => setRefForm({ ...refForm, passengerId: e.target.value })}>
-              <option value="">-- Optional --</option>
-              {passengers.map((p) => <option key={p._id} value={p._id}>{p.fullName} ({p.passportNumber})</option>)}
-            </select>
-          </Field>
+          {refForm.refundType === "customer_refund" ? (
+            <>
+              <Field label="Passenger (required to find the invoice)">
+                <select
+                  className="gp-input"
+                  value={refForm.passengerId}
+                  onChange={(e) => setRefForm({ ...refForm, passengerId: e.target.value, invoiceId: "" })}
+                >
+                  <option value="">-- Select Passenger --</option>
+                  {passengers.map((p) => <option key={p._id} value={p._id}>{p.fullName} ({p.passportNumber})</option>)}
+                </select>
+              </Field>
+              <Field label="Paid Invoice *">
+                <select
+                  className="gp-input"
+                  required
+                  value={refForm.invoiceId}
+                  onChange={(e) => setRefForm({ ...refForm, invoiceId: e.target.value })}
+                >
+                  <option value="">{refForm.passengerId ? "-- Select paid invoice --" : "Select passenger first"}</option>
+                  {refInvoices.filter((i) => Number(i.paidAmount || 0) > 0).map((inv) => (
+                    <option key={inv._id} value={inv._id}>
+                      {inv.invoiceNo} — {inv.purposeName || "Service"} — paid {moneyTk(inv.paidAmount)}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </>
+          ) : (
+            <Field label="Paid Vendor Bill *">
+              <select
+                className="gp-input"
+                required
+                value={refForm.vendorBillId}
+                onChange={(e) => setRefForm({ ...refForm, vendorBillId: e.target.value })}
+              >
+                <option value="">-- Select paid vendor bill --</option>
+                {bills.filter((b) => Number(b.paidAmount || 0) > 0).map((b) => (
+                  <option key={b._id} value={b._id}>
+                    {b.billNo} — {b.vendorId?.name || "Vendor"} — paid {moneyTk(b.paidAmount)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
           <Field label="Amount (BDT) *"><input type="number" step="0.01" min="0.01" required className="gp-input" value={refForm.amount} onChange={(e) => setRefForm({ ...refForm, amount: e.target.value })} /></Field>
           <Field label="Reason"><input className="gp-input" value={refForm.reason} onChange={(e) => setRefForm({ ...refForm, reason: e.target.value })} /></Field>
+          <PaymentAccountFields
+            enabled={refModal}
+            method={refForm.method}
+            onMethodChange={(method) => setRefForm((prev) => ({ ...prev, method, bankAccountId: method === "cash" ? "" : prev.bankAccountId }))}
+            bankAccountId={refForm.bankAccountId}
+            onBankAccountId={(bankAccountId) => setRefForm((prev) => ({ ...prev, bankAccountId }))}
+            transactionRef={refForm.transactionRef}
+            onTransactionRef={(transactionRef) => setRefForm((prev) => ({ ...prev, transactionRef }))}
+            amount={Number(refForm.amount || 0)}
+            direction={refForm.refundType === "vendor_refund" ? "in" : "out"}
+          />
+          <p className="text-[0.68rem] text-[#64748B]">
+            Customer refund reduces the invoice paid amount and reopens its due (Dr AR / Cr Cash-Bank). Vendor refund reduces the paid amount on the selected vendor bill (Dr Cash-Bank / Cr AP). No cost or revenue is posted twice. Credit notes that reduce invoice value are a separate pending workflow.
+          </p>
           <div className="flex justify-end gap-2">
             <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setRefModal(false)}>Cancel</button>
             <button type="submit" disabled={busy} className="gp-btn gp-btn-primary">{busy ? "Saving..." : "Record Refund"}</button>

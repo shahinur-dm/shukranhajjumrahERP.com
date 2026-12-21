@@ -27,6 +27,8 @@ export type CreateInvoiceInput = {
   agentId?: string;
   umrahGroupId?: string;
   hajjRegistrationId?: string;
+  /** Originating confirmed sales order, when the invoice is created through the Sales bridge. */
+  salesOrderId?: string;
   serviceDetails?: Record<string, unknown>;
   subtotal: number;
   discount?: number;
@@ -136,8 +138,9 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
     if (!vendor) throw new Error("vendor_not_found");
   }
 
-  const result = await runInTransaction(async (session?: ClientSession) => {
-    const invoiceNo = await nextTravelCode("travel_invoice_no", "SHU-INV", session);
+  try {
+    const result = await runInTransaction(async (session?: ClientSession) => {
+      const invoiceNo = await nextTravelCode("travel_invoice_no", "SHU-INV", session);
     const invoiceDate = input.invoiceDate ? new Date(input.invoiceDate) : new Date();
     const dueDate = input.dueDate ? new Date(input.dueDate) : undefined;
 
@@ -153,6 +156,7 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
           agentId: resolvedAgentId || undefined,
           umrahGroupId: input.umrahGroupId || undefined,
           hajjRegistrationId: input.hajjRegistrationId || undefined,
+          salesOrderId: input.salesOrderId || undefined,
           serviceDetails: details,
           subtotal: calc.subtotal,
           discount: calc.discount,
@@ -394,9 +398,17 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
     });
 
     return { invoice: created.toObject(), deduplicated: false };
-  });
+    });
 
-  return result;
+    return result;
+  } catch (err: unknown) {
+    // Concurrent retries with the same idempotency key: return the winning invoice.
+    if (input.idempotencyKey && (err as { code?: number })?.code === 11000) {
+      const winner = await TravelInvoice.findOne({ idempotencyKey: input.idempotencyKey }).lean();
+      if (winner) return { invoice: winner, deduplicated: true };
+    }
+    throw err;
+  }
 }
 
 export async function recordTravelPaymentAtomic(input: {

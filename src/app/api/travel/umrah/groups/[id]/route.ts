@@ -9,6 +9,7 @@ import {
   FlightSegment,
   PassengerTask,
   TravelAuditLog,
+  TravelGroupCost,
   TravelInvoice,
   UmrahGroup,
   UmrahGroupMember,
@@ -45,6 +46,13 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
 
   const occupiedSeats = members.length;
   const availableSeats = Math.max(0, Number(group.paxLimit || 0) - occupiedSeats);
+  const sharedCosts = await TravelGroupCost.find({ groupId: id })
+    .populate("vendorId", "name vendorCode")
+    .populate("vendorBillId", "billNo serviceType totalCost paidAmount outstandingAmount status")
+    .populate("allocations.passengerId", "fullName paxCode")
+    .populate("allocations.invoiceId", "invoiceNo")
+    .sort({ createdAt: -1 })
+    .lean();
 
   let totalBilling = 0;
   let totalCollected = 0;
@@ -156,6 +164,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
         totalOutstanding: roundMoney(totalOutstanding),
       },
       members: enrichedMembers,
+      sharedCosts,
       flights: allFlightIds.map((fid) => {
         const seg = segmentMap.get(fid) || {};
         const groupPassengerIds = (groupAssignmentsByFlight.get(fid) || []).filter((pid) => passengerIds.includes(pid));

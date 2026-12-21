@@ -6,6 +6,7 @@ import { passportExpiryStatus, resolveAgeCategory, roundMoney } from "@/lib/trav
 import { extractOptionalPassportPayload } from "@/lib/travel/passport-ocr/payload";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import {
+  HajjRegistration,
   Passenger,
   PassengerTask,
   TravelAuditLog,
@@ -37,6 +38,57 @@ function referralLabel(pax: { clientType?: string; agentId?: unknown }): string 
   if (pax.clientType === "walk_in") return "Walk-in passenger";
   return "Direct passenger";
 }
+
+const SERVICE_LABELS: Record<string, string> = {
+  ticket: "Air Ticket",
+  umrah: "Umrah Package",
+  hajj: "Hajj Package",
+  medical: "Medical",
+  visa: "Visa",
+  stamping: "Stamping",
+  manpower: "Manpower / BMET",
+  ttc: "TTC",
+  finger: "Fingerprint",
+  clearance: "Clearance",
+  hotel: "Hotel",
+  transport: "Transportation",
+  other: "Other",
+};
+
+function normalizeServiceKey(value: unknown): string {
+  const raw = String(value || "").trim().toLowerCase();
+  if (!raw) return "other";
+  if (raw === "air_ticket" || raw === "airline" || raw === "ticket") return "ticket";
+  if (raw === "bmet" || raw === "manpower") return "manpower";
+  if (raw === "umrah" || raw.includes("umrah")) return "umrah";
+  if (raw === "hajj" || raw.includes("hajj")) return "hajj";
+  if (["medical", "visa", "stamping", "ttc", "finger", "clearance", "hotel", "transport"].includes(raw)) return raw;
+  return "other";
+}
+
+function serviceLabel(key: string) {
+  return SERVICE_LABELS[key] || key;
+}
+
+type ServiceSummaryRow = {
+  key: string;
+  label: string;
+  invoiceCount: number;
+  invoiceIds: string[];
+  invoiceNos: string[];
+  invoiced: number;
+  discount: number;
+  received: number;
+  due: number;
+  vendorBillCount: number;
+  vendorBillIds: string[];
+  vendorBillNos: string[];
+  vendorCost: number;
+  vendorPaid: number;
+  vendorDue: number;
+  receiptNos: string[];
+  tasks: Array<{ taskType: string; status: string; includedInPackage: boolean }>;
+};
 
 function paidByLabel(payment: {
   payerAgentId?: unknown;
@@ -71,7 +123,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     .lean();
   if (!pax) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const [docMeta, tasks, invoices, vendorBills, payments, agentReceipts, audits] = await Promise.all([
+  const [docMeta, tasks, invoices, vendorBills, payments, agentReceipts, hajjRegistrations, audits] = await Promise.all([
     Passenger.findById(id)
       .select("photoName photoMime passportCopyName passportCopyMime")
       .lean() as Promise<{
@@ -93,7 +145,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     TravelPayment.find({ passengerId: id, isReversed: false })
       .populate({
         path: "invoiceId",
-        select: "invoiceNo purposeName clientType agentId",
+        select: "invoiceNo purposeName purposeCode clientType agentId",
         populate: { path: "agentId", select: "name agentCode" },
       })
       .populate("payerAgentId", "name agentCode")
@@ -103,14 +155,24 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
       .populate("agentId", "name agentCode")
       .sort({ paymentDate: -1, createdAt: -1 })
       .lean(),
+    HajjRegistration.find({ passengerId: id })
+      .select("seasonId groupName packageName totalPackagePrice paidAmount remainingAmount status invoiceId installments")
+      .populate("invoiceId", "invoiceNo")
+      .sort({ createdAt: -1 })
+      .lean(),
     TravelAuditLog.find({ entityId: id }).sort({ createdAt: -1 }).limit(30).lean(),
   ]);
 
   const exp = passportExpiryStatus(new Date(pax.passportExpiryDate as string | Date));
-  const invoiceRows = invoices.map((inv) => ({
-    ...inv,
-    billedTo: billedToLabel(inv as { clientType?: string; agentId?: unknown }),
-  }));
+  const invoiceRows = invoices.map((inv) => {
+    const serviceKey = normalizeServiceKey((inv as { purposeCode?: unknown }).purposeCode || inv.purposeName);
+    return {
+      ...inv,
+      billedTo: billedToLabel(inv as { clientType?: string; agentId?: unknown }),
+      serviceKey,
+      serviceLabel: serviceLabel(serviceKey),
+    };
+  });
   const paymentRows = payments.map((pay) => ({
     ...pay,
     paidBy: paidByLabel(pay as { payerAgentId?: unknown; clientType?: string; agentId?: unknown; invoiceId?: unknown }),
@@ -168,10 +230,108 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     discount: roundMoney(invoiceRows.reduce((sum, inv) => sum + Number(inv.discount || 0), 0)),
     received: roundMoney(allPaymentRows.reduce((sum, pay) => sum + Number((pay as { amount?: number }).amount || 0), 0)),
     due: roundMoney(invoiceRows.reduce((sum, inv) => sum + Number(inv.outstandingAmount || 0), 0)),
+    advanceApplied: roundMoney(receiptRows.filter((r) => r.source === "agent_advance_application").reduce((sum, r) => sum + Number(r.amount || 0), 0)),
+    agentReceiptPaid: roundMoney(receiptRows.filter((r) => r.source === "agent_receipt").reduce((sum, r) => sum + Number(r.amount || 0), 0)),
     vendorCost: roundMoney(vendorBills.reduce((sum, bill) => sum + Number(bill.totalCost || 0), 0)),
     vendorPaid: roundMoney(vendorBills.reduce((sum, bill) => sum + Number(bill.paidAmount || 0), 0)),
     vendorDue: roundMoney(vendorBills.reduce((sum, bill) => sum + Number(bill.outstandingAmount || 0), 0)),
   };
+
+  const serviceMap = new Map<string, ServiceSummaryRow>();
+  const ensureService = (key: string) => {
+    let row = serviceMap.get(key);
+    if (!row) {
+      row = {
+        key,
+        label: serviceLabel(key),
+        invoiceCount: 0,
+        invoiceIds: [],
+        invoiceNos: [],
+        invoiced: 0,
+        discount: 0,
+        received: 0,
+        due: 0,
+        vendorBillCount: 0,
+        vendorBillIds: [],
+        vendorBillNos: [],
+        vendorCost: 0,
+        vendorPaid: 0,
+        vendorDue: 0,
+        receiptNos: [],
+        tasks: [],
+      };
+      serviceMap.set(key, row);
+    }
+    return row;
+  };
+  for (const inv of invoiceRows) {
+    const row = ensureService(String((inv as { serviceKey?: string }).serviceKey || normalizeServiceKey(inv.purposeName)));
+    row.invoiceCount += 1;
+    row.invoiceIds.push(String(inv._id));
+    row.invoiceNos.push(String(inv.invoiceNo || ""));
+    row.invoiced = roundMoney(row.invoiced + Number(inv.totalAmount || 0));
+    row.discount = roundMoney(row.discount + Number(inv.discount || 0));
+    row.received = roundMoney(row.received + Number(inv.paidAmount || 0));
+    row.due = roundMoney(row.due + Number(inv.outstandingAmount || 0));
+  }
+  const invoiceServiceKeyById = new Map(
+    invoiceRows.map((inv) => [String(inv._id), String((inv as { serviceKey?: string }).serviceKey || "other")]),
+  );
+  for (const bill of vendorBills) {
+    const populatedInvoice = (bill as { invoiceId?: unknown }).invoiceId;
+    const linkedId = populatedInvoice && typeof populatedInvoice === "object"
+      ? String((populatedInvoice as { _id?: unknown })._id || "")
+      : String(populatedInvoice || "");
+    const key = invoiceServiceKeyById.get(linkedId) || normalizeServiceKey((bill as { serviceType?: unknown }).serviceType);
+    const row = ensureService(key);
+    row.vendorBillCount += 1;
+    row.vendorBillIds.push(String((bill as { _id?: unknown })._id || ""));
+    row.vendorBillNos.push(String((bill as { billNo?: string }).billNo || ""));
+    row.vendorCost = roundMoney(row.vendorCost + Number((bill as { totalCost?: number }).totalCost || 0));
+    row.vendorPaid = roundMoney(row.vendorPaid + Number((bill as { paidAmount?: number }).paidAmount || 0));
+    row.vendorDue = roundMoney(row.vendorDue + Number((bill as { outstandingAmount?: number }).outstandingAmount || 0));
+  }
+  let legacyMedicalFeeTotal = 0;
+  let legacyMedicalTaskCount = 0;
+  let legacyTaskCountWithoutFee = 0;
+  for (const task of tasks) {
+    const typed = task as {
+      taskType: string;
+      status?: string;
+      ticketMode?: string | null;
+      ticketInvoiceId?: unknown;
+      medicalFee?: number;
+      medicalVendorName?: string;
+    };
+    let key = normalizeServiceKey(typed.taskType);
+    let includedInPackage = false;
+    if (typed.taskType === "ticket" && typed.ticketMode === "package_included") {
+      includedInPackage = true;
+      const linkedKey = typed.ticketInvoiceId ? invoiceServiceKeyById.get(String(typed.ticketInvoiceId)) : "";
+      if (linkedKey) key = linkedKey;
+    }
+    const row = ensureService(key);
+    row.tasks.push({ taskType: typed.taskType, status: String(typed.status || "pending"), includedInPackage });
+    if (typed.taskType === "medical") {
+      legacyTaskCountWithoutFee += 1;
+      if (Number(typed.medicalFee || 0) > 0) {
+        legacyMedicalTaskCount += 1;
+        legacyMedicalFeeTotal = roundMoney(legacyMedicalFeeTotal + Number(typed.medicalFee || 0));
+      }
+    }
+  }
+  for (const pay of allPaymentRows) {
+    const invoice = (pay as { invoiceId?: unknown }).invoiceId;
+    const linkedId = invoice && typeof invoice === "object"
+      ? String((invoice as { _id?: unknown })._id || "")
+      : String(invoice || "");
+    const key = invoiceServiceKeyById.get(linkedId);
+    if (!key) continue;
+    const row = serviceMap.get(key);
+    const receiptNo = String((pay as { receiptNo?: string }).receiptNo || "");
+    if (row && receiptNo && !row.receiptNos.includes(receiptNo)) row.receiptNos.push(receiptNo);
+  }
+  const serviceSummary = [...serviceMap.values()].sort((a, b) => a.label.localeCompare(b.label));
 
   return NextResponse.json({
     data: {
@@ -187,6 +347,15 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
       vendorBills,
       payments: allPaymentRows,
       agentReceipts,
+      serviceSummary,
+      hajjRegistrations,
+      legacyMedical: {
+        preserved: true,
+        taskCount: legacyTaskCountWithoutFee,
+        feeTaskCount: legacyMedicalTaskCount,
+        totalFee: legacyMedicalFeeTotal,
+        note: "Legacy medicalFee is preserved as-is. Its classification as customer charge or vendor cost is pending confirmation; it is not included in serviceSummary customer charges or vendor costs.",
+      },
       billing,
       audits,
     },
