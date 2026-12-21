@@ -4,7 +4,7 @@ import { ensureTravelDefaults, nextTravelCode, recordTravelAudit } from "@/lib/t
 import { getTravelAccountingConfig, postTravelJournal } from "@/lib/travel/accounting";
 import { calcBillStatus, calcInvoiceAmounts, roundMoney } from "@/lib/travel/money";
 import { requireTravelPermission } from "@/lib/travel/rbac";
-import { AgentLedgerEntry, TravelCreditNote, TravelInvoice, VendorBill } from "@/models/travel";
+import { AgentLedgerEntry, TravelCreditNote, TravelGroupCost, TravelInvoice, VendorBill } from "@/models/travel";
 
 export async function GET(req: NextRequest) {
   const { error } = await requireTravelPermission("travel:finance.view");
@@ -124,6 +124,8 @@ export async function POST(req: NextRequest) {
           .session(txSession || null) as unknown as CreditBillDoc;
         if (!vendorBill) throw new Error("bill_not_found");
         if (amount > roundMoney(vendorBill.outstandingAmount) + 0.005) throw new Error("credit_note_exceeds_outstanding");
+        const sharedSource = await TravelGroupCost.exists({ vendorBillId: vendorBill._id });
+        if (sharedSource) throw new Error("vendor_credit_shared_group_pending");
         nextBill = calcBillStatus(roundMoney(Number(vendorBill.totalCost || 0) - amount), Number(vendorBill.paidAmount || 0));
         vendorBill.totalCost = nextBill.totalCost;
         vendorBill.outstandingAmount = nextBill.outstandingAmount;
