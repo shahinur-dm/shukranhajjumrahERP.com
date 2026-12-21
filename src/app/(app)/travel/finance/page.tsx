@@ -53,6 +53,17 @@ type VendorBillRow = {
 type ExpenseRow = { _id: string; expenseNo: string; category: string; title: string; amount: number; method: string; expenseDate: string };
 type RefundRow = { _id: string; refundNo: string; refundType: string; amount: number; method: string; reason: string; refundDate: string; status?: string; passengerId?: { fullName: string } };
 type VendorOption = { _id: string; name: string; category: string };
+type CreditNoteRow = {
+  _id: string;
+  creditNoteNo: string;
+  creditType: string;
+  amount: number;
+  reason?: string;
+  issueDate: string;
+  approvalStatus: string;
+  invoiceId?: { _id?: string; invoiceNo?: string } | null;
+  vendorBillId?: { _id?: string; billNo?: string } | null;
+};
 type PaxOption = { _id: string; fullName: string; passportNumber: string };
 
 export default function TravelFinancePage() {
@@ -61,12 +72,13 @@ export default function TravelFinancePage() {
 
   const [mode, setMode] = useState<"daily" | "monthly">("monthly");
   const [refDate, setRefDate] = useState(new Date().toISOString().slice(0, 10));
-  const [tab, setTab] = useState<"bills" | "expenses" | "refunds" | "audit">("bills");
+  const [tab, setTab] = useState<"bills" | "expenses" | "refunds" | "credits" | "audit">("bills");
 
   const [summary, setSummary] = useState<FinanceSummary | null>(null);
   const [bills, setBills] = useState<VendorBillRow[]>([]);
   const [expenses, setExpenses] = useState<ExpenseRow[]>([]);
   const [refunds, setRefunds] = useState<RefundRow[]>([]);
+  const [creditNotes, setCreditNotes] = useState<CreditNoteRow[]>([]);
   const [vendors, setVendors] = useState<VendorOption[]>([]);
   const [passengers, setPassengers] = useState<PaxOption[]>([]);
 
@@ -114,13 +126,14 @@ export default function TravelFinancePage() {
   const [vndCreditKey, setVndCreditKey] = useState("");
 
   const load = useCallback(async () => {
-    const [sumRes, billRes, expRes, rfdRes, vndRes, paxRes] = await Promise.all([
+    const [sumRes, billRes, expRes, rfdRes, vndRes, paxRes, creditRes] = await Promise.all([
       fetch(`/api/travel/finance/summary?mode=${mode}&date=${refDate}`),
       fetch("/api/travel/vendor-bills"),
       fetch("/api/travel/expenses"),
       fetch("/api/travel/refunds"),
       fetch("/api/travel/vendors"),
       fetch("/api/travel/passengers?limit=100"),
+      fetch("/api/travel/credit-notes"),
     ]);
     if (sumRes.ok) setSummary((await sumRes.json()).data);
     if (billRes.ok) setBills((await billRes.json()).data || []);
@@ -128,6 +141,7 @@ export default function TravelFinancePage() {
     if (rfdRes.ok) setRefunds((await rfdRes.json()).data || []);
     if (vndRes.ok) setVendors((await vndRes.json()).data || []);
     if (paxRes.ok) setPassengers((await paxRes.json()).data || []);
+    if (creditRes.ok) setCreditNotes((await creditRes.json()).data || []);
   }, [mode, refDate]);
 
   useEffect(() => {
@@ -270,6 +284,24 @@ export default function TravelFinancePage() {
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.message || json.error || "Failed");
       setBanner({ tone: "success", message: "Refund reversed; invoice/bill and cash-bank restored." });
+      await load();
+    } catch (err) {
+      setBanner({ tone: "error", message: err instanceof Error ? err.message : "Error" });
+    }
+  }
+
+  async function reverseCreditNote(noteId: string, noteNo: string) {
+    const reason = window.prompt(`Reason for reversing credit note ${noteNo}?`, "Reversed by authorized user");
+    if (reason === null) return;
+    try {
+      const res = await fetch(`/api/travel/credit-notes/${noteId}/reverse`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || json.error || "Failed");
+      setBanner({ tone: "success", message: "Credit note reversed; invoice/bill value and receivable/payable restored." });
       await load();
     } catch (err) {
       setBanner({ tone: "error", message: err instanceof Error ? err.message : "Error" });
@@ -425,7 +457,7 @@ export default function TravelFinancePage() {
       <BankCashAccountsPanel refreshKey={accountsRefreshKey} />
 
       <div className="flex flex-wrap gap-2 no-print">
-        {(["bills", "expenses", "refunds", "audit"] as const).map((t) => (
+        {(["bills", "expenses", "refunds", "credits", "audit"] as const).map((t) => (
           <button
             key={t}
             type="button"
@@ -438,7 +470,9 @@ export default function TravelFinancePage() {
                 ? `Operating Expenses (${expenses.length})`
                 : t === "refunds"
                   ? `Refunds (${refunds.length})`
-                  : "Audit Trail"}
+                  : t === "credits"
+                    ? `Credit Notes (${creditNotes.length})`
+                    : "Audit Trail"}
           </button>
         ))}
       </div>
@@ -530,6 +564,36 @@ export default function TravelFinancePage() {
                   <td className="text-right">
                     {(!rf.status || rf.status === "posted") ? (
                       <button type="button" className="gp-btn gp-btn-ghost px-2 py-1 text-[11px]" onClick={() => void reverseRefund(rf._id, rf.refundNo)}>
+                        Reverse
+                      </button>
+                    ) : "-"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+
+      {tab === "credits" ? (
+        <div className="gp-table-wrap">
+          <table className="gp-table">
+            <thead><tr><th>Credit Note</th><th>Date</th><th>Type</th><th>Invoice / Bill</th><th>Reason</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead>
+            <tbody>
+              {creditNotes.length === 0 ? (
+                <tr><td colSpan={8} className="px-3 py-4 text-center text-xs text-[#64748B]">No credit notes recorded.</td></tr>
+              ) : creditNotes.map((cn) => (
+                <tr key={cn._id}>
+                  <td className="font-mono font-bold">{cn.creditNoteNo}</td>
+                  <td>{fmtDate(cn.issueDate)}</td>
+                  <td className="capitalize">{cn.creditType}</td>
+                  <td className="font-mono text-xs">{cn.invoiceId?.invoiceNo || cn.vendorBillId?.billNo || "-"}</td>
+                  <td>{cn.reason || "-"}</td>
+                  <td className="gp-money">{moneyTk(cn.amount)}</td>
+                  <td className="text-xs uppercase">{cn.approvalStatus}</td>
+                  <td className="text-right">
+                    {cn.approvalStatus === "approved" ? (
+                      <button type="button" className="gp-btn gp-btn-ghost px-2 py-1 text-[11px]" onClick={() => void reverseCreditNote(cn._id, cn.creditNoteNo)}>
                         Reverse
                       </button>
                     ) : "-"}
