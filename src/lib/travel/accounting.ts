@@ -16,6 +16,8 @@ export const TRAVEL_ACCOUNT_ROLES = [
   "commissionExpense",
   "commissionPayable",
   "openingEquity",
+  /** Clearing account for historical Sales payments carried into a travel invoice without a new cash movement. */
+  "salesPaymentClearing",
 ] as const;
 
 export type TravelAccountRole = (typeof TRAVEL_ACCOUNT_ROLES)[number];

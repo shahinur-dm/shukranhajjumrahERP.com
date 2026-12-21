@@ -7,10 +7,7 @@ import { useTranslations, useLocale } from "next-intl";
 import { ArrowLeft } from "lucide-react";
 import { InvoiceActions, DocumentExportBar } from "@/components/InvoiceActions";
 import { NesTradeDocument } from "@/components/NesTradeDocument";
-import { EmptyState, Field, Modal } from "@/components/ui";
-import { DynamicPurposeFields } from "@/components/travel/DynamicPurposeFields";
-import { applyPurposeFieldDefaults, type PurposeFieldDef } from "@/lib/travel/purpose-schema";
-import { formatBDT } from "@/lib/utils";
+import { EmptyState, Field } from "@/components/ui";
 
 type SaleDoc = {
   _id: string;
@@ -48,15 +45,7 @@ type SaleDoc = {
   note?: string;
   soldByName?: string;
   saleDate: string;
-  travelInvoiceId?: string | null;
-  travelPassengerId?: string | null;
-  travelPurposeId?: string | null;
-  travelClientType?: string | null;
 };
-
-type TravelPurposeOption = { _id: string; code: string; name: string; isActive?: boolean; formFields?: PurposeFieldDef[] };
-type TravelPassengerOption = { _id: string; fullName: string; paxCode?: string; passportNumber?: string; clientType?: string; agentId?: string | { _id?: string } };
-type TravelAgentOption = { _id: string; name: string; agentCode?: string };
 
 type BusinessDoc = {
   name?: string;
@@ -89,20 +78,6 @@ export default function InvoiceViewPage() {
   const [quoteLookup, setQuoteLookup] = useState("");
   const [lookupMsg, setLookupMsg] = useState("");
 
-  const [travelOpen, setTravelOpen] = useState(false);
-  const [travelPurposes, setTravelPurposes] = useState<TravelPurposeOption[]>([]);
-  const [travelPassengers, setTravelPassengers] = useState<TravelPassengerOption[]>([]);
-  const [travelAgents, setTravelAgents] = useState<TravelAgentOption[]>([]);
-  const [travelForm, setTravelForm] = useState({
-    passengerId: "",
-    purposeId: "",
-    clientType: "direct",
-    agentId: "",
-    serviceDetails: {} as Record<string, string>,
-  });
-  const [travelBusy, setTravelBusy] = useState(false);
-  const [travelError, setTravelError] = useState("");
-
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
@@ -130,19 +105,12 @@ export default function InvoiceViewPage() {
   }, [id, t]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      if (id) void load();
-    }, 0);
-    return () => window.clearTimeout(timer);
+    if (id) void load();
   }, [id, load]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      if (typeof window !== "undefined") {
-        setShowChrome(new URLSearchParams(window.location.search).get("hf") !== "0");
-      }
-    }, 0);
-    return () => window.clearTimeout(timer);
+    if (typeof window === "undefined") return;
+    setShowChrome(new URLSearchParams(window.location.search).get("hf") !== "0");
   }, []);
 
   useEffect(() => {
@@ -199,79 +167,6 @@ export default function InvoiceViewPage() {
       setPayBusy(false);
     }
   }
-
-  async function openTravelLinkModal() {
-    setTravelError("");
-    setTravelBusy(true);
-    try {
-      const [paxRes, purposeRes, agentRes] = await Promise.all([
-        fetch("/api/travel/passengers?limit=100"),
-        fetch("/api/travel/purposes"),
-        fetch("/api/travel/agents"),
-      ]);
-      const [paxJson, purposeJson, agentJson] = await Promise.all([
-        paxRes.json().catch(() => ({})),
-        purposeRes.json().catch(() => ({})),
-        agentRes.json().catch(() => ({})),
-      ]);
-      if (!paxRes.ok || !purposeRes.ok || !agentRes.ok) throw new Error("Could not load travel link options.");
-      setTravelPassengers(Array.isArray(paxJson.data) ? paxJson.data : []);
-      setTravelPurposes((Array.isArray(purposeJson.data) ? purposeJson.data : []).filter((p: TravelPurposeOption) => p.isActive !== false));
-      setTravelAgents(Array.isArray(agentJson.data) ? agentJson.data : []);
-      setTravelForm({ passengerId: "", purposeId: "", clientType: "direct", agentId: "", serviceDetails: {} });
-      setTravelOpen(true);
-    } catch (err) {
-      setTravelError(err instanceof Error ? err.message : "Could not prepare the travel link.");
-    } finally {
-      setTravelBusy(false);
-    }
-  }
-
-  function selectTravelPurpose(purposeId: string) {
-    const purpose = travelPurposes.find((p) => p._id === purposeId);
-    setTravelForm((prev) => ({
-      ...prev,
-      purposeId,
-      serviceDetails: purpose ? applyPurposeFieldDefaults(purpose.formFields || []) : {},
-    }));
-  }
-
-  async function submitTravelLink() {
-    if (!sale) return;
-    setTravelError("");
-    if (!travelForm.passengerId || !travelForm.purposeId) {
-      setTravelError("Select a passenger and travel service purpose.");
-      return;
-    }
-    if (travelForm.clientType === "agent" && !travelForm.agentId) {
-      setTravelError("Select the billed/receiving agent.");
-      return;
-    }
-    setTravelBusy(true);
-    try {
-      const res = await fetch(`/api/sales/${sale._id}/travel-invoice`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          passengerId: travelForm.passengerId,
-          purposeId: travelForm.purposeId,
-          clientType: travelForm.clientType,
-          agentId: travelForm.clientType === "agent" ? travelForm.agentId : undefined,
-          serviceDetails: travelForm.serviceDetails,
-        }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.message || json.error || "Could not link the travel invoice.");
-      setTravelOpen(false);
-      await load();
-    } catch (err) {
-      setTravelError(err instanceof Error ? err.message : "Could not link the travel invoice.");
-    } finally {
-      setTravelBusy(false);
-    }
-  }
-
-  const activeTravelPurpose = travelPurposes.find((p) => p._id === travelForm.purposeId) || null;
 
   if (loading) {
     return <p className="p-8 text-center text-muted">{t("common.loading")}</p>;
@@ -382,127 +277,6 @@ export default function InvoiceViewPage() {
           {payMessage ? <p className="mt-2 text-sm font-semibold text-primary">{payMessage}</p> : null}
         </div>
       ) : null}
-
-      {sale.status === "final" ? (
-        <div className="no-print mx-auto mt-6 max-w-4xl rounded-2xl border border-line bg-white p-4 shadow-sm">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="text-base font-bold">Travel Billing Link</h2>
-              <p className="mt-1 text-xs text-muted">
-                Create one linked Travel Invoice (and one Passport/Pax service record where the purpose maps) for this confirmed order. Customer, billed party, passenger, agent, items, price and references carry forward. Quotes and leads stay operational until a confirmed invoice exists.
-              </p>
-            </div>
-            {sale.travelInvoiceId ? (
-              <Link href={`/travel/invoices/${sale.travelInvoiceId}`} className="gp-btn gp-btn-primary">
-                Open Linked Travel Invoice
-              </Link>
-            ) : (
-              <button
-                type="button"
-                className="gp-btn gp-btn-primary"
-                disabled={travelBusy || Number(sale.paidAmount || 0) > 0.005}
-                onClick={() => void openTravelLinkModal()}
-              >
-                {travelBusy ? "Preparing..." : "Create Linked Travel Invoice"}
-              </button>
-            )}
-          </div>
-          {sale.travelInvoiceId ? (
-            <p className="mt-2 text-xs font-semibold text-emerald-700">This confirmed order is linked to a Travel Invoice. Repeated confirmation/link attempts return the same linked account.</p>
-          ) : Number(sale.paidAmount || 0) > 0.005 ? (
-            <p className="mt-2 text-xs font-semibold text-amber-700">This confirmed order has recorded Sales payments. Migrating Sales payments into travel receipts is pending bridge approval; link an unpaid order or reverse the Sales payments first.</p>
-          ) : null}
-          {travelError && !travelOpen ? <p className="mt-2 text-xs font-semibold text-rose-700">{travelError}</p> : null}
-        </div>
-      ) : null}
-
-      <Modal
-        open={travelOpen}
-        title="Link Confirmed Order to Travel Invoice"
-        onClose={() => { if (!travelBusy) setTravelOpen(false); }}
-        wide
-      >
-        <div className="space-y-3">
-          <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-xs text-[#475569]">
-            <div><b>Sales invoice:</b> {sale.invoiceNo || sale._id} · <b>Customer:</b> {sale.customerName || "—"} · <b>Total:</b> {formatBDT(sale.grandTotal, locale)}</div>
-            <div className="mt-1">Order items, customer and references are copied into the Travel Invoice; no duplicate Sales invoice is created.</div>
-          </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="Travel Passenger *">
-              <select
-                className="gp-input"
-                value={travelForm.passengerId}
-                onChange={(e) => {
-                  const pax = travelPassengers.find((p) => p._id === e.target.value);
-                  const paxAgentId = typeof pax?.agentId === "object" && pax?.agentId ? String(pax.agentId._id || "") : String(pax?.agentId || "");
-                  setTravelForm((prev) => ({
-                    ...prev,
-                    passengerId: e.target.value,
-                    clientType: pax?.clientType === "agent" ? "agent" : pax?.clientType === "walk_in" ? "walk_in" : "direct",
-                    agentId: paxAgentId || prev.agentId,
-                  }));
-                }}
-              >
-                <option value="">Select passenger</option>
-                {travelPassengers.map((p) => (
-                  <option key={p._id} value={p._id}>{p.fullName} — {p.paxCode || p.passportNumber || "PAX"}</option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Travel Service Purpose *">
-              <select className="gp-input" value={travelForm.purposeId} onChange={(e) => selectTravelPurpose(e.target.value)}>
-                <option value="">Select purpose</option>
-                {travelPurposes.map((p) => <option key={p._id} value={p._id}>{p.name} ({p.code})</option>)}
-              </select>
-            </Field>
-            <Field label="Billed / Receiving Party">
-              <select
-                className="gp-input"
-                value={travelForm.clientType}
-                onChange={(e) => setTravelForm((prev) => ({
-                  ...prev,
-                  clientType: e.target.value === "agent" ? "agent" : e.target.value === "walk_in" ? "walk_in" : "direct",
-                }))}
-              >
-                <option value="direct">Direct customer</option>
-                <option value="agent">Agent</option>
-                <option value="walk_in">Walk-in customer</option>
-              </select>
-            </Field>
-            {travelForm.clientType === "agent" ? (
-              <Field label="Billed Agent *">
-                <select className="gp-input" value={travelForm.agentId} onChange={(e) => setTravelForm((prev) => ({ ...prev, agentId: e.target.value }))}>
-                  <option value="">Select agent</option>
-                  {travelAgents.map((a) => <option key={a._id} value={a._id}>{a.name} {a.agentCode ? `(${a.agentCode})` : ""}</option>)}
-                </select>
-              </Field>
-            ) : null}
-          </div>
-          {activeTravelPurpose ? (
-            <div className="rounded-xl border border-[#E2E8F0] p-3">
-              <div className="mb-2 text-xs font-bold">Service Details — {activeTravelPurpose.name}</div>
-              <DynamicPurposeFields
-                fields={activeTravelPurpose.formFields || []}
-                values={travelForm.serviceDetails}
-                onChange={(key, value) => setTravelForm((prev) => ({
-                  ...prev,
-                  serviceDetails: { ...prev.serviceDetails, [key]: value },
-                }))}
-                purposeCode={activeTravelPurpose.code}
-                idPrefix="sales-travel-purpose"
-                disabled={travelBusy}
-              />
-            </div>
-          ) : null}
-          {travelError ? <p className="text-xs font-semibold text-rose-700">{travelError}</p> : null}
-          <div className="flex justify-end gap-2">
-            <button type="button" className="gp-btn gp-btn-ghost" disabled={travelBusy} onClick={() => setTravelOpen(false)}>Cancel</button>
-            <button type="button" className="gp-btn gp-btn-primary" disabled={travelBusy} onClick={() => void submitTravelLink()}>
-              {travelBusy ? "Linking..." : "Create / Link Travel Invoice"}
-            </button>
-          </div>
-        </div>
-      </Modal>
     </div>
   );
 }

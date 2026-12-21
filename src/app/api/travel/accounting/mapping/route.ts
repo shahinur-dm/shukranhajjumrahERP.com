@@ -18,6 +18,7 @@ const EXPECTED_TYPES: Record<TravelAccountRole, string[]> = {
   commissionExpense: ["expense"],
   commissionPayable: ["liability"],
   openingEquity: ["equity"],
+  salesPaymentClearing: ["asset", "liability", "equity"],
 };
 
 export async function GET() {

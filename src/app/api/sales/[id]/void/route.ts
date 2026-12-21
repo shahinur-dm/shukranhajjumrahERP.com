@@ -4,7 +4,6 @@ import { connectDB, runInTransaction } from "@/lib/db";
 import { requireDelete } from "@/lib/rbac";
 import { writeAudit } from "@/lib/audit";
 import { Sale, Product, Contact } from "@/models";
-import { TravelInvoice } from "@/models/travel";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -40,23 +39,6 @@ export async function POST(req: NextRequest, ctx: Ctx) {
   if (!existing) return NextResponse.json({ error: "not_found" }, { status: 404 });
   if (existing.status === "voided") {
     return NextResponse.json({ error: "already_voided" }, { status: 400 });
-  }
-  if (existing.travelInvoiceId) {
-    const linkedTravelInvoice = await TravelInvoice.findById(existing.travelInvoiceId).select("invoiceNo isVoided paidAmount").lean() as {
-      invoiceNo?: string;
-      isVoided?: boolean;
-      paidAmount?: number;
-    } | null;
-    if (linkedTravelInvoice && !linkedTravelInvoice.isVoided) {
-      return NextResponse.json(
-        {
-          error: "travel_invoice_active",
-          message: `This confirmed order is linked to Travel Invoice ${linkedTravelInvoice.invoiceNo || existing.travelInvoiceId}. Cancel/reverse the travel invoice through its approved workflow first; do not void only the Sales order.`,
-          travelInvoiceId: String(existing.travelInvoiceId),
-        },
-        { status: 409 },
-      );
-    }
   }
 
   try {

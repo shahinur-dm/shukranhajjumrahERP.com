@@ -2,6 +2,7 @@ import {
   HajjRegistration,
   HajjSeason,
   PassengerTask,
+  SalesTravelLink,
   TravelCreditNote,
   TravelInvoice,
   TravelPayment,
@@ -47,7 +48,7 @@ export async function getInvoiceSettlementDate(invoiceId: string): Promise<Date 
   if (!invoice || invoice.isVoided) return null;
   if (Number(invoice.outstandingAmount || 0) > 0.005) return null;
 
-  const [payments, receipts, creditNotes, reversedRefunds] = await Promise.all([
+  const [payments, receipts, creditNotes, reversedRefunds, salesLinks] = await Promise.all([
     TravelPayment.find({ invoiceId, isReversed: false }).select("paymentDate createdAt").lean(),
     TravelReceipt.find({ status: "posted", "allocations.invoiceId": invoiceId }).select("paymentDate allocations").lean(),
     TravelCreditNote.find({ invoiceId, creditType: "customer", approvalStatus: "approved" })
@@ -56,8 +57,15 @@ export async function getInvoiceSettlementDate(invoiceId: string): Promise<Date 
     TravelRefund.find({ invoiceId, refundType: "customer_refund", status: "reversed" })
       .select("reversedAt")
       .lean(),
+    SalesTravelLink.find({ travelInvoiceId: invoiceId }).select("carriedPayments").lean(),
   ]);
   const dates: Date[] = [];
+  for (const link of salesLinks) {
+    for (const payment of (link as { carriedPayments?: Array<{ paidAt?: Date | string }> }).carriedPayments || []) {
+      const d = payment.paidAt ? new Date(payment.paidAt) : null;
+      if (d && !Number.isNaN(d.getTime())) dates.push(d);
+    }
+  }
   for (const note of creditNotes) {
     const noteDate = new Date((note as { issueDate?: Date | string }).issueDate || (note as { createdAt?: Date | string }).createdAt || Date.now());
     if (!Number.isNaN(noteDate.getTime())) dates.push(noteDate);

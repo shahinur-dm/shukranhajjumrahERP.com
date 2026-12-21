@@ -5,7 +5,7 @@ import { acquireOperationLock, releaseOperationLock } from "@/lib/travel/operati
 import { ActiveMembershipError, findActiveUmrahMemberships } from "@/lib/travel/umrah-membership";
 import { calcBillStatus, calcInvoiceAmounts, roundMoney } from "@/lib/travel/money";
 import { paymentAccountSnapshot, postAccountMovement, resolvePaymentAccount } from "@/lib/travel/payment-accounts";
-import { postTravelJournal } from "@/lib/travel/accounting";
+import { getTravelAccountingConfig, postTravelJournal } from "@/lib/travel/accounting";
 import {
   AgentLedgerEntry,
   HajjRegistration,
@@ -29,6 +29,7 @@ export type CreateInvoiceInput = {
   hajjRegistrationId?: string;
   /** Originating confirmed sales order, when the invoice is created through the Sales bridge. */
   salesOrderId?: string;
+  salesReferenceNo?: string;
   serviceDetails?: Record<string, unknown>;
   subtotal: number;
   discount?: number;
@@ -48,6 +49,16 @@ export type CreateInvoiceInput = {
     note?: string;
     payerAgentId?: string;
   };
+  /** Historical Sales payments carried into the invoice as already settled; no cash/bank movement is posted. */
+  carriedSalesPayments?: Array<{
+    method?: string;
+    amount: number;
+    paidAt?: string;
+    reference?: string;
+    note?: string;
+    salePaymentIndex?: number;
+  }>;
+  historicalPaymentApprovalReference?: string;
   vendorCostEntry?: {
     vendorId: string;
     totalCost: number;
@@ -118,14 +129,31 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
 
   const details = sanitizeServiceDetails(purpose.code, input.serviceDetails || {});
   const initialPaid = Math.max(0, roundMoney(input.initialPayment?.amount || 0));
+  const carriedLines = (input.carriedSalesPayments || [])
+    .map((line, index) => ({
+      method: String(line.method || "cash"),
+      amount: roundMoney(line.amount || 0),
+      paidAt: line.paidAt ? new Date(line.paidAt) : undefined,
+      reference: String(line.reference || ""),
+      note: String(line.note || ""),
+      salePaymentIndex: Number.isFinite(Number(line.salePaymentIndex)) ? Number(line.salePaymentIndex) : index,
+    }))
+    .filter((line) => line.amount > 0);
+  const carriedTotal = roundMoney(carriedLines.reduce((sum, line) => sum + line.amount, 0));
+  if (carriedLines.some((line) => !Number.isFinite(line.amount) || line.amount <= 0)) throw new Error("invalid_carried_payment");
+  if (carriedTotal > 0) {
+    const config = await getTravelAccountingConfig();
+    if (!config?.accounts?.salesPaymentClearing) throw new Error("sales_payment_clearing_mapping_required");
+    if (!String(input.historicalPaymentApprovalReference || "").trim()) throw new Error("historical_payment_approval_required");
+  }
   const calc = calcInvoiceAmounts({
     subtotal: input.subtotal,
     discount: input.discount,
     tax: input.tax,
-    paidAmount: initialPaid,
+    paidAmount: roundMoney(initialPaid + carriedTotal),
   });
 
-  if (initialPaid > calc.totalAmount) {
+  if (roundMoney(initialPaid + carriedTotal) > calc.totalAmount) {
     throw new Error("payment_exceeds_total");
   }
   const initialPayerAgentId = await resolvePayerAgentId(input.initialPayment?.payerAgentId);
@@ -231,7 +259,7 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
       optional: true,
     });
 
-    if (calc.paidAmount > 0 && input.initialPayment) {
+    if (initialPaid > 0 && input.initialPayment) {
       const receiptNo = await nextTravelCode("travel_receipt_no", "SHU-RCP", session);
       const payDate = input.initialPayment.paymentDate
         ? new Date(input.initialPayment.paymentDate)
@@ -252,7 +280,7 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
             clientType,
             agentId: resolvedAgentId || undefined,
             payerAgentId: initialPayerAgentId,
-            amount: calc.paidAmount,
+            amount: initialPaid,
             method: payMethod,
             bankAccountId: walletSnap?.bankAccountId,
             bankName: walletSnap?.bankName || "",
@@ -294,7 +322,7 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
             paymentId: payDoc._id,
             entryType: "payment",
             debit: 0,
-            credit: calc.paidAmount,
+            credit: initialPaid,
             referenceNo: receiptNo,
             note: `Payment via ${payDoc.method}`,
             entryDate: payDate,
@@ -314,8 +342,8 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
         entryDate: payDate,
         memo: `Receipt ${receiptNo} for invoice ${invoiceNo}`,
         lines: [
-          { walletId: String(wallet._id), debit: calc.paidAmount, memo: `Receipt ${receiptNo}` },
-          { role: "receivable", credit: calc.paidAmount, memo: `Invoice ${invoiceNo} settled` },
+          { walletId: String(wallet._id), debit: initialPaid, memo: `Receipt ${receiptNo}` },
+          { role: "receivable", credit: initialPaid, memo: `Invoice ${invoiceNo} settled` },
         ],
         meta: {
           invoiceId: String(created._id),
@@ -328,6 +356,60 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
         actorName: input.actorName,
         session,
         optional: true,
+      });
+    }
+
+    for (let index = 0; index < carriedLines.length; index += 1) {
+      const line = carriedLines[index];
+      const paidAt = line.paidAt && !Number.isNaN(line.paidAt.getTime()) ? line.paidAt : invoiceDate;
+      const salePaymentRef = `${input.salesReferenceNo || input.salesOrderId || invoiceNo}-P${line.salePaymentIndex + 1}`;
+      await AgentLedgerEntry.create(
+        [
+          {
+            agentId: resolvedAgentId || undefined,
+            clientType,
+            passengerId: passenger._id,
+            invoiceId: created._id,
+            entryType: "payment",
+            debit: 0,
+            credit: line.amount,
+            referenceNo: salePaymentRef,
+            note: `Historical Sales payment carry-forward (${line.method})${line.reference ? ` ref ${line.reference}` : ""}`,
+            entryDate: paidAt,
+            idempotencyKey: `sales-carry-ledger:${String(created._id)}:${index}`,
+            createdBy: input.actorId,
+          },
+        ],
+        session ? { session } : undefined,
+      );
+      await postTravelJournal({
+        postingKey: `sales_payment_carry:${String(created._id)}:${index}`,
+        action: "sales_payment_carry",
+        sourceType: "TravelInvoice",
+        sourceId: String(created._id),
+        sourceNo: invoiceNo,
+        entryDate: paidAt,
+        memo: `Historical Sales payment carried into invoice ${invoiceNo} - no new cash movement`,
+        lines: [
+          { role: "salesPaymentClearing", debit: line.amount, memo: "Previous Sales receipt carried forward" },
+          { role: "receivable", credit: line.amount, memo: `Invoice ${invoiceNo} settled from Sales record` },
+        ],
+        meta: {
+          invoiceId: String(created._id),
+          invoiceNo,
+          salesOrderId: input.salesOrderId || null,
+          salesReferenceNo: input.salesReferenceNo || "",
+          salePaymentIndex: line.salePaymentIndex,
+          method: line.method,
+          reference: line.reference,
+          referenceNote: line.note,
+          approvalReference: input.historicalPaymentApprovalReference || "",
+          amount: line.amount,
+        },
+        actorId: input.actorId,
+        actorName: input.actorName,
+        session,
+        optional: false,
       });
     }
 

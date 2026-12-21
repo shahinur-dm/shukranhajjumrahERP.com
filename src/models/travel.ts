@@ -727,6 +727,44 @@ const TravelGroupCostSchema = new Schema(
 );
 TravelGroupCostSchema.index({ vendorBillId: 1 }, { unique: true });
 
+const SalesTravelPaymentLineSchema = new Schema(
+  {
+    salePaymentIndex: { type: Number, required: true },
+    method: { type: String, default: "cash" },
+    amount: { type: Number, required: true, min: 0.01 },
+    paidAt: { type: Date },
+    reference: { type: String, default: "" },
+    note: { type: String, default: "" },
+    treatment: { type: String, enum: ["carried_forward"], default: "carried_forward" },
+  },
+  { _id: false },
+);
+
+const SalesTravelLinkSchema = new Schema(
+  {
+    saleId: { type: Schema.Types.ObjectId, ref: "Sale", required: true, unique: true, index: true },
+    saleInvoiceNo: { type: String, default: "" },
+    saleOrderNo: { type: String, default: "" },
+    saleReferenceNo: { type: String, default: "" },
+    saleCustomerName: { type: String, default: "" },
+    saleTotalAmount: { type: Number, default: 0 },
+    salePaidAmount: { type: Number, default: 0 },
+    travelInvoiceId: { type: Schema.Types.ObjectId, ref: "TravelInvoice", required: true, unique: true, index: true },
+    passengerId: { type: Schema.Types.ObjectId, ref: "Passenger", required: true, index: true },
+    agentId: { type: Schema.Types.ObjectId, ref: "TravelAgent", default: null },
+    purposeId: { type: Schema.Types.ObjectId, ref: "WorkPurpose", required: true },
+    clientType: { type: String, enum: ["agent", "direct", "walk_in"], required: true },
+    serviceTaskId: { type: Schema.Types.ObjectId, ref: "PassengerTask", default: null },
+    paymentTreatment: { type: String, enum: ["none", "carried_forward"], default: "none" },
+    carriedPayments: { type: [SalesTravelPaymentLineSchema], default: [] },
+    historicalPaymentApprovalReference: { type: String, default: "" },
+    linkedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    linkedAt: { type: Date, default: Date.now },
+    sourceSnapshot: { type: Schema.Types.Mixed, default: {} },
+  },
+  { timestamps: true, collection: "sales_travel_links" },
+);
+
 const TravelCreditNoteSchema = new Schema(
   {
     creditNoteNo: { type: String, required: true, unique: true },
@@ -935,6 +973,7 @@ const TravelAccountingConfigSchema = new Schema(
       commissionExpense: { type: Schema.Types.ObjectId, ref: "LedgerAccount", default: null },
       commissionPayable: { type: Schema.Types.ObjectId, ref: "LedgerAccount", default: null },
       openingEquity: { type: Schema.Types.ObjectId, ref: "LedgerAccount", default: null },
+      salesPaymentClearing: { type: Schema.Types.ObjectId, ref: "LedgerAccount", default: null },
     },
     wallets: [
       {
@@ -1072,6 +1111,7 @@ export const VendorBill = models.VendorBill || model("VendorBill", VendorBillSch
 export const VendorPayment = models.VendorPayment || model("VendorPayment", VendorPaymentSchema);
 export const TravelGroupCost = models.TravelGroupCost || model("TravelGroupCost", TravelGroupCostSchema);
 export const TravelCreditNote = models.TravelCreditNote || model("TravelCreditNote", TravelCreditNoteSchema);
+export const SalesTravelLink = models.SalesTravelLink || model("SalesTravelLink", SalesTravelLinkSchema);
 export const TravelExpense = models.TravelExpense || model("TravelExpense", TravelExpenseSchema);
 export const TravelRefund = models.TravelRefund || model("TravelRefund", TravelRefundSchema);
 export const TravelAuditLog = models.TravelAuditLog || model("TravelAuditLog", TravelAuditLogSchema);

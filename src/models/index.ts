@@ -313,13 +313,6 @@ const SaleSchema = new Schema(
     binNo: String,
     sourceQuotationId: { type: Schema.Types.ObjectId, ref: "Sale" },
     sourceProposalId: { type: Schema.Types.ObjectId, ref: "Sale" },
-    /** Link from a confirmed sales order to its travel service invoice/record. */
-    travelInvoiceId: { type: Schema.Types.ObjectId, ref: "TravelInvoice", default: null, index: true },
-    travelPassengerId: { type: Schema.Types.ObjectId, ref: "Passenger", default: null },
-    travelAgentId: { type: Schema.Types.ObjectId, ref: "TravelAgent", default: null },
-    travelPurposeId: { type: Schema.Types.ObjectId, ref: "WorkPurpose", default: null },
-    travelClientType: { type: String, enum: ["agent", "direct", "walk_in", null], default: null },
-    travelLinkedAt: { type: Date, default: null },
     items: [SaleItemSchema],
     subtotal: { type: Number, default: 0 },
     discount: { type: Number, default: 0 },
