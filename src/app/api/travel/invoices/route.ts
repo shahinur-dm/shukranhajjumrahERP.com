@@ -129,6 +129,7 @@ export async function POST(req: NextRequest) {
               transactionRef: body.initialPayment.transactionRef,
               paymentDate: body.initialPayment.paymentDate,
               note: body.initialPayment.note,
+              payerAgentId: body.initialPayment.payerAgentId ? String(body.initialPayment.payerAgentId) : undefined,
             }
           : undefined,
       vendorCostEntry:

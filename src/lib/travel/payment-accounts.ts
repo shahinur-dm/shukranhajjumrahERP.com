@@ -100,6 +100,7 @@ const PAYMENT_ERROR_MESSAGES: Record<string, string> = {
   discount_exceeds_outstanding: "Discount cannot exceed the current outstanding amount.",
   payment_required: "A discount without a payment must settle the remaining balance. Add a payment line or discount the full outstanding.",
   discount_forbidden: "You are not authorized to apply discounts.",
+  payer_agent_not_found: "The selected paying agent was not found or has been removed.",
 };
 
 export function paymentErrorMessage(code: string) {

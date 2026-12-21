@@ -59,6 +59,7 @@ type PaxDetail = {
     pnrNumber?: string;
     ticketNumber?: string;
     flightDate?: string | null;
+    ticketDeliveredAt?: string | null;
     ticketDocumentId?: string | null;
     ticketDocumentMeta?: { fileName?: string; mimeType?: string; fileSize?: number } | null;
     processingDate?: string;
@@ -70,6 +71,9 @@ type PaxDetail = {
     _id: string;
     invoiceNo: string;
     purposeName: string;
+    clientType?: string;
+    agentId?: { name?: string; agentCode?: string } | null;
+    billedTo?: string;
     totalAmount: number;
     paidAmount: number;
     outstandingAmount: number;
@@ -79,6 +83,7 @@ type PaxDetail = {
   vendorBills: {
     _id: string;
     billNo: string;
+    invoiceId?: { invoiceNo?: string } | null;
     vendorId?: { name: string };
     serviceType: string;
     totalCost: number;
@@ -86,6 +91,29 @@ type PaxDetail = {
     outstandingAmount: number;
     status: string;
   }[];
+  payments: {
+    _id: string;
+    receiptNo: string;
+    amount: number;
+    method: string;
+    bankName?: string;
+    transactionRef?: string;
+    paymentDate: string;
+    paidBy: string;
+    invoiceId?: { invoiceNo?: string; purposeName?: string } | null;
+  }[];
+  billing: {
+    referralAgent: string;
+    invoiceCount: number;
+    receiptCount: number;
+    invoiced: number;
+    discount: number;
+    received: number;
+    due: number;
+    vendorCost: number;
+    vendorPaid: number;
+    vendorDue: number;
+  };
   audits: { _id: string; action: string; summary: string; actorName: string; createdAt: string }[];
 };
 
@@ -238,6 +266,9 @@ export default function PassengerDetailPage() {
                     ? `Flight Date: ${fmtDate(t.flightDate)}`
                     : `Date: ${fmtDate(t.processingDate || t.completionDate)}`}
                 </p>
+                {t.taskType === "ticket" && t.ticketDeliveredAt ? (
+                  <p className="text-xs text-[#475569]">Ticket Delivered: {fmtDate(t.ticketDeliveredAt)}</p>
+                ) : null}
                 {t.taskType === "ticket" && t.ticketDocumentId && t.ticketDocumentMeta?.fileName ? (
                   <a
                     href={`/api/travel/passengers/${data._id}/ticket-document?docId=${encodeURIComponent(t.ticketDocumentId)}&download=1`}
@@ -288,52 +319,135 @@ export default function PassengerDetailPage() {
         </div>
       ) : null}
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <div className="dash-panel space-y-2">
-          <h2 className="font-bold text-[#0F172A]">Invoices ({data.invoices.length})</h2>
-          {data.invoices.length === 0 ? (
-            <p className="text-xs text-[#64748B]">No invoices yet.</p>
-          ) : (
-            <div className="gp-table-wrap">
-              <table className="gp-table">
-                <thead>
-                  <tr><th>Invoice</th><th>Purpose</th><th>Total</th><th>Paid</th><th>Due</th><th>Status</th></tr>
-                </thead>
-                <tbody>
-                  {data.invoices.map((inv) => (
-                    <tr key={inv._id}>
-                      <td><Link href={`/travel/invoices/${inv._id}`} className="font-bold text-[#0284C7] hover:underline">{inv.invoiceNo}</Link></td>
-                      <td>{inv.purposeName}</td>
-                      <td className="gp-money">{moneyTk(inv.totalAmount)}</td>
-                      <td className="gp-money">{moneyTk(inv.paidAmount)}</td>
-                      <td className="gp-money text-rose-700">{moneyTk(inv.outstandingAmount)}</td>
-                      <td><TravelStatusBadge status={inv.paymentStatus} /></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+      <div className="dash-panel space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="font-bold text-[#0F172A]">Billing &amp; Payments</h2>
+            <p className="mt-0.5 text-xs text-[#64748B]">
+              Referral Agent: <b className="text-[#334155]">{data.billing.referralAgent}</b> · Billed To is resolved from each invoice; Paid By is recorded independently on each receipt.
+            </p>
+          </div>
+          <span className="rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 text-[0.68rem] font-bold text-[#475569]">
+            {data.billing.invoiceCount} invoice{data.billing.invoiceCount === 1 ? "" : "s"} · {data.billing.receiptCount} receipt{data.billing.receiptCount === 1 ? "" : "s"}
+          </span>
         </div>
 
-        <div className="dash-panel space-y-2">
-          <h2 className="font-bold text-[#0F172A]">Vendor Costs ({data.vendorBills.length})</h2>
+        <div className="grid gap-2 grid-cols-2 sm:grid-cols-4 xl:grid-cols-7">
+          <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2">
+            <p className="text-[0.6rem] font-bold uppercase tracking-wide text-[#64748B]">Invoiced</p>
+            <p className="mt-0.5 text-sm font-extrabold text-[#0F172A]">{moneyTk(data.billing.invoiced)}</p>
+          </div>
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2">
+            <p className="text-[0.6rem] font-bold uppercase tracking-wide text-emerald-700">Received</p>
+            <p className="mt-0.5 text-sm font-extrabold text-emerald-800">{moneyTk(data.billing.received)}</p>
+          </div>
+          <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2">
+            <p className="text-[0.6rem] font-bold uppercase tracking-wide text-rose-700">Due</p>
+            <p className="mt-0.5 text-sm font-extrabold text-rose-800">{moneyTk(data.billing.due)}</p>
+          </div>
+          <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2">
+            <p className="text-[0.6rem] font-bold uppercase tracking-wide text-[#64748B]">Discounts</p>
+            <p className="mt-0.5 text-sm font-extrabold text-[#0F172A]">{moneyTk(data.billing.discount)}</p>
+          </div>
+          <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2">
+            <p className="text-[0.6rem] font-bold uppercase tracking-wide text-amber-800">Vendor Cost</p>
+            <p className="mt-0.5 text-sm font-extrabold text-amber-900">{moneyTk(data.billing.vendorCost)}</p>
+          </div>
+          <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2">
+            <p className="text-[0.6rem] font-bold uppercase tracking-wide text-[#64748B]">Vendor Paid</p>
+            <p className="mt-0.5 text-sm font-extrabold text-[#0F172A]">{moneyTk(data.billing.vendorPaid)}</p>
+          </div>
+          <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2">
+            <p className="text-[0.6rem] font-bold uppercase tracking-wide text-rose-700">Vendor Due</p>
+            <p className="mt-0.5 text-sm font-extrabold text-rose-800">{moneyTk(data.billing.vendorDue)}</p>
+          </div>
+        </div>
+
+        <p className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-[0.68rem] text-[#64748B]">
+          Applied advances are not yet separately recorded in the legacy data. This passenger view does not create a second receivable for a billed agent or referral agent.
+        </p>
+
+        <div className="grid gap-4 xl:grid-cols-2">
+          <div className="space-y-2">
+            <h3 className="font-bold text-[#0F172A]">Invoices ({data.billing.invoiceCount})</h3>
+            {data.invoices.length === 0 ? (
+              <p className="text-xs text-[#64748B]">No invoices yet.</p>
+            ) : (
+              <div className="gp-table-wrap">
+                <table className="gp-table">
+                  <thead>
+                    <tr><th>Invoice</th><th>Purpose</th><th>Billed To</th><th>Total</th><th>Paid</th><th>Due</th><th>Status</th></tr>
+                  </thead>
+                  <tbody>
+                    {data.invoices.map((inv) => (
+                      <tr key={inv._id}>
+                        <td><Link href={`/travel/invoices/${inv._id}`} className="font-bold text-[#0284C7] hover:underline">{inv.invoiceNo}</Link></td>
+                        <td>{inv.purposeName}</td>
+                        <td className="text-xs">{inv.billedTo || (inv.clientType === "agent" ? "Agent" : inv.clientType === "walk_in" ? "Walk-in client" : "Direct client")}</td>
+                        <td className="gp-money">{moneyTk(inv.totalAmount)}</td>
+                        <td className="gp-money">{moneyTk(inv.paidAmount)}</td>
+                        <td className="gp-money text-rose-700">{moneyTk(inv.outstandingAmount)}</td>
+                        <td><TravelStatusBadge status={inv.paymentStatus} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            <h3 className="font-bold text-[#0F172A]">Receipts &amp; Payments ({data.billing.receiptCount})</h3>
+            {data.payments.length === 0 ? (
+              <p className="text-xs text-[#64748B]">No receipts recorded yet.</p>
+            ) : (
+              <div className="gp-table-wrap">
+                <table className="gp-table">
+                  <thead>
+                    <tr><th>Receipt</th><th>Date</th><th>Invoice</th><th>Paid By</th><th>Method / Ref</th><th>Amount</th></tr>
+                  </thead>
+                  <tbody>
+                    {data.payments.map((pay) => (
+                      <tr key={pay._id}>
+                        <td className="font-mono text-xs font-bold">{pay.receiptNo}</td>
+                        <td className="text-xs">{fmtDate(pay.paymentDate)}</td>
+                        <td className="font-mono text-xs">{pay.invoiceId?.invoiceNo || "—"}</td>
+                        <td className="text-xs">{pay.paidBy}</td>
+                        <td className="text-xs capitalize">
+                          {pay.method}
+                          {pay.bankName ? ` · ${pay.bankName}` : ""}
+                          {pay.transactionRef ? <span className="block font-mono text-[0.66rem] text-[#64748B]">Ref: {pay.transactionRef}</span> : null}
+                        </td>
+                        <td className="gp-money">{moneyTk(pay.amount)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="space-y-2 border-t border-[#E2E8F0] pt-3">
+          <h3 className="font-bold text-[#0F172A]">Vendor Costs ({data.vendorBills.length})</h3>
           {data.vendorBills.length === 0 ? (
             <p className="text-xs text-[#64748B]">No vendor bills linked.</p>
           ) : (
             <div className="gp-table-wrap">
               <table className="gp-table">
                 <thead>
-                  <tr><th>Bill</th><th>Vendor</th><th>Service</th><th>Cost</th><th>Paid</th><th>Status</th></tr>
+                  <tr><th>Bill</th><th>Invoice</th><th>Vendor</th><th>Service</th><th>Cost</th><th>Paid</th><th>Due</th><th>Status</th></tr>
                 </thead>
                 <tbody>
                   {data.vendorBills.map((vb) => (
                     <tr key={vb._id}>
                       <td className="font-mono font-bold">{vb.billNo}</td>
+                      <td className="font-mono text-xs">{vb.invoiceId?.invoiceNo || "—"}</td>
                       <td>{vb.vendorId?.name || "—"}</td>
                       <td className="capitalize">{vb.serviceType.replace("_", " ")}</td>
                       <td className="gp-money">{moneyTk(vb.totalCost)}</td>
                       <td className="gp-money">{moneyTk(vb.paidAmount)}</td>
+                      <td className="gp-money text-rose-700">{moneyTk(vb.outstandingAmount)}</td>
                       <td><TravelStatusBadge status={vb.status} /></td>
                     </tr>
                   ))}

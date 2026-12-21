@@ -20,6 +20,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   const agent = await TravelAgent.findOne({ _id: id, isDeleted: false }).lean() as {
     _id: unknown;
     openingBalance?: number;
+    openingBalanceType?: string;
   } | null;
   if (!agent) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
@@ -65,6 +66,10 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     ledgerEntries.reduce((s, r) => s + roundMoney(r.credit), 0),
   );
   const net = roundMoney(totalBilling - totalCollected);
+  const invoiceReceivable = roundMoney(
+    invoices.reduce((sum, inv) => sum + roundMoney((inv as { outstandingAmount?: number }).outstandingAmount || 0), 0),
+  );
+  const opening = roundMoney(agent.openingBalance || 0);
 
   return NextResponse.json({
     data: {
@@ -73,8 +78,12 @@ export async function GET(req: NextRequest, ctx: Ctx) {
         totalPassengers: passengers.length,
         totalBilling,
         totalCollected,
+        invoiceReceivable,
         outstandingBalance: net > 0 ? net : 0,
         advanceBalance: net < 0 ? Math.abs(net) : 0,
+        unallocatedAdvance: net < 0 ? Math.abs(net) : 0,
+        commissionPayable: null,
+        openingBalanceClass: agent.openingBalanceType || (opening !== 0 ? (opening > 0 ? "legacy_agent_owes" : "legacy_advance_held") : "none"),
       },
       passengers,
       invoices,

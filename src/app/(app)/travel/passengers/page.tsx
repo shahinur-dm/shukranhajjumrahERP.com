@@ -58,6 +58,7 @@ type TaskInfo = {
   pnrNumber?: string;
   ticketNumber?: string;
   flightDate?: string | null;
+  ticketDeliveredAt?: string | null;
   ticketDocumentId?: string | null;
   ticketDocumentMeta?: TicketDocumentMeta | null;
   notes?: string;
@@ -904,6 +905,7 @@ export default function TravelPassengersPage() {
                                   pnrNumber: t.pnrNumber || "",
                                   ticketNumber: t.ticketNumber || "",
                                   flightDate: t.flightDate ? String(t.flightDate).slice(0, 10) : "",
+                                  ticketDeliveredAt: t.ticketDeliveredAt ? String(t.ticketDeliveredAt).slice(0, 10) : "",
                                   notes: t.notes || "",
                                   ticketDocumentId: t.ticketDocumentId || null,
                                   ticketDocumentMeta: t.ticketDocumentMeta || null,

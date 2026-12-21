@@ -71,6 +71,10 @@ const TravelAgentSchema = new Schema(
     contactPerson: { type: String, default: "" },
     status: { type: String, enum: ["active", "inactive"], default: "active" },
     openingBalance: { type: Number, default: 0 },
+    /** Explicit classification for newly created nonzero opening balances. Legacy rows stay unset until approved. */
+    openingBalanceType: { type: String, enum: ["agent_owes", "advance_held"] },
+    openingBalanceDate: { type: Date, default: null },
+    openingBalanceRef: { type: String, default: "", trim: true, maxlength: 120 },
     notes: { type: String, default: "" },
     isDemoData: { type: Boolean, default: false, index: true },
     demoSeedTag: { type: String, default: "", index: true },
@@ -212,6 +216,8 @@ const PassengerTaskSchema = new Schema(
     pnrNumber: { type: String, default: "", trim: true },
     ticketNumber: { type: String, default: "", trim: true },
     flightDate: { type: Date, default: null },
+    /** Actual date the ticket was delivered; intentionally separate from document upload timestamp. */
+    ticketDeliveredAt: { type: Date, default: null },
     ticketDocumentId: { type: Schema.Types.ObjectId, ref: "TicketDocument", default: null },
     ticketDocumentMeta: {
       fileName: { type: String, default: "" },
@@ -554,6 +560,8 @@ const TravelPaymentSchema = new Schema(
     passengerId: { type: Schema.Types.ObjectId, ref: "Passenger", required: true, index: true },
     clientType: { type: String, enum: ["agent", "direct", "walk_in"], default: "direct" },
     agentId: { type: Schema.Types.ObjectId, ref: "TravelAgent", index: true },
+    /** Optional independent payer (an agent paying on behalf of a directly billed passenger). */
+    payerAgentId: { type: Schema.Types.ObjectId, ref: "TravelAgent", index: true },
     amount: { type: Number, required: true, min: 0.01 },
     method: { type: String, enum: ["cash", "bank", "split"], required: true, default: "cash" },
     operationId: { type: String, default: "", index: true },

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Banknote, Landmark, Plus, Receipt, Trash2, Wallet } from "lucide-react";
+import { Banknote, Plus, Receipt, Trash2, Wallet } from "lucide-react";
 import { Field, Modal } from "@/components/ui";
 import { usePaymentAccounts } from "@/components/travel/PaymentAccountFields";
 import { moneyTk, newIdempotencyKey } from "@/components/travel/TravelUI";
@@ -63,12 +63,14 @@ export default function RecordPaymentModal({
   open,
   invoice,
   canApplyDiscount,
+  agents = [],
   onClose,
   onPaid,
 }: {
   open: boolean;
   invoice: PayInvoiceLike | null;
   canApplyDiscount: boolean;
+  agents?: { _id: string; name: string; agentCode?: string }[];
   onClose: () => void;
   onPaid: (message: string) => void;
 }) {
@@ -77,6 +79,7 @@ export default function RecordPaymentModal({
   const [discountValue, setDiscountValue] = useState("");
   const [discountReason, setDiscountReason] = useState("");
   const [paymentDate, setPaymentDate] = useState(new Date().toISOString().slice(0, 10));
+  const [payerAgentId, setPayerAgentId] = useState("");
   const [note, setNote] = useState("");
   const [opKey, setOpKey] = useState("");
   const [error, setError] = useState("");
@@ -91,6 +94,7 @@ export default function RecordPaymentModal({
       setDiscountValue("");
       setDiscountReason("");
       setPaymentDate(new Date().toISOString().slice(0, 10));
+      setPayerAgentId("");
       setNote("");
       setError("");
       setOpKey(newIdempotencyKey("pay"));
@@ -228,6 +232,7 @@ export default function RecordPaymentModal({
           discount: extraDiscount > 0 ? { type: discountType, value: num(discountValue), reason: discountReason.trim() } : undefined,
           paymentDate,
           note,
+          payerAgentId: payerAgentId || undefined,
           idempotencyKey: opKey,
         }),
       });
@@ -357,10 +362,19 @@ export default function RecordPaymentModal({
           ) : null}
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
-            <div className="sm:col-span-4">
+            <div className="sm:col-span-3">
               <Field label="Payment Date"><input type="date" className="gp-input" value={paymentDate} onChange={(e) => setPaymentDate(e.target.value)} /></Field>
             </div>
-            <div className="sm:col-span-8">
+            <div className="sm:col-span-4">
+              <Field label="Paid By (Agent, optional)">
+                <select className="gp-input" value={payerAgentId} onChange={(e) => setPayerAgentId(e.target.value)}>
+                  <option value="">Default (billed client / passenger)</option>
+                  {agents.map((a) => <option key={a._id} value={a._id}>{a.name}{a.agentCode ? ` (${a.agentCode})` : ""}</option>)}
+                </select>
+                <p className="mt-1 text-[0.66rem] text-[#64748B]">Recorded on this receipt only. It does not create a new agent receivable.</p>
+              </Field>
+            </div>
+            <div className="sm:col-span-5">
               <Field label="Note"><input className="gp-input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional note" /></Field>
             </div>
           </div>

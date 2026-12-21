@@ -44,13 +44,20 @@ type AgentStatementData = {
     email?: string;
     address?: string;
     openingBalance: number;
+    openingBalanceType?: "agent_owes" | "advance_held" | null;
+    openingBalanceDate?: string | null;
+    openingBalanceRef?: string | null;
   };
   summary: {
     totalPassengers: number;
     totalBilling: number;
     totalCollected: number;
+    invoiceReceivable?: number;
     outstandingBalance: number;
     advanceBalance: number;
+    unallocatedAdvance?: number;
+    commissionPayable?: number | null;
+    openingBalanceClass?: string;
   };
   statement: {
     _id: string;
@@ -231,16 +238,38 @@ export default function AgentStatementPage() {
 
       <div className="gp-kpi-grid">
         <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-[#64748B]">Passengers</span><p className="gp-money mt-1 text-xl">{data.summary.totalPassengers}</p></div>
+        <div className="gp-card p-3.5 border-l-4 border-l-rose-600">
+          <span className="text-xs font-bold uppercase text-rose-700">Invoice Receivable</span>
+          <p className="gp-money mt-1 text-xl text-rose-700">{moneyTk(data.summary.invoiceReceivable || 0)}</p>
+          <p className="text-[0.68rem] text-[#64748B]">Open invoice balances billed to this agent</p>
+        </div>
         <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-[#64748B]">Total Billing</span><p className="gp-money mt-1 text-xl">{moneyTk(data.summary.totalBilling)}</p></div>
         <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-emerald-700">Total Collected</span><p className="gp-money mt-1 text-xl text-emerald-700">{moneyTk(data.summary.totalCollected)}</p></div>
-        <div className="gp-card p-3.5 border-l-4 border-l-rose-600">
-          <span className="text-xs font-bold uppercase text-rose-700">
-            {data.summary.advanceBalance > 0 ? "Advance Balance" : "Outstanding Balance"}
-          </span>
-          <p className="gp-money mt-1 text-xl text-rose-700">
-            {data.summary.advanceBalance > 0 ? moneyTk(data.summary.advanceBalance) : moneyTk(data.summary.outstandingBalance)}
-          </p>
+        <div className="gp-card p-3.5">
+          <span className="text-xs font-bold uppercase text-sky-700">Unallocated Advance</span>
+          <p className="gp-money mt-1 text-xl text-sky-700">{moneyTk(data.summary.unallocatedAdvance ?? data.summary.advanceBalance)}</p>
+          <p className="text-[0.68rem] text-[#64748B]">Legacy net advance; receipt-level allocations are not yet enabled</p>
         </div>
+        <div className="gp-card p-3.5">
+          <span className="text-xs font-bold uppercase text-violet-700">Commission Payable</span>
+          <p className="gp-money mt-1 text-xl text-violet-700">{data.summary.commissionPayable == null ? "Not tracked" : moneyTk(data.summary.commissionPayable)}</p>
+          <p className="text-[0.68rem] text-[#64748B]">Commission subledger / account mapping pending approval</p>
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-[#475569]">
+        <span className="font-bold text-[#0F172A]">Opening Balance:</span>{" "}
+        {["agent_owes", "legacy_agent_owes"].includes(String(data.agent.openingBalanceType || data.summary.openingBalanceClass))
+          ? "Agent Owes Us"
+          : ["advance_held", "legacy_advance_held"].includes(String(data.agent.openingBalanceType || data.summary.openingBalanceClass))
+            ? "Agent Advance Held"
+            : "None"}
+        {" · "}Amount: {moneyTk(Math.abs(data.agent.openingBalance || 0))}
+        {" · "}Effective: {data.agent.openingBalanceDate ? fmtDate(data.agent.openingBalanceDate) : "Not recorded"}
+        {" · "}Reference: {data.agent.openingBalanceRef || "Not recorded"}
+        {String(data.agent.openingBalanceType || data.summary.openingBalanceClass || "").startsWith("legacy_") ? (
+          <span className="ml-2 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[0.64rem] font-bold text-amber-800">Legacy — not backfilled</span>
+        ) : null}
       </div>
 
       <div className="dash-panel grid gap-2 p-3 sm:grid-cols-3 sm:items-end no-print">

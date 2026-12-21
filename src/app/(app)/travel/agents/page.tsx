@@ -21,12 +21,19 @@ type AgentRow = {
   contactPerson?: string;
   status: string;
   openingBalance: number;
+  openingBalanceType?: "agent_owes" | "advance_held" | null;
+  openingBalanceDate?: string | null;
+  openingBalanceRef?: string | null;
   notes?: string;
   totalPassengers: number;
   totalBilling: number;
   totalCollected: number;
+  invoiceReceivable?: number;
   outstandingBalance: number;
   advanceBalance: number;
+  unallocatedAdvance?: number;
+  commissionPayable?: number | null;
+  openingBalanceClass?: string;
   documentSummary?: {
     totalCount: number;
     hasPhoto: boolean;
@@ -52,6 +59,9 @@ const EMPTY_AGENT = {
   contactPerson: "",
   status: "active",
   openingBalance: "0",
+  openingBalanceType: "agent_owes",
+  openingBalanceDate: "",
+  openingBalanceRef: "",
   notes: "",
 };
 
@@ -311,6 +321,9 @@ export default function TravelAgentsPage() {
                             contactPerson: r.contactPerson || "",
                             status: r.status || "active",
                             openingBalance: String(r.openingBalance || 0),
+                            openingBalanceType: r.openingBalanceType || (r.openingBalance > 0 ? "legacy_agent_owes" : r.openingBalance < 0 ? "legacy_advance_held" : "none"),
+                            openingBalanceDate: r.openingBalanceDate ? String(r.openingBalanceDate).slice(0, 10) : "",
+                            openingBalanceRef: r.openingBalanceRef || "",
                             notes: r.notes || "",
                           });
                           setOpen(true);
@@ -367,8 +380,51 @@ export default function TravelAgentsPage() {
             <input className="gp-input" value={form.contactPerson} onChange={(e) => setForm({ ...form, contactPerson: e.target.value })} />
           </Field>
           <Field label="Opening Balance (BDT)">
-            <input type="number" step="0.01" disabled={Boolean(form._id)} className="gp-input" value={form.openingBalance} onChange={(e) => setForm({ ...form, openingBalance: e.target.value })} />
+            <input type="number" min="0" step="0.01" disabled={Boolean(form._id)} className="gp-input" value={form.openingBalance} onChange={(e) => setForm({ ...form, openingBalance: e.target.value })} />
           </Field>
+          {form._id ? (
+            <div className="sm:col-span-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2.5 text-xs">
+              <p className="font-bold text-[#334155]">
+                Opening Classification:{" "}
+                {["agent_owes", "legacy_agent_owes"].includes(form.openingBalanceType)
+                  ? "Agent Owes Us"
+                  : ["advance_held", "legacy_advance_held"].includes(form.openingBalanceType)
+                    ? "Agent Advance Held"
+                    : "No opening balance"}
+                {form.openingBalanceType.startsWith("legacy_") ? <span className="ml-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[0.62rem] font-bold text-amber-800">Legacy — not backfilled</span> : null}
+              </p>
+              <p className="mt-1 text-[#64748B]">
+                Effective date: {form.openingBalanceDate || "Not recorded"} · Reference: {form.openingBalanceRef || "Not recorded"}.
+                Opening balance must be changed through an authorized adjustment; this form keeps it disabled.
+              </p>
+            </div>
+          ) : (
+            <>
+              <Field label="Opening Balance Direction">
+                <select
+                  className="gp-input"
+                  required={Number(form.openingBalance || 0) > 0}
+                  value={form.openingBalanceType}
+                  disabled={Number(form.openingBalance || 0) <= 0}
+                  onChange={(e) => setForm({ ...form, openingBalanceType: e.target.value })}
+                >
+                  <option value="agent_owes">Agent Owes Us (Receivable)</option>
+                  <option value="advance_held">Agent Advance Held (Liability)</option>
+                </select>
+              </Field>
+              <Field label="Opening Effective Date">
+                <input type="date" required={Number(form.openingBalance || 0) > 0} className="gp-input" value={form.openingBalanceDate} disabled={Number(form.openingBalance || 0) <= 0} onChange={(e) => setForm({ ...form, openingBalanceDate: e.target.value })} />
+              </Field>
+              <Field label="Opening Reference">
+                <input required={Number(form.openingBalance || 0) > 0} className="gp-input" value={form.openingBalanceRef} disabled={Number(form.openingBalance || 0) <= 0} onChange={(e) => setForm({ ...form, openingBalanceRef: e.target.value })} placeholder="e.g. AGT-OPEN-001 / approved schedule" />
+              </Field>
+              {Number(form.openingBalance || 0) > 0 ? (
+                <p className="sm:col-span-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[0.7rem] text-amber-900">
+                  Opening balances are recorded with explicit direction, effective date and reference. Accounts posting for opening balances is not enabled until the approved opening-balance account mapping is configured.
+                </p>
+              ) : null}
+            </>
+          )}
           <Field label="Address" className="sm:col-span-2">
             <input className="gp-input" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
           </Field>

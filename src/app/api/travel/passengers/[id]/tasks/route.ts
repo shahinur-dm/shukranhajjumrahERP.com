@@ -319,6 +319,18 @@ export async function PUT(
       }
       task.flightDate = parsedFlight;
     }
+    if (body.ticketDeliveredAt === null || body.ticketDeliveredAt === "") {
+      task.ticketDeliveredAt = null;
+    } else if (body.ticketDeliveredAt !== undefined) {
+      const delivered = new Date(body.ticketDeliveredAt);
+      if (Number.isNaN(delivered.getTime())) {
+        return NextResponse.json(
+          { error: "invalid_ticket_delivered_at", message: "Please provide a valid ticket delivery date." },
+          { status: 400 },
+        );
+      }
+      task.ticketDeliveredAt = delivered;
+    }
 
     const ticketAction = String(body.ticketAction || "");
     if (ticketAction === "remove") {

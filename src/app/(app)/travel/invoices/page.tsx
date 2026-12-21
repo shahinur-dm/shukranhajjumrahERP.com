@@ -83,6 +83,7 @@ export default function SmartDynamicInvoicesPage() {
   const [initPayAmt, setInitPayAmt] = useState("0");
   const [initPayMethod, setInitPayMethod] = useState<"cash" | "bank">("cash");
   const [initAccountId, setInitAccountId] = useState("");
+  const [initPayerAgentId, setInitPayerAgentId] = useState("");
   const [transactionRef, setTransactionRef] = useState("");
 
   const [vendorId, setVendorId] = useState("");
@@ -152,6 +153,7 @@ export default function SmartDynamicInvoicesPage() {
     setInitPayAmt("0");
     setInitPayMethod("cash");
     setInitAccountId("");
+    setInitPayerAgentId("");
     setTransactionRef("");
     setVendorId("");
     setVendorCost("");
@@ -190,6 +192,7 @@ export default function SmartDynamicInvoicesPage() {
                   method: initPayMethod,
                   bankAccountId: initPayMethod === "bank" ? initAccountId : undefined,
                   transactionRef,
+                  payerAgentId: initPayerAgentId || undefined,
                 }
               : undefined,
           vendorCostEntry:
@@ -445,6 +448,12 @@ export default function SmartDynamicInvoicesPage() {
                   <option value="bank">Bank</option>
                 </select>
               </Field>
+              <Field label="Paid By (Agent, optional)">
+                <select className="gp-input" value={initPayerAgentId} onChange={(e) => setInitPayerAgentId(e.target.value)}>
+                  <option value="">Default (billed client / passenger)</option>
+                  {agents.map((a) => <option key={a._id} value={a._id}>{a.name} ({a.agentCode})</option>)}
+                </select>
+              </Field>
               {initPayMethod === "bank" ? (
                 <>
                   <Field label="Bank Account *">
@@ -497,6 +506,7 @@ export default function SmartDynamicInvoicesPage() {
         open={Boolean(payInv)}
         invoice={payInv}
         canApplyDiscount={canApplyDiscount}
+        agents={agents}
         onClose={() => setPayInv(null)}
         onPaid={(message) => {
           setPayInv(null);

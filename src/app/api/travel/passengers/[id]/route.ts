@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { ensureTravelDefaults, recordTravelAudit } from "@/lib/travel/defaults";
 import { canonicalDestination } from "@/lib/travel/country-utils";
-import { passportExpiryStatus, resolveAgeCategory } from "@/lib/travel/money";
+import { passportExpiryStatus, resolveAgeCategory, roundMoney } from "@/lib/travel/money";
 import { extractOptionalPassportPayload } from "@/lib/travel/passport-ocr/payload";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import {
@@ -10,11 +10,52 @@ import {
   PassengerTask,
   TravelAuditLog,
   TravelInvoice,
+  TravelPayment,
   TravelSettings,
   VendorBill,
 } from "@/models/travel";
 
 type Ctx = { params: Promise<{ id: string }> };
+
+function agentLabel(agent: unknown): string {
+  if (agent && typeof agent === "object") {
+    const a = agent as { name?: string; agentCode?: string };
+    if (a.name) return a.agentCode ? `${a.name} (${a.agentCode})` : a.name;
+  }
+  return "";
+}
+
+function billedToLabel(invoice: { clientType?: string; agentId?: unknown }): string {
+  if (invoice.clientType === "agent") return agentLabel(invoice.agentId) || "Agent";
+  if (invoice.clientType === "walk_in") return "Walk-in client";
+  return "Direct client";
+}
+
+function referralLabel(pax: { clientType?: string; agentId?: unknown }): string {
+  if (pax.clientType === "agent") return agentLabel(pax.agentId) || "Agent";
+  if (pax.clientType === "walk_in") return "Walk-in passenger";
+  return "Direct passenger";
+}
+
+function paidByLabel(payment: {
+  payerAgentId?: unknown;
+  clientType?: string;
+  agentId?: unknown;
+  invoiceId?: unknown;
+}): string {
+  const independentPayer = agentLabel(payment.payerAgentId);
+  if (independentPayer) return `Agent: ${independentPayer}`;
+  const invoice =
+    payment.invoiceId && typeof payment.invoiceId === "object"
+      ? (payment.invoiceId as { clientType?: string; agentId?: unknown })
+      : null;
+  if (invoice?.clientType === "agent") {
+    const billed = agentLabel(invoice.agentId) || agentLabel(payment.agentId);
+    if (billed) return `Billed client: ${billed}`;
+  }
+  if ((invoice?.clientType || payment.clientType) === "walk_in") return "Walk-in client";
+  return "Direct client / passenger";
+}
 
 export async function GET(_req: NextRequest, ctx: Ctx) {
   const { error } = await requireTravelPermission("travel:passengers.view");
@@ -29,7 +70,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     .lean();
   if (!pax) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const [docMeta, tasks, invoices, vendorBills, audits] = await Promise.all([
+  const [docMeta, tasks, invoices, vendorBills, payments, audits] = await Promise.all([
     Passenger.findById(id)
       .select("photoName photoMime passportCopyName passportCopyMime")
       .lean() as Promise<{
@@ -39,15 +80,48 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
       passportCopyMime?: string;
     } | null>,
     PassengerTask.find({ passengerId: id }).sort({ taskType: 1 }).lean(),
-    TravelInvoice.find({ passengerId: id, isVoided: false }).sort({ invoiceDate: -1 }).lean(),
+    TravelInvoice.find({ passengerId: id, isVoided: false })
+      .populate("agentId", "name agentCode")
+      .sort({ invoiceDate: -1 })
+      .lean(),
     VendorBill.find({ passengerId: id, isVoided: false })
       .populate("vendorId", "name category")
+      .populate("invoiceId", "invoiceNo")
       .sort({ billDate: -1 })
+      .lean(),
+    TravelPayment.find({ passengerId: id, isReversed: false })
+      .populate({
+        path: "invoiceId",
+        select: "invoiceNo purposeName clientType agentId",
+        populate: { path: "agentId", select: "name agentCode" },
+      })
+      .populate("payerAgentId", "name agentCode")
+      .sort({ paymentDate: -1, createdAt: -1 })
       .lean(),
     TravelAuditLog.find({ entityId: id }).sort({ createdAt: -1 }).limit(30).lean(),
   ]);
 
   const exp = passportExpiryStatus(new Date(pax.passportExpiryDate as string | Date));
+  const invoiceRows = invoices.map((inv) => ({
+    ...inv,
+    billedTo: billedToLabel(inv as { clientType?: string; agentId?: unknown }),
+  }));
+  const paymentRows = payments.map((pay) => ({
+    ...pay,
+    paidBy: paidByLabel(pay as { payerAgentId?: unknown; clientType?: string; agentId?: unknown; invoiceId?: unknown }),
+  }));
+  const billing = {
+    referralAgent: referralLabel(pax as { clientType?: string; agentId?: unknown }),
+    invoiceCount: invoiceRows.length,
+    receiptCount: paymentRows.length,
+    invoiced: roundMoney(invoiceRows.reduce((sum, inv) => sum + Number(inv.totalAmount || 0), 0)),
+    discount: roundMoney(invoiceRows.reduce((sum, inv) => sum + Number(inv.discount || 0), 0)),
+    received: roundMoney(paymentRows.reduce((sum, pay) => sum + Number(pay.amount || 0), 0)),
+    due: roundMoney(invoiceRows.reduce((sum, inv) => sum + Number(inv.outstandingAmount || 0), 0)),
+    vendorCost: roundMoney(vendorBills.reduce((sum, bill) => sum + Number(bill.totalCost || 0), 0)),
+    vendorPaid: roundMoney(vendorBills.reduce((sum, bill) => sum + Number(bill.paidAmount || 0), 0)),
+    vendorDue: roundMoney(vendorBills.reduce((sum, bill) => sum + Number(bill.outstandingAmount || 0), 0)),
+  };
 
   return NextResponse.json({
     data: {
@@ -59,8 +133,10 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
       photoName: docMeta?.photoName || "",
       passportCopyName: docMeta?.passportCopyName || "",
       tasks,
-      invoices,
+      invoices: invoiceRows,
       vendorBills,
+      payments: paymentRows,
+      billing,
       audits,
     },
   });

@@ -34,6 +34,7 @@ export type TicketModalTaskData = {
   pnrNumber: string;
   ticketNumber: string;
   flightDate: string;
+  ticketDeliveredAt: string;
   notes: string;
   ticketDocumentId: string | null;
   ticketDocumentMeta: TicketDocumentMeta | null;
@@ -79,6 +80,7 @@ function TicketProcessingModalInner({
   const [pnrNumber, setPnrNumber] = useState(initial.pnrNumber || "");
   const [ticketNumber, setTicketNumber] = useState(initial.ticketNumber || "");
   const [flightDate, setFlightDate] = useState(initial.flightDate || "");
+  const [ticketDeliveredAt, setTicketDeliveredAt] = useState(initial.ticketDeliveredAt || "");
   const [notes, setNotes] = useState(initial.notes || "");
 
   const persistedDocId = initial.ticketDocumentId || null;
@@ -401,6 +403,7 @@ function TicketProcessingModalInner({
         payload.pnrNumber = pnrNumber.trim();
         payload.ticketNumber = ticketNumber.trim();
         payload.flightDate = flightDate || null;
+        payload.ticketDeliveredAt = ticketDeliveredAt || null;
       }
 
       if (stagedDoc) {
@@ -558,6 +561,35 @@ function TicketProcessingModalInner({
                       onChange={(e) => setFlightDate(e.target.value)}
                     />
                   </div>
+                </div>
+                <div className="md:col-span-2">
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label htmlFor="ticket-delivered-at" className="block text-xs font-semibold text-[#475569]">
+                      Actual Delivery Date (separate from document upload)
+                    </label>
+                    {ticketDeliveredAt ? (
+                      <button
+                        type="button"
+                        onClick={() => setTicketDeliveredAt("")}
+                        className="text-[11px] font-semibold text-[#0284C7] hover:underline cursor-pointer"
+                      >
+                        Clear Delivery Date
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="relative flex items-center">
+                    <Calendar className="pointer-events-none absolute left-3 h-4 w-4 text-[#64748B]" />
+                    <input
+                      id="ticket-delivered-at"
+                      type="date"
+                      className="gp-input pl-9"
+                      value={ticketDeliveredAt}
+                      onChange={(e) => setTicketDeliveredAt(e.target.value)}
+                    />
+                  </div>
+                  <p className="mt-1 text-[0.68rem] text-[#64748B]">
+                    Uploading a ticket document does not change this delivery date. Status/document saves create no financial posting.
+                  </p>
                 </div>
               </div>
             </section>

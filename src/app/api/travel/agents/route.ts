@@ -4,7 +4,7 @@ import { validateAgentDocumentInput, type ValidatedAgentDocument } from "@/lib/t
 import { ensureTravelDefaults, nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
 import { roundMoney } from "@/lib/travel/money";
 import { requireTravelPermission } from "@/lib/travel/rbac";
-import { AgentDocument, AgentLedgerEntry, Passenger, TravelAgent } from "@/models/travel";
+import { AgentDocument, AgentLedgerEntry, Passenger, TravelAgent, TravelInvoice } from "@/models/travel";
 
 export async function GET(req: NextRequest) {
   const { error } = await requireTravelPermission("travel:agents.view");
@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
   const agents = await TravelAgent.find(filter).sort({ createdAt: -1 }).lean();
   const agentIds = agents.map((a) => a._id);
 
-  const [paxCounts, ledgerAgg, docAgg] = await Promise.all([
+  const [paxCounts, ledgerAgg, docAgg, invoiceAgg] = await Promise.all([
     agentIds.length
       ? Passenger.aggregate([
           { $match: { isDeleted: false, agentId: { $in: agentIds } } },
@@ -63,6 +63,12 @@ export async function GET(req: NextRequest) {
           },
         ])
       : [],
+    agentIds.length
+      ? TravelInvoice.aggregate([
+          { $match: { isVoided: false, clientType: "agent", agentId: { $in: agentIds } } },
+          { $group: { _id: "$agentId", outstanding: { $sum: "$outstandingAmount" } } },
+        ])
+      : [],
   ]);
 
   const paxMap = new Map<string, number>();
@@ -90,6 +96,9 @@ export async function GET(req: NextRequest) {
     });
   }
 
+  const receivableMap = new Map<string, number>();
+  for (const row of invoiceAgg) receivableMap.set(String(row._id), roundMoney(row.outstanding || 0));
+
   const data = agents.map((agent) => {
     const agg = ledgerMap.get(String(agent._id)) || { totalBill: 0, totalCollected: 0 };
     const opening = roundMoney(agent.openingBalance || 0);
@@ -106,8 +115,14 @@ export async function GET(req: NextRequest) {
       totalPassengers: paxMap.get(String(agent._id)) || 0,
       totalBilling,
       totalCollected: agg.totalCollected,
+      /** Open invoice balance billed to this agent (opening balance kept separate below). */
+      invoiceReceivable: receivableMap.get(String(agent._id)) || 0,
       outstandingBalance: net > 0 ? net : 0,
       advanceBalance: net < 0 ? Math.abs(net) : 0,
+      unallocatedAdvance: net < 0 ? Math.abs(net) : 0,
+      /** Commission subledger is not present yet; do not invent a payable value. */
+      commissionPayable: null,
+      openingBalanceClass: agent.openingBalanceType || (opening !== 0 ? (opening > 0 ? "legacy_agent_owes" : "legacy_advance_held") : "none"),
       documentSummary: docSummary,
     };
   });
@@ -203,6 +218,54 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  const rawOpening = Number(body.openingBalance ?? 0);
+  if (!Number.isFinite(rawOpening) || rawOpening < 0) {
+    return NextResponse.json(
+      { error: "invalid_opening_balance", message: "Opening balance must be a valid non-negative amount." },
+      { status: 400 },
+    );
+  }
+  const openingAmount = roundMoney(rawOpening);
+  let openingBalanceType: "agent_owes" | "advance_held" | undefined;
+  let openingBalanceDate: Date | undefined;
+  let openingBalanceRef = "";
+  let signedOpening = openingAmount;
+  if (openingAmount > 0) {
+    if (body.openingBalanceType !== "agent_owes" && body.openingBalanceType !== "advance_held") {
+      return NextResponse.json(
+        {
+          error: "opening_balance_type_required",
+          message: "Choose whether the opening balance is Agent Owes Us or Agent Advance Held.",
+        },
+        { status: 400 },
+      );
+    }
+    openingBalanceType = body.openingBalanceType;
+    if (!String(body.openingBalanceDate || "").trim()) {
+      return NextResponse.json(
+        { error: "opening_balance_date_required", message: "An effective date is required for a new opening balance." },
+        { status: 400 },
+      );
+    }
+    const opened = new Date(body.openingBalanceDate);
+    if (Number.isNaN(opened.getTime())) {
+      return NextResponse.json(
+        { error: "invalid_opening_balance_date", message: "Enter a valid effective date for the opening balance." },
+        { status: 400 },
+      );
+    }
+    openingBalanceDate = opened;
+    openingBalanceRef = String(body.openingBalanceRef || "").trim().slice(0, 120);
+    if (!openingBalanceRef) {
+      return NextResponse.json(
+        { error: "opening_balance_reference_required", message: "A reference is required for a new opening balance." },
+        { status: 400 },
+      );
+    }
+    // Existing agent ledger math treats positive opening as owing and negative as an advance.
+    signedOpening = openingBalanceType === "agent_owes" ? openingAmount : -openingAmount;
+  }
+
   const agentType = body.agentType === "foreign" ? "foreign" : "local";
   const agentCode = await nextTravelCode("travel_agent_code", "AGT");
 
@@ -217,7 +280,10 @@ export async function POST(req: NextRequest) {
     email: String(body.email || "").trim(),
     contactPerson: String(body.contactPerson || "").trim(),
     status: body.status === "inactive" ? "inactive" : "active",
-    openingBalance: roundMoney(body.openingBalance || 0),
+    openingBalance: signedOpening,
+    openingBalanceType: openingBalanceType || undefined,
+    openingBalanceDate: openingBalanceDate || null,
+    openingBalanceRef,
     notes: String(body.notes || "").trim(),
     createdBy: session.id,
     updatedBy: session.id,

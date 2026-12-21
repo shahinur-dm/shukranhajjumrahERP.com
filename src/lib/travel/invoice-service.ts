@@ -43,6 +43,7 @@ export type CreateInvoiceInput = {
     transactionRef?: string;
     paymentDate?: string;
     note?: string;
+    payerAgentId?: string;
   };
   vendorCostEntry?: {
     vendorId: string;
@@ -62,6 +63,19 @@ export function sanitizeServiceDetails(purposeCode: string, raw: Record<string, 
     delete details.visaCountry;
   }
   return details;
+}
+
+/**
+ * A payment can record an independent paying agent separately from the invoice's
+ * billed agent. This only stores the payer; it never creates an agent receivable.
+ */
+async function resolvePayerAgentId(raw: unknown): Promise<string | undefined> {
+  const value = String(raw || "").trim();
+  if (!value) return undefined;
+  if (!mongoose.isValidObjectId(value)) throw new Error("payer_agent_not_found");
+  const agent = await TravelAgent.findOne({ _id: value, isDeleted: false }).select("_id").lean();
+  if (!agent) throw new Error("payer_agent_not_found");
+  return String(agent._id);
 }
 
 export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
@@ -111,6 +125,7 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
   if (initialPaid > calc.totalAmount) {
     throw new Error("payment_exceeds_total");
   }
+  const initialPayerAgentId = await resolvePayerAgentId(input.initialPayment?.payerAgentId);
 
   if (input.vendorCostEntry && roundMoney(input.vendorCostEntry.totalCost) > 0) {
     const vendor = await TravelVendor.findOne({
@@ -197,6 +212,7 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
             passengerId: passenger._id,
             clientType,
             agentId: resolvedAgentId || undefined,
+            payerAgentId: initialPayerAgentId,
             amount: calc.paidAmount,
             method: payMethod,
             bankAccountId: walletSnap?.bankAccountId,
@@ -308,6 +324,7 @@ export async function recordTravelPaymentAtomic(input: {
   transactionRef?: string;
   paymentDate?: string;
   note?: string;
+  payerAgentId?: string;
   idempotencyKey?: string;
   actorId: string;
   actorName: string;
@@ -319,6 +336,7 @@ export async function recordTravelPaymentAtomic(input: {
 
   const amount = roundMoney(input.amount);
   if (amount <= 0) throw new Error("invalid_amount");
+  const payerAgentId = await resolvePayerAgentId(input.payerAgentId);
 
   try {
     return await runInTransaction(async (session?: ClientSession) => {
@@ -381,6 +399,7 @@ export async function recordTravelPaymentAtomic(input: {
             passengerId: invoice.passengerId,
             clientType: invoice.clientType,
             agentId: invoice.agentId || undefined,
+            payerAgentId,
             amount,
             method: input.method,
             bankAccountId: walletSnap?.bankAccountId,
@@ -524,6 +543,7 @@ export async function recordTravelPaymentOperationAtomic(input: {
   discount?: DiscountInput | null;
   paymentDate?: string;
   note?: string;
+  payerAgentId?: string;
   idempotencyKey?: string;
   actorId: string;
   actorName: string;
@@ -556,6 +576,7 @@ export async function recordTravelPaymentOperationAtomic(input: {
   }
   if (paymentsTotal <= 0 && !discountReq) throw new Error("invalid_amount");
 
+  const payerAgentId = await resolvePayerAgentId(input.payerAgentId);
   const payDate = input.paymentDate ? new Date(input.paymentDate) : new Date();
 
   try {
@@ -688,6 +709,7 @@ export async function recordTravelPaymentOperationAtomic(input: {
               passengerId: invoice.passengerId,
               clientType: invoice.clientType,
               agentId: invoice.agentId || undefined,
+              payerAgentId,
               amount: paymentsTotal,
               method: single ? allocations[0].method : "split",
               operationId,
