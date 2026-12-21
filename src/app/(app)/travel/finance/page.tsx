@@ -108,6 +108,11 @@ export default function TravelFinancePage() {
   }>>([]);
   const [refKey, setRefKey] = useState("");
 
+  const [vndCreditOpen, setVndCreditOpen] = useState(false);
+  const [vndCreditBusy, setVndCreditBusy] = useState(false);
+  const [vndCreditForm, setVndCreditForm] = useState({ vendorBillId: "", amount: "", issueDate: new Date().toISOString().slice(0, 10), reason: "" });
+  const [vndCreditKey, setVndCreditKey] = useState("");
+
   const load = useCallback(async () => {
     const [sumRes, billRes, expRes, rfdRes, vndRes, paxRes] = await Promise.all([
       fetch(`/api/travel/finance/summary?mode=${mode}&date=${refDate}`),
@@ -253,6 +258,34 @@ export default function TravelFinancePage() {
     }
   }
 
+  async function createVendorCredit(e: FormEvent) {
+    e.preventDefault();
+    setVndCreditBusy(true);
+    try {
+      const res = await fetch("/api/travel/credit-notes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          creditType: "vendor",
+          vendorBillId: vndCreditForm.vendorBillId,
+          amount: Number(vndCreditForm.amount),
+          issueDate: vndCreditForm.issueDate,
+          reason: vndCreditForm.reason,
+          idempotencyKey: vndCreditKey,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || json.error || "Failed");
+      setVndCreditOpen(false);
+      setBanner({ tone: "success", message: "Vendor credit note recorded; vendor bill cost and payable reduced." });
+      await load();
+    } catch (err) {
+      setBanner({ tone: "error", message: err instanceof Error ? err.message : "Error" });
+    } finally {
+      setVndCreditBusy(false);
+    }
+  }
+
   return (
     <div className="gp-desk">
       <TravelPrintLetterhead
@@ -292,6 +325,13 @@ export default function TravelFinancePage() {
                 setRefModal(true);
               }}>
                 <Plus className="h-4 w-4" /> Record Refund
+              </button>
+              <button type="button" className="gp-btn gp-btn-ghost" onClick={() => {
+                setVndCreditKey(newIdempotencyKey("vcn"));
+                setVndCreditForm({ vendorBillId: "", amount: "", issueDate: new Date().toISOString().slice(0, 10), reason: "" });
+                setVndCreditOpen(true);
+              }}>
+                <Plus className="h-4 w-4" /> Vendor Credit
               </button>
               <button type="button" className="gp-btn gp-btn-primary" onClick={() => setBillModal(true)}>
                 <Plus className="h-4 w-4" /> Add Vendor Bill
@@ -670,11 +710,42 @@ export default function TravelFinancePage() {
             direction={refForm.refundType === "vendor_refund" ? "in" : "out"}
           />
           <p className="text-[0.68rem] text-[#64748B]">
-            Customer refund reduces the invoice paid amount and reopens its due (Dr AR / Cr Cash-Bank). Vendor refund reduces the paid amount on the selected vendor bill (Dr Cash-Bank / Cr AP). No cost or revenue is posted twice. Credit notes that reduce invoice value are a separate pending workflow.
+            Customer refund reduces the invoice paid amount and reopens its due (Dr AR / Cr Cash-Bank). Vendor refund reduces the paid amount on the selected vendor bill (Dr Cash-Bank / Cr AP). No cost or revenue is posted twice. Credit notes that reduce invoice or vendor-bill value are recorded separately through the approved credit-note workflow.
           </p>
           <div className="flex justify-end gap-2">
             <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setRefModal(false)}>Cancel</button>
             <button type="submit" disabled={busy} className="gp-btn gp-btn-primary">{busy ? "Saving..." : "Record Refund"}</button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={vndCreditOpen} title="Record Vendor Credit Note" onClose={() => { if (!vndCreditBusy) setVndCreditOpen(false); }} wide>
+        <form onSubmit={createVendorCredit} className="space-y-3">
+          <p className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-xs text-[#475569]">
+            A vendor credit reduces the selected bill&apos;s cost and payable (Dr AP / Cr Direct Cost) without a cash movement. For a fully paid bill, record a vendor payment refund first to reopen the payable, then issue the credit note.
+          </p>
+          <Field label="Vendor Bill *">
+            <select required className="gp-input" value={vndCreditForm.vendorBillId} onChange={(e) => setVndCreditForm({ ...vndCreditForm, vendorBillId: e.target.value })}>
+              <option value="">-- Select bill with outstanding --</option>
+              {bills.filter((b) => Number(b.outstandingAmount || 0) > 0).map((b) => (
+                <option key={b._id} value={b._id}>
+                  {b.billNo} — {b.vendorId?.name || "Vendor"} — outstanding {moneyTk(b.outstandingAmount)}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Credit Amount (BDT) *">
+              <input type="number" required min="0.01" step="0.01" className="gp-input" value={vndCreditForm.amount} onChange={(e) => setVndCreditForm({ ...vndCreditForm, amount: e.target.value })} />
+            </Field>
+            <Field label="Issue Date">
+              <input type="date" className="gp-input" value={vndCreditForm.issueDate} onChange={(e) => setVndCreditForm({ ...vndCreditForm, issueDate: e.target.value })} />
+            </Field>
+          </div>
+          <Field label="Reason *"><input required className="gp-input" value={vndCreditForm.reason} onChange={(e) => setVndCreditForm({ ...vndCreditForm, reason: e.target.value })} /></Field>
+          <div className="flex justify-end gap-2">
+            <button type="button" className="gp-btn gp-btn-ghost" disabled={vndCreditBusy} onClick={() => setVndCreditOpen(false)}>Cancel</button>
+            <button type="submit" disabled={vndCreditBusy} className="gp-btn gp-btn-primary">{vndCreditBusy ? "Saving..." : "Issue Vendor Credit"}</button>
           </div>
         </form>
       </Modal>

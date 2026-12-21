@@ -10,6 +10,7 @@ import { accessAllows, resolveUserAccess } from "@/lib/access/server";
 import { JournalEntry } from "@/models";
 import {
   AgentLedgerEntry,
+  TravelCreditNote,
   TravelInvoice,
   TravelPayment,
   TravelReceipt,
@@ -32,13 +33,16 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     .lean();
   if (!invoice) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const [payments, vendorBills, agentReceipts] = await Promise.all([
+  const [payments, vendorBills, agentReceipts, creditNotes] = await Promise.all([
     TravelPayment.find({ invoiceId: id, isReversed: false }).sort({ paymentDate: -1 }).lean(),
     VendorBill.find({ invoiceId: id, isVoided: false })
       .populate("vendorId", "name category")
       .lean(),
     TravelReceipt.find({ status: "posted", "allocations.invoiceId": id })
       .populate("agentId", "name agentCode")
+      .lean(),
+    TravelCreditNote.find({ invoiceId: id, creditType: "customer" })
+      .sort({ issueDate: -1, createdAt: -1 })
       .lean(),
   ]);
 
@@ -73,7 +77,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
   );
 
   return NextResponse.json({
-    data: { ...invoice, isOverdue, payments, vendorBills, agentReceipts, agentReceiptAllocations },
+    data: { ...invoice, isOverdue, payments, vendorBills, agentReceipts, agentReceiptAllocations, creditNotes },
   });
 }
 
@@ -193,6 +197,17 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
   if (invoice.paidAmount > 0) {
     return NextResponse.json(
       { error: "has_payments", message: "Cannot void invoice with recorded payments. Record a refund instead." },
+      { status: 409 },
+    );
+  }
+  const activeCreditNotes = await TravelCreditNote.exists({
+    invoiceId: id,
+    creditType: "customer",
+    approvalStatus: "approved",
+  });
+  if (activeCreditNotes) {
+    return NextResponse.json(
+      { error: "credit_notes_exist", message: "Reverse the approved credit notes before voiding this invoice." },
       { status: 409 },
     );
   }

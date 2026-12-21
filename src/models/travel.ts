@@ -723,6 +723,32 @@ const TravelGroupCostSchema = new Schema(
 );
 TravelGroupCostSchema.index({ vendorBillId: 1 }, { unique: true });
 
+const TravelCreditNoteSchema = new Schema(
+  {
+    creditNoteNo: { type: String, required: true, unique: true },
+    creditType: { type: String, enum: ["customer", "vendor"], required: true, default: "customer", index: true },
+    invoiceId: { type: Schema.Types.ObjectId, ref: "TravelInvoice", index: true },
+    vendorBillId: { type: Schema.Types.ObjectId, ref: "VendorBill", index: true },
+    passengerId: { type: Schema.Types.ObjectId, ref: "Passenger", index: true },
+    agentId: { type: Schema.Types.ObjectId, ref: "TravelAgent", index: true },
+    vendorId: { type: Schema.Types.ObjectId, ref: "TravelVendor", index: true },
+    amount: { type: Number, required: true, min: 0.01 },
+    reason: { type: String, default: "" },
+    issueDate: { type: Date, default: Date.now, index: true },
+    approvalStatus: { type: String, enum: ["approved", "reversed"], default: "approved", index: true },
+    approvedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    approvedAt: { type: Date },
+    reversedAt: { type: Date, default: null },
+    reversedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    reversalReason: { type: String, default: "" },
+    idempotencyKey: { type: String, unique: true, sparse: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true, collection: "travel_credit_notes" },
+);
+TravelCreditNoteSchema.index({ invoiceId: 1, approvalStatus: 1 });
+TravelCreditNoteSchema.index({ vendorBillId: 1, approvalStatus: 1 });
+
 const TravelAuditLogSchema = new Schema(
   {
     module: { type: String, required: true, index: true },
@@ -1039,6 +1065,7 @@ export const AgentLedgerEntry = models.AgentLedgerEntry || model("AgentLedgerEnt
 export const VendorBill = models.VendorBill || model("VendorBill", VendorBillSchema);
 export const VendorPayment = models.VendorPayment || model("VendorPayment", VendorPaymentSchema);
 export const TravelGroupCost = models.TravelGroupCost || model("TravelGroupCost", TravelGroupCostSchema);
+export const TravelCreditNote = models.TravelCreditNote || model("TravelCreditNote", TravelCreditNoteSchema);
 export const TravelExpense = models.TravelExpense || model("TravelExpense", TravelExpenseSchema);
 export const TravelRefund = models.TravelRefund || model("TravelRefund", TravelRefundSchema);
 export const TravelAuditLog = models.TravelAuditLog || model("TravelAuditLog", TravelAuditLogSchema);
