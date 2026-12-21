@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectDB, runInTransaction } from "@/lib/db";
 import { ensureTravelDefaults, recordTravelAudit } from "@/lib/travel/defaults";
 import { getTravelAccountingConfig, reverseTravelJournal } from "@/lib/travel/accounting";
+import { reverseCommissionAccrualsForInvoice } from "@/lib/travel/commission-service";
 import { calcBillStatus, calcInvoiceAmounts, roundMoney } from "@/lib/travel/money";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { JournalEntry } from "@/models";
@@ -56,6 +57,15 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         inv.outstandingAmount = next.outstandingAmount;
         inv.paymentStatus = next.paymentStatus;
         await inv.save(txSession ? { session: txSession } : undefined);
+        if (next.outstandingAmount > 0.005) {
+          await reverseCommissionAccrualsForInvoice({
+            invoiceId: String(inv._id),
+            reason: `Credit note ${creditNote.creditNoteNo} reversal made the invoice unsettled`,
+            actorId: session.id,
+            actorName: session.name,
+            session: txSession,
+          });
+        }
         invoice = { _id: inv._id, invoiceNo: inv.invoiceNo, ...next };
 
         await AgentLedgerEntry.create(

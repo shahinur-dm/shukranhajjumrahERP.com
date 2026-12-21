@@ -8,6 +8,7 @@ import {
   resolvePaymentAccount,
 } from "@/lib/travel/payment-accounts";
 import { getTravelAccountingConfig, postTravelJournal } from "@/lib/travel/accounting";
+import { reverseCommissionAccrualsForInvoice } from "@/lib/travel/commission-service";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import {
   AgentLedgerEntry,
@@ -94,6 +95,13 @@ export async function POST(req: NextRequest) {
         invoice.outstandingAmount = nextCalc.outstandingAmount;
         invoice.paymentStatus = nextCalc.paymentStatus;
         await invoice.save(txSession ? { session: txSession } : undefined);
+        await reverseCommissionAccrualsForInvoice({
+          invoiceId: String(invoice._id),
+          reason: `Customer refund ${String(body.reason || "payment refund")} made the invoice unsettled`,
+          actorId: session.id,
+          actorName: session.name,
+          session: txSession,
+        });
         invoiceNo = String(invoice.invoiceNo || "");
         await AgentLedgerEntry.create(
           [

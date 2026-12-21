@@ -1006,6 +1006,8 @@ const TravelCommissionSchema = new Schema(
     rejectedAt: { type: Date, default: null },
     rejectionReason: { type: String, default: "" },
     accrualPostedAt: { type: Date, default: null },
+    /** Incremented when an accrual is reversed so a later eligibility event can post a fresh accrual. */
+    accrualVersion: { type: Number, default: 0 },
     paidAmount: { type: Number, default: 0, min: 0 },
     outstandingAmount: { type: Number, default: 0, min: 0 },
     idempotencyKey: { type: String, unique: true, sparse: true },

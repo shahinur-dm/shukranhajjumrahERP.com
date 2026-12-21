@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectDB, runInTransaction } from "@/lib/db";
 import { ensureTravelDefaults, recordTravelAudit } from "@/lib/travel/defaults";
 import { getTravelAccountingConfig, reverseTravelJournal } from "@/lib/travel/accounting";
+import { reverseCommissionAccrualsForInvoice, syncCommissionsForInvoice } from "@/lib/travel/commission-service";
 import { calcBillStatus, calcInvoiceAmounts, roundMoney } from "@/lib/travel/money";
 import { postAccountMovement, resolvePaymentAccount } from "@/lib/travel/payment-accounts";
 import { requireTravelPermission } from "@/lib/travel/rbac";
@@ -30,6 +31,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
   }
 
   try {
+    let commissionSyncInvoiceId: string | null = null;
     const result = await runInTransaction(async (txSession) => {
       const refund = await TravelRefund.findById(id).session(txSession || null);
       if (!refund) throw new Error("refund_not_found");
@@ -54,6 +56,17 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         inv.outstandingAmount = next.outstandingAmount;
         inv.paymentStatus = next.paymentStatus;
         await inv.save(txSession ? { session: txSession } : undefined);
+        if (next.outstandingAmount > 0.005) {
+          await reverseCommissionAccrualsForInvoice({
+            invoiceId: String(inv._id),
+            reason: `Refund ${refund.refundNo} reversal left the invoice unsettled`,
+            actorId: session.id,
+            actorName: session.name,
+            session: txSession,
+          });
+        } else {
+          commissionSyncInvoiceId = String(inv._id);
+        }
         invoice = { _id: inv._id, invoiceNo: inv.invoiceNo, ...next };
         referenceNo = String(inv.invoiceNo || "");
         await AgentLedgerEntry.updateMany(
@@ -131,6 +144,13 @@ export async function POST(req: NextRequest, ctx: Ctx) {
 
       return { refund: refund.toObject(), invoice, vendorBill };
     });
+    if (commissionSyncInvoiceId) {
+      try {
+        await syncCommissionsForInvoice(commissionSyncInvoiceId);
+      } catch (syncErr) {
+        console.error("refund reversal commission sync failed", syncErr);
+      }
+    }
     return NextResponse.json({ data: result });
   } catch (err: unknown) {
     return NextResponse.json({ error: err instanceof Error ? err.message : "failed" }, { status: 400 });

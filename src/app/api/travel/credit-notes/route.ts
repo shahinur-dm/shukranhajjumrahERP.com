@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectDB, runInTransaction } from "@/lib/db";
 import { ensureTravelDefaults, nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
 import { getTravelAccountingConfig, postTravelJournal } from "@/lib/travel/accounting";
+import { reverseCommissionAccrualsForInvoice, syncCommissionsForInvoice } from "@/lib/travel/commission-service";
 import { calcBillStatus, calcInvoiceAmounts, roundMoney } from "@/lib/travel/money";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { AgentLedgerEntry, TravelCreditNote, TravelGroupCost, TravelInvoice, VendorBill } from "@/models/travel";
@@ -92,6 +93,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    let commissionSyncInvoiceId: string | null = null;
     const result = await runInTransaction(async (txSession) => {
       const noteNo = await nextTravelCode("travel_credit_note_no", "SHU-CN", txSession);
       const issueDate = body.issueDate ? new Date(body.issueDate) : new Date();
@@ -119,6 +121,17 @@ export async function POST(req: NextRequest) {
         invoice.outstandingAmount = nextInvoice.outstandingAmount;
         invoice.paymentStatus = nextInvoice.paymentStatus;
         await invoice.save(txSession ? { session: txSession } : undefined);
+        if (nextInvoice.outstandingAmount > 0.005) {
+          await reverseCommissionAccrualsForInvoice({
+            invoiceId: String(invoice._id),
+            reason: `Customer credit note ${noteNo} made the invoice unsettled`,
+            actorId: session.id,
+            actorName: session.name,
+            session: txSession,
+          });
+        } else {
+          commissionSyncInvoiceId = String(invoice._id);
+        }
       } else {
         vendorBill = await VendorBill.findOne({ _id: String(body.vendorBillId), isVoided: false })
           .session(txSession || null) as unknown as CreditBillDoc;
@@ -255,6 +268,13 @@ export async function POST(req: NextRequest) {
         vendorBill: vendorBill && nextBill ? { _id: vendorBill._id, billNo: vendorBill.billNo, ...nextBill } : null,
       };
     });
+    if (commissionSyncInvoiceId) {
+      try {
+        await syncCommissionsForInvoice(commissionSyncInvoiceId);
+      } catch (syncErr) {
+        console.error("credit note commission sync failed", syncErr);
+      }
+    }
     return NextResponse.json({ data: result }, { status: 201 });
   } catch (err: unknown) {
     if (body.idempotencyKey && (err as { code?: number })?.code === 11000) {

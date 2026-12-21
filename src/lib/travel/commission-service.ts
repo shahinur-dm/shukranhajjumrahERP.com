@@ -4,7 +4,7 @@ import { roundMoney } from "@/lib/travel/money";
 import { postAccountMovement, paymentAccountSnapshot, resolvePaymentAccount } from "@/lib/travel/payment-accounts";
 import { getTravelAccountingConfig, getJournalBySource, postTravelJournal, reverseTravelJournal } from "@/lib/travel/accounting";
 import { getInvoiceEligibility } from "@/lib/travel/profit-eligibility";
-import { Account } from "@/models";
+import { Account, JournalEntry } from "@/models";
 import {
   TravelAgent,
   TravelCommission,
@@ -184,9 +184,13 @@ export async function syncCommissionsForInvoice(invoiceId: string) {
   }).lean();
   const posted: Array<{ commissionId: string; commissionNo: string; amount: number }> = [];
   for (const c of pending) {
+    const accrualVersion = Number((c as { accrualVersion?: number }).accrualVersion || 0);
+    const postingKey = accrualVersion > 0
+      ? `commission:${String(c._id)}:accrual:v${accrualVersion}`
+      : `commission:${String(c._id)}:accrual`;
     await runInTransaction(async (session) => {
       await postTravelJournal({
-        postingKey: `commission:${String(c._id)}:accrual`,
+        postingKey,
         action: "accrual",
         sourceType: "TravelCommission",
         sourceId: String(c._id),
@@ -213,7 +217,13 @@ export async function syncCommissionsForInvoice(invoiceId: string) {
       });
       const updated = await TravelCommission.findOneAndUpdate(
         { _id: c._id, approvalStatus: "approved", status: "pending" },
-        { $set: { status: "payable", accrualPostedAt: new Date() } },
+        {
+          $set: {
+            status: "payable",
+            accrualPostedAt: new Date(),
+            outstandingAmount: roundMoney(Number(c.amount || 0) - Number(c.paidAmount || 0)),
+          },
+        },
         { new: true, session },
       );
       if (updated) {
@@ -233,6 +243,69 @@ export async function syncCommissionsForInvoice(invoiceId: string) {
     });
   }
   return posted;
+}
+
+/**
+ * Called inside a customer refund/credit-note transaction when the invoice becomes
+ * (or remains) unpaid. Reverses unpaid approved commission accruals and returns them to
+ * pending; a later settlement can accrue a fresh version. Paid/partially paid
+ * commissions block the adjustment because cash payouts must be reversed first.
+ */
+export async function reverseCommissionAccrualsForInvoice(input: {
+  invoiceId: string;
+  reason: string;
+  actorId?: string;
+  actorName?: string;
+  session?: import("mongoose").ClientSession;
+}) {
+  const commissions = await TravelCommission.find({
+    invoiceId: input.invoiceId,
+    approvalStatus: "approved",
+    status: { $in: ["payable", "partially_paid", "paid"] },
+  }).session(input.session || null);
+  const paidCommissions = commissions.filter((c) => c.status !== "payable" || Number(c.paidAmount || 0) > 0);
+  if (paidCommissions.length) throw new Error("commission_reversal_payout_pending");
+  const reversed: Array<{ commissionId: string; commissionNo: string; amount: number }> = [];
+  for (const c of commissions) {
+    const version = Number((c as { accrualVersion?: number }).accrualVersion || 0);
+    const postingKey = version > 0
+      ? `commission:${String(c._id)}:accrual:v${version}`
+      : `commission:${String(c._id)}:accrual`;
+    const journal = await JournalEntry.findOne({ postingKey }).session(input.session || null).lean();
+    if (!journal) throw new Error("commission_accrual_journal_missing");
+    await reverseTravelJournal({
+      journal: journal as Record<string, unknown>,
+      reason: `Commission ${c.commissionNo} reversal: ${input.reason}`,
+      actorId: input.actorId,
+      actorName: input.actorName,
+      session: input.session,
+      optional: false,
+    });
+    await TravelCommission.updateOne(
+      { _id: c._id, status: "payable" },
+      { $set: { status: "pending", accrualPostedAt: null, outstandingAmount: 0, accrualVersion: version + 1 } },
+      input.session ? { session: input.session } : undefined,
+    );
+    await recordTravelAudit({
+      module: "commissions",
+      entityType: "TravelCommission",
+      entityId: String(c._id),
+      action: "reverse_when_ineligible",
+      summary: `Commission ${c.commissionNo} accrual reversed (${c.amount} BDT): ${input.reason}`,
+      meta: {
+        commissionNo: c.commissionNo,
+        invoiceId: input.invoiceId,
+        amount: c.amount,
+        priorAccrualVersion: version,
+        newAccrualVersion: version + 1,
+      },
+      actorId: input.actorId,
+      actorName: input.actorName || "Commission eligibility sync",
+      session: input.session,
+    });
+    reversed.push({ commissionId: String(c._id), commissionNo: c.commissionNo, amount: c.amount });
+  }
+  return reversed;
 }
 
 export async function createCommissionPayout(input: {
