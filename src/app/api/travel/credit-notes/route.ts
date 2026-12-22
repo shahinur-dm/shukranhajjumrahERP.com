@@ -5,6 +5,15 @@ import { getTravelAccountingConfig, postTravelJournal } from "@/lib/travel/accou
 import { reverseCommissionAccrualsForInvoice, syncCommissionsForInvoice } from "@/lib/travel/commission-service";
 import { calcBillStatus, calcInvoiceAmounts, roundMoney } from "@/lib/travel/money";
 import { requireTravelPermission } from "@/lib/travel/rbac";
+import {
+  applyGroupCreditAllocations,
+  applyShareCreditAllocations,
+  parentFromShares,
+  resolveGroupCreditAllocations,
+  resolveShareCreditAllocations,
+  type CreditShare,
+  type GroupCreditAllocation,
+} from "@/lib/travel/credit-note-allocations";
 import { AgentLedgerEntry, TravelCreditNote, TravelGroupCost, TravelInvoice, VendorBill } from "@/models/travel";
 
 export async function GET(req: NextRequest) {
@@ -50,6 +59,9 @@ type CreditInvoiceDoc = DocumentLike & {
   clientType: "agent" | "direct" | "walk_in";
   isVoided?: boolean;
   passengerShares?: unknown[];
+  revenueRecognitionMode?: "invoice_issue" | "completion";
+  deferredRevenueAmount?: number;
+  revenueRecognizedAt?: Date | string | null;
 };
 
 type CreditBillDoc = DocumentLike & {
@@ -63,10 +75,17 @@ type CreditBillDoc = DocumentLike & {
   isVoided?: boolean;
 };
 
+type GroupCostDoc = DocumentLike & {
+  groupId: unknown;
+  totalCost: number;
+  allocations: GroupCreditAllocation[];
+};
+
 /**
  * Approved credit note:
- *  - customer: reduces the invoice's net service value (discount) and receivable; Dr Discount / Cr AR.
- *  - vendor: reduces the vendor bill cost and payable; Dr AP / Cr Direct Cost.
+ *  - customer: reduces service value/receivable. If revenue is still deferred under completion mode,
+ *    the credit reduces deferred revenue; otherwise it is presented as a sales discount.
+ *  - vendor: reduces the vendor bill cost/payable and, for shared group costs, the per-passenger group allocations.
  * No cash/bank movement is created. Use the refund workflow when cash is actually returned.
  */
 export async function POST(req: NextRequest) {
@@ -103,29 +122,68 @@ export async function POST(req: NextRequest) {
       let vendorBill: CreditBillDoc | null = null;
       let nextInvoice: ReturnType<typeof calcInvoiceAmounts> | null = null;
       let nextBill: ReturnType<typeof calcBillStatus> | null = null;
+      let isShared = false;
+      let allocationMethod: string = "single";
+      let passengerAllocations: Array<Record<string, unknown>> = [];
+      let vendorAllocations: Array<Record<string, unknown>> = [];
+      let groupId: unknown = null;
+      let revenueTreatment: "discount" | "deferred_revenue" = "discount";
+      let deferredRevenueReduction = 0;
 
       if (creditType === "customer") {
         invoice = await TravelInvoice.findOne({ _id: String(body.invoiceId), isVoided: false })
           .session(txSession || null) as unknown as CreditInvoiceDoc;
         if (!invoice) throw new Error("invoice_not_found");
-        if (Array.isArray(invoice.passengerShares) && invoice.passengerShares.length > 0) {
-          throw new Error("shared_invoice_credit_note_not_supported");
-        }
-        if (amount > roundMoney(invoice.outstandingAmount) + 0.005) throw new Error("credit_note_exceeds_outstanding");
+        isShared = Array.isArray(invoice.passengerShares) && invoice.passengerShares.length > 0;
         const serviceValue = roundMoney(Number(invoice.subtotal || 0) - Number(invoice.discount || 0));
-        if (amount > serviceValue + 0.005) throw new Error("credit_note_exceeds_service_value");
-        nextInvoice = calcInvoiceAmounts({
-          subtotal: Number(invoice.subtotal || 0),
-          discount: roundMoney(Number(invoice.discount || 0) + amount),
-          tax: Number(invoice.tax || 0),
-          paidAmount: Number(invoice.paidAmount || 0),
-        });
-        invoice.discount = nextInvoice.discount;
-        invoice.totalAmount = nextInvoice.totalAmount;
-        invoice.outstandingAmount = nextInvoice.outstandingAmount;
-        invoice.paymentStatus = nextInvoice.paymentStatus;
+        if (!isShared && amount > serviceValue + 0.005) throw new Error("credit_note_exceeds_service_value");
+        revenueTreatment = invoice.revenueRecognitionMode === "completion" && !invoice.revenueRecognizedAt && Number(invoice.deferredRevenueAmount || 0) > 0
+          ? "deferred_revenue"
+          : "discount";
+
+        if (isShared) {
+          const shares = (invoice.passengerShares || []).map((share) => {
+            const raw = share as { toObject?: () => Record<string, unknown> };
+            return raw && typeof raw.toObject === "function" ? raw.toObject() : { ...(share as Record<string, unknown>) };
+          }) as unknown as CreditShare[];
+          const shareServiceValue = roundMoney(shares.reduce((sum, share) => sum + Number(share.subtotal || 0) - Number(share.discount || 0), 0));
+          if (amount > shareServiceValue + 0.005) throw new Error("credit_note_exceeds_service_value");
+          const requestedMethod = body.allocationMethod === "manual" || body.allocationMethod === "proportional" || body.allocationMethod === "original_share"
+            ? body.allocationMethod
+            : (Array.isArray(body.passengerAllocations) && body.passengerAllocations.length ? "manual" : "proportional");
+          const resolved = resolveShareCreditAllocations(shares, amount, requestedMethod, body.passengerAllocations);
+          allocationMethod = resolved.method;
+          passengerAllocations = resolved.allocations as unknown as Array<Record<string, unknown>>;
+          applyShareCreditAllocations(shares, resolved.allocations);
+          const parent = parentFromShares(shares);
+          invoice.subtotal = parent.subtotal;
+          invoice.discount = parent.discount;
+          invoice.tax = parent.tax;
+          invoice.totalAmount = parent.totalAmount;
+          invoice.paidAmount = parent.paidAmount;
+          invoice.outstandingAmount = parent.outstandingAmount;
+          invoice.paymentStatus = parent.paymentStatus;
+          invoice.passengerShares = shares as never;
+          nextInvoice = parent as unknown as ReturnType<typeof calcInvoiceAmounts>;
+        } else {
+          if (amount > roundMoney(invoice.outstandingAmount) + 0.005) throw new Error("credit_note_exceeds_outstanding");
+          nextInvoice = calcInvoiceAmounts({
+            subtotal: Number(invoice.subtotal || 0),
+            discount: roundMoney(Number(invoice.discount || 0) + amount),
+            tax: Number(invoice.tax || 0),
+            paidAmount: Number(invoice.paidAmount || 0),
+          });
+          invoice.discount = nextInvoice.discount;
+          invoice.totalAmount = nextInvoice.totalAmount;
+          invoice.outstandingAmount = nextInvoice.outstandingAmount;
+          invoice.paymentStatus = nextInvoice.paymentStatus;
+        }
+        if (revenueTreatment === "deferred_revenue") {
+          deferredRevenueReduction = Math.min(amount, Number(invoice.deferredRevenueAmount || 0));
+          invoice.deferredRevenueAmount = roundMoney(Math.max(0, Number(invoice.deferredRevenueAmount || 0) - deferredRevenueReduction));
+        }
         await invoice.save(txSession ? { session: txSession } : undefined);
-        if (nextInvoice.outstandingAmount > 0.005) {
+        if (nextInvoice && nextInvoice.outstandingAmount > 0.005) {
           await reverseCommissionAccrualsForInvoice({
             invoiceId: String(invoice._id),
             reason: `Customer credit note ${noteNo} made the invoice unsettled`,
@@ -141,8 +199,20 @@ export async function POST(req: NextRequest) {
           .session(txSession || null) as unknown as CreditBillDoc;
         if (!vendorBill) throw new Error("bill_not_found");
         if (amount > roundMoney(vendorBill.outstandingAmount) + 0.005) throw new Error("credit_note_exceeds_outstanding");
-        const sharedSource = await TravelGroupCost.exists({ vendorBillId: vendorBill._id });
-        if (sharedSource) throw new Error("vendor_credit_shared_group_pending");
+        const groupCost = await TravelGroupCost.findOne({ vendorBillId: vendorBill._id }).session(txSession || null) as unknown as GroupCostDoc | null;
+        if (groupCost) {
+          const requestedMethod = body.allocationMethod === "manual" || body.allocationMethod === "proportional" || body.allocationMethod === "equal" || body.allocationMethod === "original_share"
+            ? body.allocationMethod
+            : (Array.isArray(body.vendorAllocations) && body.vendorAllocations.length ? "manual" : "proportional");
+          const resolved = resolveGroupCreditAllocations(groupCost.allocations || [], amount, requestedMethod, body.vendorAllocations || body.passengerAllocations);
+          allocationMethod = resolved.method;
+          vendorAllocations = resolved.allocations as unknown as Array<Record<string, unknown>>;
+          applyGroupCreditAllocations(groupCost.allocations || [], resolved.allocations);
+          groupCost.totalCost = roundMoney(Number(groupCost.totalCost || 0) - amount);
+          if (groupCost.totalCost < -0.005) throw new Error("vendor_credit_exceeds_group_cost");
+          groupId = groupCost.groupId;
+          await groupCost.save(txSession ? { session: txSession } : undefined);
+        }
         nextBill = calcBillStatus(roundMoney(Number(vendorBill.totalCost || 0) - amount), Number(vendorBill.paidAmount || 0));
         vendorBill.totalCost = nextBill.totalCost;
         vendorBill.outstandingAmount = nextBill.outstandingAmount;
@@ -162,6 +232,12 @@ export async function POST(req: NextRequest) {
             vendorId: vendorBill?.vendorId || undefined,
             amount,
             reason: String(body.reason || "").trim(),
+            allocationMethod,
+            passengerAllocations,
+            vendorAllocations,
+            groupId: groupId || undefined,
+            revenueTreatment,
+            deferredRevenueReduction,
             issueDate,
             approvalStatus: "approved",
             approvedBy: session.id,
@@ -174,9 +250,22 @@ export async function POST(req: NextRequest) {
       );
 
       if (creditType === "customer" && invoice) {
-        await AgentLedgerEntry.create(
-          [
-            {
+        const ledgerEntries = isShared && passengerAllocations.length
+          ? passengerAllocations.map((allocation) => ({
+              agentId: invoice?.agentId || undefined,
+              clientType: invoice?.clientType,
+              passengerId: allocation.passengerId,
+              invoiceId: invoice?._id,
+              entryType: "adjustment",
+              debit: 0,
+              credit: Number(allocation.amount || 0),
+              referenceNo: noteNo,
+              note: `Credit note ${noteNo}: ${String(body.reason || "").trim()} (${String(allocation.passengerName || "passenger share")})`,
+              entryDate: issueDate,
+              idempotencyKey: `credit-note-ledger:${String(created._id)}:${String(allocation.shareId)}`,
+              createdBy: session.id,
+            }))
+          : [{
               agentId: invoice.agentId || undefined,
               clientType: invoice.clientType,
               passengerId: invoice.passengerId,
@@ -189,10 +278,8 @@ export async function POST(req: NextRequest) {
               entryDate: issueDate,
               idempotencyKey: `credit-note-ledger:${String(created._id)}`,
               createdBy: session.id,
-            },
-          ],
-          txSession ? { session: txSession } : undefined,
-        );
+            }];
+        await AgentLedgerEntry.create(ledgerEntries, txSession ? { session: txSession, ordered: true } : undefined);
         await postTravelJournal({
           postingKey: `travel_credit_note:${String(created._id)}:issue`,
           action: "credit_note",
@@ -201,10 +288,15 @@ export async function POST(req: NextRequest) {
           sourceNo: noteNo,
           entryDate: issueDate,
           memo: `Customer credit note ${noteNo} for invoice ${invoice.invoiceNo}`,
-          lines: [
-            { role: "discount", debit: amount, memo: `Credit note ${noteNo}` },
-            { role: "receivable", credit: amount, memo: `Credit note ${noteNo} reduces receivable` },
-          ],
+          lines: revenueTreatment === "deferred_revenue"
+            ? [
+                { role: "deferredRevenue", debit: amount, memo: `Credit note ${noteNo} reduces deferred revenue` },
+                { role: "receivable", credit: amount, memo: `Credit note ${noteNo} reduces receivable` },
+              ]
+            : [
+                { role: "discount", debit: amount, memo: `Credit note ${noteNo}` },
+                { role: "receivable", credit: amount, memo: `Credit note ${noteNo} reduces receivable` },
+              ],
           meta: {
             creditNoteId: String(created._id),
             creditNoteNo: noteNo,
@@ -212,6 +304,10 @@ export async function POST(req: NextRequest) {
             invoiceNo: invoice.invoiceNo,
             amount,
             reason: String(body.reason || "").trim(),
+            allocationMethod,
+            passengerAllocations,
+            revenueTreatment,
+            deferredRevenueReduction,
           },
           actorId: session.id,
           actorName: session.name,
@@ -238,6 +334,9 @@ export async function POST(req: NextRequest) {
             billNo: vendorBill.billNo,
             amount,
             reason: String(body.reason || "").trim(),
+            allocationMethod,
+            vendorAllocations,
+            groupId: groupId ? String(groupId) : null,
           },
           actorId: session.id,
           actorName: session.name,
@@ -260,6 +359,12 @@ export async function POST(req: NextRequest) {
           vendorBillNo: vendorBill?.billNo || null,
           amount,
           reason: String(body.reason || "").trim(),
+          allocationMethod,
+          passengerAllocations,
+          vendorAllocations,
+          groupId: groupId ? String(groupId) : null,
+          revenueTreatment,
+          deferredRevenueReduction,
         },
         actorId: session.id,
         actorName: session.name,

@@ -98,7 +98,8 @@ export default function TravelInvoiceDetailPage() {
   const [error, setError] = useState("");
   const [creditOpen, setCreditOpen] = useState(false);
   const [creditBusy, setCreditBusy] = useState(false);
-  const [creditForm, setCreditForm] = useState({ amount: "", reason: "", issueDate: new Date().toISOString().slice(0, 10) });
+  const [creditForm, setCreditForm] = useState({ amount: "", reason: "", issueDate: new Date().toISOString().slice(0, 10), allocationMethod: "proportional" as "manual" | "proportional" | "original_share" });
+  const [creditShareAmounts, setCreditShareAmounts] = useState<Record<string, string>>({});
   const [creditKey, setCreditKey] = useState("");
   const [completionOpen, setCompletionOpen] = useState(false);
   const [completionBusy, setCompletionBusy] = useState(false);
@@ -139,6 +140,14 @@ export default function TravelInvoiceDetailPage() {
           amount: Number(creditForm.amount),
           reason: creditForm.reason,
           issueDate: creditForm.issueDate,
+          allocationMethod: creditForm.allocationMethod,
+          ...(creditForm.allocationMethod === "manual" && inv.passengerShares?.length
+            ? {
+                passengerAllocations: inv.passengerShares
+                  .filter((share) => Number(creditShareAmounts[String(share._id || "")] || 0) > 0)
+                  .map((share) => ({ shareId: share._id, passengerId: share.passengerId, amount: Number(creditShareAmounts[String(share._id || "")] || 0) })),
+              }
+            : {}),
           idempotencyKey: creditKey,
         }),
       });
@@ -197,6 +206,7 @@ export default function TravelInvoiceDetailPage() {
   const detailEntries = Object.entries(inv.serviceDetails || {}).filter(
     ([k, v]) => v != null && v !== "" && !(inv.purposeCode === "umrah" && (k === "country" || k === "visaCountry")),
   );
+  const manualCreditAllocated = (inv.passengerShares || []).reduce((sum, share) => sum + Number(creditShareAmounts[String(share._id || "")] || 0), 0);
 
   return (
     <div className="gp-desk">
@@ -217,7 +227,8 @@ export default function TravelInvoiceDetailPage() {
                   className="gp-btn gp-btn-ghost"
                   onClick={() => {
                     setCreditKey(crypto.randomUUID());
-                    setCreditForm({ amount: "", reason: "", issueDate: new Date().toISOString().slice(0, 10) });
+                    setCreditForm({ amount: "", reason: "", issueDate: new Date().toISOString().slice(0, 10), allocationMethod: "proportional" });
+                    setCreditShareAmounts({});
                     setCreditOpen(true);
                   }}
                 >
@@ -560,6 +571,29 @@ export default function TravelInvoiceDetailPage() {
           <Field label="Credit Amount (BDT) *">
             <input type="number" required min="0.01" step="0.01" max={Math.min(inv.outstandingAmount, Math.max(0, inv.subtotal - inv.discount))} className="gp-input" value={creditForm.amount} onChange={(e) => setCreditForm({ ...creditForm, amount: e.target.value })} />
           </Field>
+          {inv.passengerShares?.length ? (
+            <div className="space-y-2 rounded-xl border border-sky-200 bg-sky-50 p-3">
+              <div className="text-xs font-bold text-sky-900">Passenger-wise Credit Allocation</div>
+              <Field label="Allocation Method">
+                <select className="gp-input" value={creditForm.allocationMethod} onChange={(e) => setCreditForm({ ...creditForm, allocationMethod: e.target.value as "manual" | "proportional" | "original_share" })}>
+                  <option value="proportional">Proportional to passenger outstanding</option>
+                  <option value="original_share">Original invoice-share allocation</option>
+                  <option value="manual">Manual passenger allocation</option>
+                </select>
+              </Field>
+              {creditForm.allocationMethod === "manual" ? (
+                <div className="space-y-1">
+                  {inv.passengerShares.map((share) => (
+                    <div key={String(share._id || "")} className="flex items-center justify-between gap-2 rounded-lg bg-white px-2 py-1.5">
+                      <div className="min-w-0 text-xs"><div className="truncate font-semibold">{share.passengerName || "Passenger"}</div><div className="text-[10px] text-slate-500">Outstanding {moneyTk(share.outstandingAmount)}</div></div>
+                      <input type="number" min="0" max={share.outstandingAmount} step="0.01" className="gp-input w-28 text-right text-xs" value={creditShareAmounts[String(share._id || "")] || ""} onChange={(e) => setCreditShareAmounts((current) => ({ ...current, [String(share._id || "")]: e.target.value }))} placeholder="0" />
+                    </div>
+                  ))}
+                  <div className={`text-right text-[11px] font-semibold ${Math.abs(manualCreditAllocated - Number(creditForm.amount || 0)) <= 0.01 ? "text-emerald-700" : "text-amber-700"}`}>Allocated {moneyTk(manualCreditAllocated)} of {moneyTk(Number(creditForm.amount || 0))}</div>
+                </div>
+              ) : <p className="text-[11px] text-sky-800">The server allocates the credit note across shares by the selected method and validates exact totals, caps and duplicate allocations.</p>}
+            </div>
+          ) : null}
           <Field label="Issue Date">
             <input type="date" className="gp-input" value={creditForm.issueDate} onChange={(e) => setCreditForm({ ...creditForm, issueDate: e.target.value })} />
           </Field>
@@ -569,7 +603,7 @@ export default function TravelInvoiceDetailPage() {
           {error ? <p className="text-xs font-semibold text-rose-700">{error}</p> : null}
           <div className="flex justify-end gap-2">
             <button type="button" className="gp-btn gp-btn-ghost" disabled={creditBusy} onClick={() => setCreditOpen(false)}>Cancel</button>
-            <button type="submit" className="gp-btn gp-btn-primary" disabled={creditBusy}>{creditBusy ? "Saving..." : "Issue Credit Note"}</button>
+            <button type="submit" className="gp-btn gp-btn-primary" disabled={creditBusy || ((inv.passengerShares?.length ?? 0) > 0 && creditForm.allocationMethod === "manual" && Math.abs(manualCreditAllocated - Number(creditForm.amount || 0)) > 0.01)}>{creditBusy ? "Saving..." : "Issue Credit Note"}</button>
           </div>
         </form>
       </Modal>

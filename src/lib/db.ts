@@ -10,7 +10,6 @@ interface MongooseCache {
 }
 
 declare global {
-  // eslint-disable-next-line no-var
   var mongooseCache: MongooseCache | undefined;
 }
 
@@ -60,7 +59,8 @@ export async function connectDB() {
       const uri = await resolveMongoUri();
       return mongoose.connect(uri, {
         bufferCommands: false,
-        autoIndex: !Boolean(process.env.VERCEL),
+        autoIndex: !Boolean(process.env.VERCEL) && process.env.MONGOOSE_AUTOINDEX !== "0",
+        autoCreate: process.env.MONGOOSE_AUTOINDEX !== "0",
         family: 4,
         serverSelectionTimeoutMS: 12_000,
       });

@@ -5,8 +5,17 @@ import { getTravelAccountingConfig, reverseTravelJournal } from "@/lib/travel/ac
 import { reverseCommissionAccrualsForInvoice } from "@/lib/travel/commission-service";
 import { calcBillStatus, calcInvoiceAmounts, roundMoney } from "@/lib/travel/money";
 import { requireTravelPermission } from "@/lib/travel/rbac";
+import {
+  parentFromShares,
+  reverseGroupCreditAllocations,
+  reverseShareCreditAllocations,
+  type CreditShare,
+  type CreditShareAllocation,
+  type GroupCreditAllocation,
+  type ResolvedGroupAllocation,
+} from "@/lib/travel/credit-note-allocations";
 import { JournalEntry } from "@/models";
-import { AgentLedgerEntry, TravelCreditNote, TravelInvoice, VendorBill } from "@/models/travel";
+import { AgentLedgerEntry, TravelCreditNote, TravelGroupCost, TravelInvoice, VendorBill } from "@/models/travel";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -45,17 +54,42 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         if (!creditNote.invoiceId) throw new Error("invoice_not_linked");
         const inv = await TravelInvoice.findOne({ _id: creditNote.invoiceId, isVoided: false }).session(txSession || null);
         if (!inv) throw new Error("invoice_not_found");
-        if (Number(inv.discount || 0) + 0.005 < amount) throw new Error("credit_note_discount_mismatch");
-        const next = calcInvoiceAmounts({
-          subtotal: Number(inv.subtotal || 0),
-          discount: roundMoney(Number(inv.discount || 0) - amount),
-          tax: Number(inv.tax || 0),
-          paidAmount: Number(inv.paidAmount || 0),
-        });
-        inv.discount = next.discount;
-        inv.totalAmount = next.totalAmount;
-        inv.outstandingAmount = next.outstandingAmount;
-        inv.paymentStatus = next.paymentStatus;
+        const isShared = Array.isArray(inv.passengerShares) && inv.passengerShares.length > 0;
+        let next: ReturnType<typeof calcInvoiceAmounts>;
+        if (isShared) {
+          const shares = (inv.passengerShares as unknown[]).map((share: unknown) => {
+            const raw = share as { toObject?: () => Record<string, unknown> };
+            return raw && typeof raw.toObject === "function" ? raw.toObject() : { ...(share as Record<string, unknown>) };
+          }) as unknown as CreditShare[];
+          const allocations = (creditNote.passengerAllocations || []) as unknown as CreditShareAllocation[];
+          if (!allocations.length) throw new Error("credit_note_allocation_missing");
+          reverseShareCreditAllocations(shares, allocations);
+          const parent = parentFromShares(shares);
+          inv.subtotal = parent.subtotal;
+          inv.discount = parent.discount;
+          inv.tax = parent.tax;
+          inv.totalAmount = parent.totalAmount;
+          inv.paidAmount = parent.paidAmount;
+          inv.outstandingAmount = parent.outstandingAmount;
+          inv.paymentStatus = parent.paymentStatus;
+          inv.passengerShares = shares as never;
+          next = parent as unknown as ReturnType<typeof calcInvoiceAmounts>;
+        } else {
+          if (Number(inv.discount || 0) + 0.005 < amount) throw new Error("credit_note_discount_mismatch");
+          next = calcInvoiceAmounts({
+            subtotal: Number(inv.subtotal || 0),
+            discount: roundMoney(Number(inv.discount || 0) - amount),
+            tax: Number(inv.tax || 0),
+            paidAmount: Number(inv.paidAmount || 0),
+          });
+          inv.discount = next.discount;
+          inv.totalAmount = next.totalAmount;
+          inv.outstandingAmount = next.outstandingAmount;
+          inv.paymentStatus = next.paymentStatus;
+        }
+        if (creditNote.revenueTreatment === "deferred_revenue" && Number(creditNote.deferredRevenueReduction || 0) > 0) {
+          inv.deferredRevenueAmount = roundMoney(Number(inv.deferredRevenueAmount || 0) + Number(creditNote.deferredRevenueReduction || 0));
+        }
         await inv.save(txSession ? { session: txSession } : undefined);
         if (next.outstandingAmount > 0.005) {
           await reverseCommissionAccrualsForInvoice({
@@ -68,9 +102,23 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         }
         invoice = { _id: inv._id, invoiceNo: inv.invoiceNo, ...next };
 
-        await AgentLedgerEntry.create(
-          [
-            {
+        const allocations = (creditNote.passengerAllocations || []) as unknown as CreditShareAllocation[];
+        const ledgerEntries = isShared && allocations.length
+          ? allocations.map((allocation) => ({
+              agentId: inv.agentId || undefined,
+              clientType: inv.clientType,
+              passengerId: allocation.passengerId,
+              invoiceId: inv._id,
+              entryType: "adjustment",
+              debit: allocation.amount,
+              credit: 0,
+              referenceNo: creditNote.creditNoteNo,
+              note: `Reversal of credit note ${creditNote.creditNoteNo}: ${reason} (${allocation.passengerName || "passenger share"})`,
+              entryDate: new Date(),
+              idempotencyKey: `credit-note-reversal-ledger:${String(creditNote._id)}:${allocation.shareId}`,
+              createdBy: session.id,
+            }))
+          : [{
               agentId: inv.agentId || undefined,
               clientType: inv.clientType,
               passengerId: inv.passengerId,
@@ -83,10 +131,8 @@ export async function POST(req: NextRequest, ctx: Ctx) {
               entryDate: new Date(),
               idempotencyKey: `credit-note-reversal-ledger:${String(creditNote._id)}`,
               createdBy: session.id,
-            },
-          ],
-          txSession ? { session: txSession } : undefined,
-        );
+            }];
+        await AgentLedgerEntry.create(ledgerEntries, txSession ? { session: txSession, ordered: true } : undefined);
 
         const journal = await JournalEntry.findOne({ postingKey: `travel_credit_note:${String(creditNote._id)}:issue` }).session(txSession || null).lean();
         if (!journal) throw new Error("credit_note_journal_not_found");
@@ -102,6 +148,13 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         if (!creditNote.vendorBillId) throw new Error("vendor_bill_not_linked");
         const bill = await VendorBill.findOne({ _id: creditNote.vendorBillId, isVoided: false }).session(txSession || null);
         if (!bill) throw new Error("bill_not_found");
+        const groupCost = await TravelGroupCost.findOne({ vendorBillId: bill._id }).session(txSession || null);
+        const vendorAllocations = (creditNote.vendorAllocations || []) as unknown as ResolvedGroupAllocation[];
+        if (groupCost && vendorAllocations.length) {
+          reverseGroupCreditAllocations(groupCost.allocations as unknown as GroupCreditAllocation[], vendorAllocations);
+          groupCost.totalCost = roundMoney(Number(groupCost.totalCost || 0) + amount);
+          await groupCost.save(txSession ? { session: txSession } : undefined);
+        }
         const next = calcBillStatus(roundMoney(Number(bill.totalCost || 0) + amount), Number(bill.paidAmount || 0));
         bill.totalCost = next.totalCost;
         bill.outstandingAmount = next.outstandingAmount;
@@ -142,6 +195,9 @@ export async function POST(req: NextRequest, ctx: Ctx) {
           reason,
           invoiceId: creditNote.invoiceId ? String(creditNote.invoiceId) : null,
           vendorBillId: creditNote.vendorBillId ? String(creditNote.vendorBillId) : null,
+          allocationMethod: creditNote.allocationMethod || "single",
+          passengerAllocations: creditNote.passengerAllocations || [],
+          vendorAllocations: creditNote.vendorAllocations || [],
         },
         actorId: session.id,
         actorName: session.name,

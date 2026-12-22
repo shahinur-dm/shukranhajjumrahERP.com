@@ -145,6 +145,7 @@ export async function postTravelJournal(input: TravelJournalInput): Promise<Post
     const account = accountMap.get(id);
     if (!account) throw new Error("accounting_mapping_incomplete:account");
     if (account.isActive === false) throw new Error("accounting_mapping_incomplete:inactive_account");
+    if (account.allowPosting === false) throw new Error("accounting_mapping_incomplete:posting_not_allowed");
   }
 
   const totalDebitPaisa = resolved.reduce((s, l) => s + toPaisa(l.debit), 0);
@@ -180,6 +181,7 @@ export async function postTravelJournal(input: TravelJournalInput): Promise<Post
           sourceModule: "travel",
           sourceType: input.sourceType,
           sourceId: String(input.sourceId),
+          sourceNo: input.sourceNo || "",
           action: input.action,
           postingKey: input.postingKey,
           meta: { ...(input.meta || {}), sourceNo: input.sourceNo || "", actorName: input.actorName || "" },

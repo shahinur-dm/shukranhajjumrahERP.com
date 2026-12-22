@@ -223,6 +223,8 @@ const PassengerTaskSchema = new Schema(
     ticketVendorBillId: { type: Schema.Types.ObjectId, ref: "VendorBill", default: null, index: true },
     /** Generic service-invoice link for non-ticket processing records. */
     serviceInvoiceId: { type: Schema.Types.ObjectId, ref: "TravelInvoice", default: null, index: true },
+    /** Vendor bill link for medical or other non-ticket direct-cost records. */
+    medicalVendorBillId: { type: Schema.Types.ObjectId, ref: "VendorBill", default: null, index: true },
     ticketDocumentId: { type: Schema.Types.ObjectId, ref: "TicketDocument", default: null },
     ticketDocumentMeta: {
       fileName: { type: String, default: "" },
@@ -910,6 +912,18 @@ const TravelCreditNoteSchema = new Schema(
     vendorId: { type: Schema.Types.ObjectId, ref: "TravelVendor", index: true },
     amount: { type: Number, required: true, min: 0.01 },
     reason: { type: String, default: "" },
+    /** Passenger/vendor allocation used by shared invoices, groups and shared group costs. */
+    allocationMethod: {
+      type: String,
+      enum: ["single", "manual", "proportional", "original_share", "equal", "custom"],
+      default: "single",
+    },
+    passengerAllocations: { type: [Schema.Types.Mixed], default: [] },
+    vendorAllocations: { type: [Schema.Types.Mixed], default: [] },
+    groupId: { type: Schema.Types.ObjectId, ref: "UmrahGroup", default: null, index: true },
+    /** Revenue treatment used by the credit note (discount or deferred revenue). */
+    revenueTreatment: { type: String, enum: ["discount", "deferred_revenue"], default: "discount" },
+    deferredRevenueReduction: { type: Number, default: 0, min: 0 },
     issueDate: { type: Date, default: Date.now, index: true },
     approvalStatus: { type: String, enum: ["approved", "reversed"], default: "approved", index: true },
     approvedBy: { type: Schema.Types.ObjectId, ref: "User" },

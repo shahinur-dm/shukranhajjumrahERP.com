@@ -48,6 +48,7 @@ type VendorBillRow = {
   outstandingAmount: number;
   status: string;
   billDate: string;
+  groupCost?: { _id?: string; groupId?: string; totalCost?: number; allocations?: Array<{ passengerId?: string; invoiceId?: string; amount?: number }> } | null;
 };
 
 type ExpenseRow = { _id: string; expenseNo: string; category: string; title: string; amount: number; method: string; expenseDate: string };
@@ -125,7 +126,8 @@ export default function TravelFinancePage() {
 
   const [vndCreditOpen, setVndCreditOpen] = useState(false);
   const [vndCreditBusy, setVndCreditBusy] = useState(false);
-  const [vndCreditForm, setVndCreditForm] = useState({ vendorBillId: "", amount: "", issueDate: new Date().toISOString().slice(0, 10), reason: "" });
+  const [vndCreditForm, setVndCreditForm] = useState({ vendorBillId: "", amount: "", issueDate: new Date().toISOString().slice(0, 10), reason: "", allocationMethod: "proportional" as "manual" | "proportional" | "equal" | "original_share" });
+  const [vndCreditAllocations, setVndCreditAllocations] = useState<Record<string, string>>({});
   const [vndCreditKey, setVndCreditKey] = useState("");
 
   const load = useCallback(async () => {
@@ -392,6 +394,18 @@ export default function TravelFinancePage() {
           amount: Number(vndCreditForm.amount),
           issueDate: vndCreditForm.issueDate,
           reason: vndCreditForm.reason,
+          allocationMethod: vndCreditForm.allocationMethod,
+          ...(vndCreditForm.allocationMethod === "manual"
+            ? {
+                vendorAllocations: (bills.find((bill) => bill._id === vndCreditForm.vendorBillId)?.groupCost?.allocations || [])
+                  .map((allocation) => ({
+                    passengerId: String(allocation.passengerId || ""),
+                    invoiceId: String(allocation.invoiceId || ""),
+                    amount: Number(vndCreditAllocations[`${String(allocation.passengerId || "")}:${String(allocation.invoiceId || "")}`] || 0),
+                  }))
+                  .filter((allocation) => allocation.amount > 0),
+              }
+            : {}),
           idempotencyKey: vndCreditKey,
         }),
       });
@@ -407,6 +421,9 @@ export default function TravelFinancePage() {
     }
   }
 
+  const selectedVendorCreditBill = bills.find((bill) => bill._id === vndCreditForm.vendorBillId);
+  const manualVendorCreditAllocated = (selectedVendorCreditBill?.groupCost?.allocations || []).reduce((sum, allocation) => sum + Number(vndCreditAllocations[`${String(allocation.passengerId || "")}:${String(allocation.invoiceId || "")}`] || 0), 0);
+
   return (
     <div className="gp-desk">
       <TravelPrintLetterhead
@@ -421,6 +438,9 @@ export default function TravelFinancePage() {
           subtitle="Accrual P&L (Recognized Revenue vs Vendor Cost Incurred & Operating Expenses) + separate Cash Collections & Payables."
           actions={
             <div className="flex flex-wrap gap-2">
+              <Link href="/travel/accounting-dashboard" className="gp-btn gp-btn-ghost">
+                Accounting Dashboard
+              </Link>
               <Link href="/travel/management-profit" className="gp-btn gp-btn-ghost">
                 Management Profit (Provisional)
               </Link>
@@ -429,6 +449,9 @@ export default function TravelFinancePage() {
               </Link>
               <Link href="/travel/accounting-controls" className="gp-btn gp-btn-ghost">
                 Accounting Controls
+              </Link>
+              <Link href="/travel/sales-bridge" className="gp-btn gp-btn-ghost">
+                Sales Bridge
               </Link>
               <button type="button" className="gp-btn gp-btn-ghost" onClick={() => window.print()}>
                 <Printer className="h-4 w-4" /> Print P&L
@@ -458,7 +481,8 @@ export default function TravelFinancePage() {
               </button>
               <button type="button" className="gp-btn gp-btn-ghost" onClick={() => {
                 setVndCreditKey(newIdempotencyKey("vcn"));
-                setVndCreditForm({ vendorBillId: "", amount: "", issueDate: new Date().toISOString().slice(0, 10), reason: "" });
+                setVndCreditForm({ vendorBillId: "", amount: "", issueDate: new Date().toISOString().slice(0, 10), reason: "", allocationMethod: "proportional" });
+                setVndCreditAllocations({});
                 setVndCreditOpen(true);
               }}>
                 <Plus className="h-4 w-4" /> Vendor Credit
@@ -940,6 +964,33 @@ export default function TravelFinancePage() {
               ))}
             </select>
           </Field>
+          {selectedVendorCreditBill?.groupCost?.allocations?.length ? (
+            <div className="space-y-2 rounded-xl border border-sky-200 bg-sky-50 p-3">
+              <div className="text-xs font-bold text-sky-900">Shared Group Cost Allocation</div>
+              <Field label="Allocation Method">
+                <select className="gp-input" value={vndCreditForm.allocationMethod} onChange={(e) => setVndCreditForm({ ...vndCreditForm, allocationMethod: e.target.value as "manual" | "proportional" | "equal" | "original_share" })}>
+                  <option value="proportional">Proportional to current passenger cost</option>
+                  <option value="equal">Equal per passenger cost allocation</option>
+                  <option value="original_share">Original cost-contribution allocation</option>
+                  <option value="manual">Manual passenger/cost allocation</option>
+                </select>
+              </Field>
+              {vndCreditForm.allocationMethod === "manual" ? (
+                <div className="space-y-1">
+                  {selectedVendorCreditBill.groupCost.allocations.map((allocation) => {
+                    const key = `${String(allocation.passengerId || "")}:${String(allocation.invoiceId || "")}`;
+                    return (
+                      <div key={key} className="flex items-center justify-between gap-2 rounded-lg bg-white px-2 py-1.5 text-xs">
+                        <div className="min-w-0"><div className="truncate font-semibold">{allocation.passengerId || "Passenger"}</div><div className="text-[10px] text-slate-500">Allocated cost {moneyTk(Number(allocation.amount || 0))}</div></div>
+                        <input type="number" min="0" max={Number(allocation.amount || 0)} step="0.01" className="gp-input w-28 text-right text-xs" value={vndCreditAllocations[key] || ""} onChange={(e) => setVndCreditAllocations((current) => ({ ...current, [key]: e.target.value }))} placeholder="0" />
+                      </div>
+                    );
+                  })}
+                  <div className={`text-right text-[11px] font-semibold ${Math.abs(manualVendorCreditAllocated - Number(vndCreditForm.amount || 0)) <= 0.01 ? "text-emerald-700" : "text-amber-700"}`}>Allocated {moneyTk(manualVendorCreditAllocated)} of {moneyTk(Number(vndCreditForm.amount || 0))}</div>
+                </div>
+              ) : <p className="text-[11px] text-sky-800">The server reduces the group cost allocations exactly by the credit amount and validates passenger/cost caps.</p>}
+            </div>
+          ) : null}
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Credit Amount (BDT) *">
               <input type="number" required min="0.01" step="0.01" className="gp-input" value={vndCreditForm.amount} onChange={(e) => setVndCreditForm({ ...vndCreditForm, amount: e.target.value })} />
@@ -951,7 +1002,7 @@ export default function TravelFinancePage() {
           <Field label="Reason *"><input required className="gp-input" value={vndCreditForm.reason} onChange={(e) => setVndCreditForm({ ...vndCreditForm, reason: e.target.value })} /></Field>
           <div className="flex justify-end gap-2">
             <button type="button" className="gp-btn gp-btn-ghost" disabled={vndCreditBusy} onClick={() => setVndCreditOpen(false)}>Cancel</button>
-            <button type="submit" disabled={vndCreditBusy} className="gp-btn gp-btn-primary">{vndCreditBusy ? "Saving..." : "Issue Vendor Credit"}</button>
+            <button type="submit" disabled={vndCreditBusy || (Boolean(selectedVendorCreditBill?.groupCost?.allocations?.length) && vndCreditForm.allocationMethod === "manual" && Math.abs(manualVendorCreditAllocated - Number(vndCreditForm.amount || 0)) > 0.01)} className="gp-btn gp-btn-primary">{vndCreditBusy ? "Saving..." : "Issue Vendor Credit"}</button>
           </div>
         </form>
       </Modal>

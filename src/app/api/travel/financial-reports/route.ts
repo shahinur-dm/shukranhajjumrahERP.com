@@ -13,9 +13,7 @@ import {
   AgentLedgerEntry,
   TravelAccountingConfig,
   TravelInvoice,
-  TravelRefund,
   VendorBill,
-  VendorPayment,
 } from "@/models/travel";
 
 type LedgerAccountRow = { _id: unknown; code: string; name: string; type: string; openingBalance?: number };
@@ -234,6 +232,19 @@ export async function GET(req: NextRequest) {
     closingBalance: roundMoney(cashOpening + cashInflow - cashOutflow),
     bySource: cashFlowRows,
   };
+  const monthlyCashMap = new Map<string, { month: string; inflow: number; outflow: number }>();
+  for (const account of cashAccounts) {
+    for (const movement of accountMovements.get(String(account._id)) || []) {
+      const monthKey = dhakaPeriodKey(movement.date);
+      const row = monthlyCashMap.get(monthKey) || { month: monthKey, inflow: 0, outflow: 0 };
+      if (movement.direction === "in") row.inflow = roundMoney(row.inflow + movement.amount);
+      else row.outflow = roundMoney(row.outflow + movement.amount);
+      monthlyCashMap.set(monthKey, row);
+    }
+  }
+  const monthlyCashFlow = [...monthlyCashMap.values()]
+    .sort((a, b) => a.month.localeCompare(b.month))
+    .map((row) => ({ ...row, net: roundMoney(row.inflow - row.outflow) }));
   const bookAccounts = cashAccounts.map((account) => {
     const movements = accountMovements.get(String(account._id)) || [];
     const opening = roundMoney(preAccountDelta.get(String(account._id)) || 0);
@@ -251,7 +262,8 @@ export async function GET(req: NextRequest) {
     };
   });
   const cashBook = bookAccounts.filter((account) => account.type === "cash");
-  const bankBooks = bookAccounts.filter((account) => account.type !== "cash");
+  const bankBooks = bookAccounts.filter((account) => account.type === "bank");
+  const mobileBooks = bookAccounts.filter((account) => ["bkash", "nagad", "rocket"].includes(account.type));
 
   const walletLedgerMap = new Map((config?.wallets || []).map((w: { walletId?: unknown; ledgerAccountId?: unknown }) => [String(w?.walletId || ""), String(w?.ledgerAccountId || "")]));
   const ledgerById = new Map(ledgerAccounts.map((account) => [String(account._id), account]));
@@ -477,7 +489,7 @@ export async function GET(req: NextRequest) {
       date: journal.entryDate,
       memo: String(journal.memo || ""),
       sourceType: String(journal.sourceType || ""),
-      sourceNo: String(journal.sourceNo || ""),
+      sourceNo: String(journal.sourceNo || journal.meta?.sourceNo || ""),
       action: String(journal.action || ""),
       isReversal: Boolean(journal.isReversal),
       totalDebit: roundMoney((journal.lines || []).reduce((sum, line) => sum + number(line.debit), 0)),
@@ -513,8 +525,10 @@ export async function GET(req: NextRequest) {
       profitAndLoss,
       balanceSheet,
       cashFlow,
+      monthlyCashFlow,
       cashBook,
       bankBooks,
+      mobileBooks,
       walletGlReconciliation,
       receivables,
       payables,

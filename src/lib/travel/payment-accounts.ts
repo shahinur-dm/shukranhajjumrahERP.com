@@ -792,10 +792,12 @@ export async function postAccountMovement(input: {
     | "travel_payroll_payment"
     | "travel_office_expense"
     | "travel_commission_recovery"
+    | "travel_internal_transfer_out"
+    | "travel_internal_transfer_in"
     | "payment_reversal";
   sourceId: unknown;
   sourceNo: string;
-  referenceType: "invoice" | "vendor_bill" | "receipt" | "payout" | "payroll" | "expense" | "refund";
+  referenceType: "invoice" | "vendor_bill" | "receipt" | "payout" | "payroll" | "expense" | "refund" | "transfer";
   referenceId: unknown;
   referenceNo: string;
   transactionRef?: string;

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { Download, Printer, RefreshCw } from "lucide-react";
 import { AlertBanner, Field, PageHeader } from "@/components/ui";
 import { TravelPrintLetterhead, moneyTk } from "@/components/travel/TravelUI";
@@ -13,8 +14,10 @@ type ReportData = {
   profitAndLoss: { income: MoneyRow[]; expenses: MoneyRow[]; totalIncome: number; totalExpenses: number; netProfit: number };
   balanceSheet: { assets: MoneyRow[]; liabilities: MoneyRow[]; equity: MoneyRow[]; currentEarnings: number; totalAssets: number; totalLiabilities: number; totalEquity: number; totalLiabilitiesAndEquity: number; balanced: boolean };
   cashFlow: { openingBalance: number; inflow: number; outflow: number; netChange: number; closingBalance: number; bySource: Array<{ sourceType: string; inflow: number; outflow: number; net: number }> };
+  monthlyCashFlow: Array<{ month: string; inflow: number; outflow: number; net: number }>;
   cashBook: Array<{ accountId: string; name: string; openingBalance: number; inflow: number; outflow: number; closingBalance: number; entries: Array<{ date: string; direction: string; amount: number; sourceType: string }> }>;
   bankBooks: Array<{ accountId: string; name: string; type: string; openingBalance: number; inflow: number; outflow: number; closingBalance: number; entries: Array<{ date: string; direction: string; amount: number; sourceType: string }> }>;
+  mobileBooks: Array<{ accountId: string; name: string; type: string; openingBalance: number; inflow: number; outflow: number; closingBalance: number; entries: Array<{ date: string; direction: string; amount: number; sourceType: string }> }>;
   walletGlReconciliation: { walletTotal: number; glTotal: number; difference: number; balanced: boolean; cachedGlTotal?: number; cachedDifference?: number; cachedVsDerivedDifference?: number; note?: string; walletAccounts: Array<{ accountId: string; name: string; type: string; closingBalance: number; mappedLedgerCode: string | null; mappedLedgerName: string | null }>; ledgerAccounts: Array<{ ledgerId: string; code: string; name: string; glBalance: number }>; cachedGlRows?: Array<{ ledgerId: string; code: string; name: string; cachedBalance: number }> };
   receivables: { total: number; aging: Array<{ bucket: string; amount: number; count: number }>; invoices: Array<Record<string, unknown>> };
   payables: { total: number; aging: Array<{ bucket: string; amount: number; count: number }>; bills: Array<Record<string, unknown>> };
@@ -33,7 +36,7 @@ const TABS = [
   ["balance", "Balance Sheet"],
   ["trial", "Trial Balance"],
   ["cashflow", "Cash Flow"],
-  ["books", "Cash / Bank Books"],
+  ["books", "Cash / Bank / Mobile Books"],
   ["due", "Receivables / Payables"],
   ["ledgers", "Agent / Vendor / Passenger"],
   ["service", "Service & Package Profit"],
@@ -43,8 +46,27 @@ const TABS = [
 
 const BUCKET_LABEL: Record<string, string> = { current: "Current", "1_30": "1-30 days", "31_60": "31-60 days", "61_90": "61-90 days", "90_plus": "90+ days" };
 
+function htmlEscape(value: unknown) {
+  return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
 function csvEscape(value: unknown) {
   return `"${String(value ?? "").replace(/"/g, '""')}"`;
+}
+
+function Table({ columns, rows }: { columns: string[]; rows: Array<Array<React.ReactNode>> }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="gp-table min-w-[760px]">
+        <thead><tr>{columns.map((column) => <th key={column}>{column}</th>)}</tr></thead>
+        <tbody>
+          {rows.length === 0 ? <tr><td colSpan={columns.length} className="text-center text-xs text-slate-500">No data for this period.</td></tr> : rows.map((row, index) => (
+            <tr key={index}>{row.map((cell, cellIndex) => <td key={cellIndex}>{cell}</td>)}</tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 export default function TravelFinancialReportsPage() {
@@ -105,7 +127,7 @@ export default function TravelFinancialReportsPage() {
     return () => clearTimeout(timer);
   }, []);
 
-  function exportCsv() {
+  function exportReport(format: "csv" | "xls") {
     if (!data) return;
     const rows: Array<Array<unknown>> = [];
     if (tab === "trial") {
@@ -133,29 +155,23 @@ export default function TravelFinancialReportsPage() {
       rows.push(["Receivables", data.receivables.total]);
       rows.push(["Payables", data.payables.total]);
     }
-    const csv = rows.map((row) => row.map(csvEscape).join(",")).join("\r\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    let blob: Blob;
+    let extension = "csv";
+    if (format === "xls") {
+      const table = rows.map((row) => `<tr>${row.map((cell) => `<td>${htmlEscape(cell)}</td>`).join("")}</tr>`).join("");
+      const html = `<html><head><meta charset="utf-8" /></head><body><table border="1">${table}</table></body></html>`;
+      blob = new Blob(["\ufeff", html], { type: "application/vnd.ms-excel;charset=utf-8" });
+      extension = "xls";
+    } else {
+      const csv = rows.map((row) => row.map(csvEscape).join(",")).join("\r\n");
+      blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    }
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `shukranhajj-${tab}-${data.range.from}-to-${data.range.to}.csv`;
+    link.download = `shukranhajj-${tab}-${data.range.from}-to-${data.range.to}.${extension}`;
     link.click();
     URL.revokeObjectURL(url);
-  }
-
-  function Table({ columns, rows }: { columns: string[]; rows: Array<Array<React.ReactNode>> }) {
-    return (
-      <div className="overflow-x-auto">
-        <table className="gp-table min-w-[760px]">
-          <thead><tr>{columns.map((column) => <th key={column}>{column}</th>)}</tr></thead>
-          <tbody>
-            {rows.length === 0 ? <tr><td colSpan={columns.length} className="text-center text-xs text-slate-500">No data for this period.</td></tr> : rows.map((row, index) => (
-              <tr key={index}>{row.map((cell, cellIndex) => <td key={cellIndex}>{cell}</td>)}</tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    );
   }
 
   return (
@@ -168,9 +184,12 @@ export default function TravelFinancialReportsPage() {
           subtitle="GL-derived Trial Balance, P&L, Balance Sheet, Cash Flow and Books; source-document receivables, payables and ledgers."
           actions={
             <>
+              <Link href="/travel/cost-estimates" className="gp-btn gp-btn-ghost">Estimated vs Actual</Link>
+              <Link href="/travel/accounting-dashboard" className="gp-btn gp-btn-ghost">Dashboard</Link>
               <button type="button" className="gp-btn gp-btn-ghost" onClick={() => void load()}><RefreshCw className="h-4 w-4" /> Refresh</button>
-              <button type="button" className="gp-btn gp-btn-ghost" onClick={exportCsv}><Download className="h-4 w-4" /> Export CSV</button>
-              <button type="button" className="gp-btn gp-btn-primary" onClick={() => window.print()}><Printer className="h-4 w-4" /> Print</button>
+              <button type="button" className="gp-btn gp-btn-ghost" onClick={() => exportReport("csv")}><Download className="h-4 w-4" /> Export CSV</button>
+              <button type="button" className="gp-btn gp-btn-ghost" onClick={() => exportReport("xls")}><Download className="h-4 w-4" /> Export Excel</button>
+              <button type="button" className="gp-btn gp-btn-primary" onClick={() => window.print()}><Printer className="h-4 w-4" /> Print / PDF</button>
             </>
           }
         />
@@ -299,12 +318,14 @@ export default function TravelFinancialReportsPage() {
                   <div><p className="text-[11px] uppercase text-[#64748B]">Closing</p><p className="font-extrabold">{moneyTk(data.cashFlow.closingBalance)}</p></div>
                 </div>
                 <Table columns={["Source", "Inflow", "Outflow", "Net"]} rows={data.cashFlow.bySource.map((row) => [row.sourceType, moneyTk(row.inflow), moneyTk(row.outflow), moneyTk(row.net)])} />
+                <h3 className="text-xs font-extrabold uppercase text-[#0369A1]">Monthly Cash Flow</h3>
+                <Table columns={["Month", "Inflow", "Outflow", "Net"]} rows={data.monthlyCashFlow.map((row) => [row.month, moneyTk(row.inflow), moneyTk(row.outflow), moneyTk(row.net)])} />
               </div>
             ) : null}
 
             {tab === "books" ? (
               <div className="space-y-6">
-                {[...data.cashBook, ...data.bankBooks].map((book) => (
+                {[...data.cashBook, ...data.bankBooks, ...data.mobileBooks].map((book) => (
                   <div key={book.accountId}>
                     <h3 className="text-sm font-extrabold text-[#0F172A]">{book.name} <span className="text-xs font-semibold text-[#64748B]">Opening {moneyTk(book.openingBalance)} · In {moneyTk(book.inflow)} · Out {moneyTk(book.outflow)} · Closing {moneyTk(book.closingBalance)}</span></h3>
                     <Table columns={["Date", "Source", "Direction", "Amount"]} rows={book.entries.map((entry) => [new Date(entry.date).toLocaleDateString("en-GB"), entry.sourceType, entry.direction, moneyTk(entry.amount)])} />

@@ -4,7 +4,7 @@ import { ensureTravelDefaults, nextTravelCode, recordTravelAudit } from "@/lib/t
 import { postTravelJournal } from "@/lib/travel/accounting";
 import { calcBillStatus } from "@/lib/travel/money";
 import { requireTravelPermission } from "@/lib/travel/rbac";
-import { Passenger, TravelVendor, VendorBill } from "@/models/travel";
+import { Passenger, TravelGroupCost, TravelVendor, VendorBill } from "@/models/travel";
 
 export async function GET(req: NextRequest) {
   const { error } = await requireTravelPermission("travel:finance.view");
@@ -27,9 +27,13 @@ export async function GET(req: NextRequest) {
     .populate("passengerId", "fullName passportNumber paxCode")
     .populate("invoiceId", "invoiceNo purposeName")
     .sort({ billDate: -1, createdAt: -1 })
-    .lean();
+    .lean() as Array<Record<string, unknown>>;
 
-  return NextResponse.json({ data: rows });
+  const groupCosts = await TravelGroupCost.find({ vendorBillId: { $in: rows.map((row) => row._id) } }).lean();
+  const groupCostByBill = new Map(groupCosts.map((row) => [String(row.vendorBillId), row]));
+  return NextResponse.json({
+    data: rows.map((row) => ({ ...row, groupCost: groupCostByBill.get(String(row._id)) || null })),
+  });
 }
 
 export async function POST(req: NextRequest) {

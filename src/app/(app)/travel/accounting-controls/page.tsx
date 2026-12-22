@@ -26,6 +26,10 @@ function currentDhakaMonth() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dhaka", year: "numeric", month: "2-digit" }).format(new Date());
 }
 
+function recoveryIdempotencyKey(recoveryId: string, amount: number) {
+  return `recovery-${recoveryId}-${amount}-${Date.now()}`;
+}
+
 function todayDhaka() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dhaka", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 }
@@ -49,7 +53,7 @@ export default function AccountingControlsPage() {
   const [recoveryError, setRecoveryError] = useState("");
   const [recoveryForm, setRecoveryForm] = useState({ method: "cash" as TravelPaymentMethod, bankAccountId: "", amounts: {} as Record<string, string> });
   const [recoveryBusy, setRecoveryBusy] = useState("");
-  const { banks, cash, loading: accountsLoading } = usePaymentAccounts(true);
+  const { banks, loading: accountsLoading } = usePaymentAccounts(true);
 
   const load = useCallback(async () => {
     const [periodRes, recoveryRes] = await Promise.all([
@@ -160,7 +164,7 @@ export default function AccountingControlsPage() {
           bankAccountId: recoveryForm.method !== "cash" ? recoveryForm.bankAccountId : undefined,
           transactionRef: row.recoveryNo,
           note: `Recovery receipt for ${row.recoveryNo}`,
-          idempotencyKey: `recovery-${row._id}-${amount}-${Date.now()}`,
+          idempotencyKey: recoveryIdempotencyKey(row._id, amount),
         }),
       });
       const json = await res.json().catch(() => ({}));
@@ -180,7 +184,7 @@ export default function AccountingControlsPage() {
         kicker="Shukran Hajj Umrah · Accounting Controls"
         title="Accounting Controls"
         subtitle="Financial period locking, read-only payroll/office-expense posting and paid-commission recovery."
-        actions={<Link href="/travel/finance" className="gp-btn gp-btn-ghost"><ArrowLeft className="h-4 w-4" /> Finance</Link>}
+        actions={<div className="flex flex-wrap gap-2"><Link href="/travel/accounting-dashboard" className="gp-btn gp-btn-ghost">Dashboard</Link><Link href="/travel/opening-balances" className="gp-btn gp-btn-ghost">Opening Balances</Link><Link href="/travel/reconciliation" className="gp-btn gp-btn-ghost">Reconciliation</Link><Link href="/travel/legacy-reconciliation" className="gp-btn gp-btn-ghost">Legacy Center</Link><Link href="/travel/chart-of-accounts" className="gp-btn gp-btn-ghost">Chart of Accounts</Link><Link href="/travel/cost-estimates" className="gp-btn gp-btn-ghost">Estimated vs Actual</Link><Link href="/travel/sales-bridge" className="gp-btn gp-btn-ghost">Sales Bridge</Link><Link href="/travel/finance" className="gp-btn gp-btn-ghost"><ArrowLeft className="h-4 w-4" /> Finance</Link></div>}
       />
 
       {periodError ? <AlertBanner tone="error" message={periodError} /> : null}

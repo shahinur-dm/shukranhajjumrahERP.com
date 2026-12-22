@@ -60,6 +60,7 @@ export async function PUT(req: NextRequest) {
       if (!id) return NextResponse.json({ error: "accounting_mapping_incomplete", message: `Missing mapping for ${role}.` }, { status: 400 });
       const doc = ledgerDocs.find((a) => String(a._id) === id);
       if (!doc) return NextResponse.json({ error: "accounting_mapping_incomplete" }, { status: 400 });
+      if (doc.allowPosting === false) return NextResponse.json({ error: "accounting_mapping_posting_not_allowed", message: `${role} cannot use a ledger account that is not allowed for direct posting.` }, { status: 400 });
       if (!EXPECTED_TYPES[role].includes(String(doc.type))) {
         return NextResponse.json({ error: "accounting_mapping_type_mismatch", message: `${role} must use a ${EXPECTED_TYPES[role].join("/")} ledger account.` }, { status: 400 });
       }
