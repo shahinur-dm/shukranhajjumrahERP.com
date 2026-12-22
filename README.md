@@ -1,74 +1,83 @@
-# Sigma Elevator ERP
+# Shukran Hajj Umrah ERP
 
-Bilingual (বাংলা + English) ERP & POS for elevator sales, spare parts, installation, and service — products, suppliers, purchases, quotations, and stock.
+Enterprise ERP for Hajj & Umrah travel operations, passport/passenger processing, smart invoicing, vendor payables, P&L accounting, Sales & CRM, and HR & Payroll.
 
-## Stack
+- **Production URL:** https://shukranhajjumrah-erp-combd.vercel.app/
+- **Repository:** https://github.com/shahinur-dm/shukranhajjumrahERP.com
 
-- Next.js 16 (App Router) + TypeScript + Tailwind
-- MongoDB (Mongoose) — Product ↔ ProductSupplier ↔ Contact(supplier)
-- next-intl (bn / en)
-- jsPDF + ExcelJS invoices
-- Recharts dashboard
-- GSAP UI motion
+---
 
-## Quick start
+## Today's Release Highlights (2026-12-08)
+
+### 1. Bank & Cash Accounts + Payment Ledger Integration
+- **Unified Account Source of Truth:** Added `Bank & Cash Accounts` management inside **Vendor Pay & P&L** (`/travel/finance`) backed by `Account` and `AccountLedgerEntry`, shared with **Smart Invoices → Pay** (`/travel/invoices`) and **Pay Vendor** dropdowns via `/api/travel/payment-accounts` and `/api/travel/bank-accounts`.
+- **System Cash & Masked Bank Accounts:** Enforced one system-managed `Cash in Hand` account per business alongside user-created bank accounts (masked account numbers across dropdowns, tables, and ledgers).
+- **Opening Balance Cutover:** Supported dated opening balances (`opening_balance` ledger entry) for both bank accounts and `Cash in Hand` without double-counting posted payments or inferring accounts from historical free-text bank names.
+- **Transactional Integrity:** Invoice receipts (`Bank`/`Cash`) and vendor payouts (`Bank`/`Cash`) post atomically inside MongoDB transactions with integer-paisa ledger balance recomputation, unique idempotency protection, concurrent overpay rejection, and account deactivation that preserves historical ledgers.
+- **Role-Based Access & Ledger View:** Per-account ledger modal with running balance and permission-gated source document links, plus role-gated **Manage Bank Accounts** access.
+
+### 2. Passenger by Country Stage Filter
+- Extended the single-select **All Passport Validity** dropdown in **Passenger by Country** (`/travel/passengers/by-country`) with **Medical**, **TTC**, **Finger**, **Clearance**, and **Ticket** filters (`taskStage`).
+- Matches passengers with at least one open (`pending` or `in_progress`) task in the selected stage independently of service type, combined with search and country filters before pagination, while leaving **Pending Work** (`/travel/pending-work`) untouched.
+
+### 3. Passport OCR Engine & Production Build Fixes
+- Integrated local `PaddleOCR` extraction (`a7e0d66`) to improve readable passenger names, issue dates, and addresses in passenger registration.
+- Resolved `sharp` TypeScript typing for Vercel production builds (`9636a7f`).
+
+### 4. MongoDB Atlas & Vercel Production Deployment
+- Configured production and preview `MONGODB_URI` on Vercel to connect to the `shukranhajj` Atlas database and added supporting indexes on `accounts` and `accountledgerentries`.
+- Verified live production authentication, Bank & Cash accounts API, and Country Stage Filter endpoints.
+
+---
+
+## Tech Stack
+
+- **Framework:** Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS
+- **Database:** MongoDB (Atlas in production / in-memory replica set via `mongodb-memory-server` for local isolated verification)
+- **Documents & OCR:** PaddleOCR, Sharp, jsPDF, ExcelJS
+
+---
+
+## Local Setup
 
 ```bash
 npm install
-cp .env.example .env.local
-# set MONGODB_URI and AUTH_SECRET
+# Configure .env.local with MONGODB_URI and AUTH_SECRET
 npm run dev
 ```
 
-Open http://localhost:3000
+Open `http://localhost:3000`.
 
-## Demo login
+### Environment Variables
 
-After first seed (or empty DB bootstrap):
+```env
+MONGODB_URI=mongodb+srv://<USER>:<PASSWORD>@<CLUSTER>/<DB_NAME>
+AUTH_SECRET=<random-secret>
+NEXT_PUBLIC_APP_NAME=Shukran Hajj Umrah ERP
+NEXT_PUBLIC_DEFAULT_LOCALE=en
+```
 
-- Email: `admin@sigmaelevator.bd`
-- Password: `admin123`
+> **Security:** Never commit `.env.local` or database credentials to Git. Set secrets via Vercel Environment Variables for deployments.
 
-Force reseed requires an **admin** session:
+---
+
+## Verification Scripts
+
+Run against a running local Next.js server (`ERP_BASE_URL=http://localhost:3198`):
 
 ```bash
-# POST /api/seed  body: { "force": true }  (must be logged in as admin)
+node scripts/seed-shukran-demo.mjs
+node scripts/verify-bank-cash-and-country-filter.mjs
+node scripts/verify-travel-erp.mjs
+node scripts/verify-master-features.mjs
+node scripts/verify-full-erp-release.mjs
 ```
 
-## Scripts
+---
+
+## Deployment (Vercel)
 
 ```bash
-npm run test:crud      # API CRUD smoke against localhost
-npm run test:amounts   # financial amount checks
+git push origin main
+vercel --prod --yes
 ```
-
-**Security:** Do not commit Mongo credentials. `/api/seed` force wipe is admin-only.
-
-## Environment
-
-```
-MONGODB_URI=mongodb+srv://USER:PASS@cluster.mongodb.net/sigma_elevator_erp
-AUTH_SECRET=change-me-to-a-long-random-string
-NEXT_PUBLIC_APP_NAME=Sigma Elevator ERP
-NEXT_PUBLIC_DEFAULT_LOCALE=bn
-```
-
-For local demo without Docker you can use `MONGODB_URI=memory` (data resets when the process restarts).
-
-## Deploy (Vercel)
-
-1. Push this repo to GitHub
-2. Import in [Vercel](https://vercel.com/new)
-3. Set environment variables (`MONGODB_URI`, `AUTH_SECRET`, …)
-4. Deploy
-
-**Note:** Production needs a real MongoDB Atlas URI — in-memory Mongo does not work on Vercel serverless.
-
-## Modules
-
-- Dashboard KPIs + filters
-- POS / quotations (cash / bKash / Nagad / Rocket / card / cheque / credit)
-- Sales + invoice PDF / Excel
-- Products (supplier price list), Contacts, Purchases, Stock, Expenses
-- Reports, Settings
-- CRM + Manufacturing helpers

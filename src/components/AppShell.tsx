@@ -15,7 +15,7 @@ import {
   Settings,
 } from "lucide-react";
 import { NavSidebar } from "@/components/NavSidebar";
-import { BrandLogo } from "@/components/BrandLogo";
+import { BrandLogo, DualBrandLogos } from "@/components/BrandLogo";
 import { BRAND } from "@/lib/brand";
 import { navForPermissions, navForRole, type NavItem } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
@@ -341,17 +341,15 @@ export function AppShell({
                   title={bn ? "কোম্পানি লোগো আপলোড" : "Upload company logo"}
                   className="block w-full text-left cursor-pointer group"
                 >
-                  <BrandLogo
-                    variant="full"
+                  <DualBrandLogos
                     customUrl={logo}
-                    className="h-20 w-full rounded-xl border border-[#38BDF8]/40 bg-white px-3 py-1.5 shadow-sm transition group-hover:border-[#0EA5E9]"
+                    className="h-20 w-full rounded-xl border border-[#38BDF8]/40 bg-white px-2.5 py-1.5 shadow-sm transition group-hover:border-[#0EA5E9]"
                   />
                 </button>
               ) : (
-                <BrandLogo
-                  variant="full"
+                <DualBrandLogos
                   customUrl={logo}
-                  className="h-20 w-full rounded-xl border border-[#38BDF8]/40 bg-white px-3 py-1.5 shadow-sm"
+                  className="h-20 w-full rounded-xl border border-[#38BDF8]/40 bg-white px-2.5 py-1.5 shadow-sm"
                 />
               )}
               <div className="mt-1.5 flex items-center justify-between px-0.5">
@@ -513,10 +511,10 @@ export function AppShell({
           </button>
 
           <Link href="/dashboard" className="flex items-center gap-2 min-w-0">
-            <BrandLogo
-              variant="mark"
+            <DualBrandLogos
               customUrl={logo}
-              className="h-9 w-9 border border-[var(--gp-line-strong)] shadow-xs"
+              compact
+              className="h-10 w-[116px] sm:h-11 sm:w-[144px] rounded-lg border border-[var(--gp-line-strong)] px-1.5 sm:px-2 shadow-xs"
             />
             <div className="min-w-0 hidden sm:block">
               <p className="truncate text-[0.86rem] font-extrabold leading-tight tracking-tight text-[var(--gp-ink)]">

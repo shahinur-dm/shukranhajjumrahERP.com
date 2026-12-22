@@ -19,7 +19,7 @@ import {
   ClipboardCheck,
   MapPin,
 } from "lucide-react";
-import { BrandLogo } from "@/components/BrandLogo";
+import { DualBrandLogos } from "@/components/BrandLogo";
 import { BRAND } from "@/lib/brand";
 
 export default function LoginPage() {
@@ -138,9 +138,8 @@ export default function LoginPage() {
     <div className="erp-login-grid">
       <aside className="erp-login-panel">
         <div className="erp-login-brand">
-          <BrandLogo
-            variant="full"
-            className="h-24 w-28 shrink-0 rounded-xl border border-[#38BDF8]/40 bg-white px-2.5 py-2 shadow-md"
+          <DualBrandLogos
+            className="h-16 w-[184px] sm:h-[72px] sm:w-[208px] shrink-0 rounded-xl border border-[#38BDF8]/40 bg-white px-2.5 py-1.5 shadow-md"
           />
           <div>
             <p className="text-[1rem] font-extrabold leading-tight">{bn ? BRAND.appNameBn : BRAND.appName}</p>
@@ -212,9 +211,9 @@ export default function LoginPage() {
         <form onSubmit={onSubmit} className="erp-login-card">
           <div className="erp-login-card-top">
             <div className="erp-login-card-brand">
-              <BrandLogo
-                variant="full"
-                className="h-16 w-20 shrink-0 rounded-xl border border-[var(--gp-line-strong)] bg-white p-1.5 shadow-xs"
+              <DualBrandLogos
+                compact
+                className="h-12 w-[132px] sm:h-14 sm:w-[158px] shrink-0 rounded-xl border border-[var(--gp-line-strong)] bg-white px-2 py-1 shadow-xs"
               />
               <div>
                 <p className="erp-login-card-name">{bn ? BRAND.appNameBn : BRAND.appName}</p>
