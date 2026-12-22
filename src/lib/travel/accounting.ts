@@ -4,6 +4,7 @@ import { toPaisa, fromPaisa } from "@/lib/travel/payment-accounts";
 import { JournalEntry, LedgerAccount, nextSeq } from "@/models";
 import { TravelAccountingConfig } from "@/models/travel";
 import { assertAccountingPeriodOpen } from "@/lib/travel/period-lock";
+import type { RecognitionMode, RecognitionServiceKey } from "@/lib/travel/recognition-policy";
 
 export const TRAVEL_ACCOUNT_ROLES = [
   "receivable",
@@ -39,9 +40,11 @@ export type TravelAccountingConfigDoc = {
   accounts: Partial<Record<TravelAccountRole, unknown>>;
   wallets: Array<{ walletId: unknown; ledgerAccountId: unknown }>;
   recognition?: {
-    mode?: "invoice_issue" | "completion";
+    mode?: RecognitionMode;
+    services?: Partial<Record<RecognitionServiceKey, RecognitionMode>>;
     approvedAt?: Date | string | null;
     approvedBy?: unknown;
+    approvalReference?: string | null;
     note?: string;
   };
   updatedAt?: Date;

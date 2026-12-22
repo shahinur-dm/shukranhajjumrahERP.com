@@ -15,6 +15,7 @@ import {
   type ShareLike,
 } from "@/lib/travel/passenger-shares";
 import { getTravelAccountingConfig, postTravelJournal } from "@/lib/travel/accounting";
+import { resolveRecognitionModeForPurpose } from "@/lib/travel/recognition-policy";
 import {
   AgentLedgerEntry,
   HajjRegistration,
@@ -195,10 +196,11 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
     if (!String(input.historicalPaymentApprovalReference || "").trim()) throw new Error("historical_payment_approval_required");
   }
   const accountingConfig = await getTravelAccountingConfig();
-  const recognitionMode: "invoice_issue" | "completion" =
-    accountingConfig?.recognition?.mode === "completion" && accountingConfig.recognition.approvedAt
-      ? "completion"
-      : "invoice_issue";
+  // Per-service policy (fallback: legacy global mode; no approvedAt = invoice issue).
+  const recognitionMode: "invoice_issue" | "completion" = resolveRecognitionModeForPurpose(
+    accountingConfig?.recognition,
+    { code: purpose.code, name: purpose.name },
+  );
 
   // Multi-passenger invoice shares. When shares exist, every parent total is derived from
   // the sum of shares so the consolidated invoice can never drift from passenger balances.

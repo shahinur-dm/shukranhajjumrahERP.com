@@ -1131,9 +1131,21 @@ const TravelAccountingConfigSchema = new Schema(
       deferredRevenue: { type: Schema.Types.ObjectId, ref: "LedgerAccount", default: null },
     },
     recognition: {
+      /** Legacy global mode retained for backward compatibility and as the per-key fallback. */
       mode: { type: String, enum: ["invoice_issue", "completion"], default: "invoice_issue" },
+      /** Per-service revenue recognition policy. */
+      services: {
+        hajj: { type: String, enum: ["invoice_issue", "completion"], default: "invoice_issue" },
+        umrah: { type: String, enum: ["invoice_issue", "completion"], default: "invoice_issue" },
+        visa: { type: String, enum: ["invoice_issue", "completion"], default: "invoice_issue" },
+        flight_ticketing: { type: String, enum: ["invoice_issue", "completion"], default: "invoice_issue" },
+        medical: { type: String, enum: ["invoice_issue", "completion"], default: "invoice_issue" },
+        visit_visa: { type: String, enum: ["invoice_issue", "completion"], default: "invoice_issue" },
+        other: { type: String, enum: ["invoice_issue", "completion"], default: "invoice_issue" },
+      },
       approvedAt: { type: Date, default: null },
       approvedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+      approvalReference: { type: String, default: "" },
       note: { type: String, default: "" },
     },
     wallets: [

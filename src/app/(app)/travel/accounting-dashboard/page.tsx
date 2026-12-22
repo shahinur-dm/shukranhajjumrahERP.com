@@ -229,6 +229,8 @@ export default function AccountingDashboardPage() {
                 <Link href="/travel/cost-estimates" className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold hover:border-sky-300">Estimated vs Actual <ArrowRight className="h-3.5 w-3.5" /></Link>
                 <Link href="/travel/chart-of-accounts" className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold hover:border-sky-300">Chart of Accounts <ArrowRight className="h-3.5 w-3.5" /></Link>
                 <Link href="/travel/accounting-controls" className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold hover:border-sky-300">Payroll, Office & Recovery <ArrowRight className="h-3.5 w-3.5" /></Link>
+                <Link href="/travel/accounting-readiness" className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold hover:border-sky-300">Accounting Readiness Center <ArrowRight className="h-3.5 w-3.5" /></Link>
+                <Link href="/travel/accounting-settings" className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold hover:border-sky-300">Accounting Settings &amp; Policies <ArrowRight className="h-3.5 w-3.5" /></Link>
               </div>
             </section>
           </div>

@@ -3,6 +3,14 @@ import { connectDB } from "@/lib/db";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { recordTravelAudit } from "@/lib/travel/defaults";
 import { TRAVEL_ACCOUNT_ROLES, type TravelAccountRole } from "@/lib/travel/accounting";
+import {
+  configuredRecognitionServices,
+  normalizeRecognitionMode,
+  RECOGNITION_SERVICE_KEYS,
+  validateRecognitionServices,
+  type RecognitionMode,
+  type RecognitionServices,
+} from "@/lib/travel/recognition-policy";
 import { Account, LedgerAccount } from "@/models";
 import { TravelAccountingConfig } from "@/models/travel";
 
@@ -44,11 +52,48 @@ export async function PUT(req: NextRequest) {
   const { session, error } = await requireTravelPermission("travel:finance.manage");
   if (error || !session) return error!;
   await connectDB();
-  const body = await req.json();
+  const body = await req.json().catch(() => ({}));
   const enabled = Boolean(body.enabled);
   const accounts = (body.accounts || {}) as Record<string, string>;
   const walletRows = Array.isArray(body.wallets) ? body.wallets : [];
-  const recognitionMode = body.recognition?.mode === "completion" ? "completion" : "invoice_issue";
+  const recognitionInput =
+    body.recognition && typeof body.recognition === "object" && !Array.isArray(body.recognition)
+      ? (body.recognition as Record<string, unknown>)
+      : {};
+  const existingRecognition = (await TravelAccountingConfig.findOne({ key: "default" })
+    .select("recognition")
+    .lean()) as { recognition?: { approvedAt?: Date | string | null; approvalReference?: string | null; services?: Partial<Record<string, string | null>> | null; mode?: string | null } } | null;
+  const recognitionProvided = Object.keys(recognitionInput).length > 0;
+  const serviceInputProvided =
+    recognitionInput.services !== undefined || recognitionInput.serviceModes !== undefined;
+  let recognitionServices: RecognitionServices;
+  if (serviceInputProvided) {
+    const parsedServices = validateRecognitionServices(recognitionInput.services ?? recognitionInput.serviceModes);
+    if (!parsedServices.ok) {
+      return NextResponse.json({ error: parsedServices.error, message: parsedServices.message }, { status: 400 });
+    }
+    recognitionServices = parsedServices.services;
+  } else if (recognitionInput.mode !== undefined) {
+    // Legacy callers use one global mode. Apply it to every service so the
+    // historical completion-mode behavior remains intact after the migration
+    // to per-service recognition settings.
+    const globalMode: RecognitionMode = normalizeRecognitionMode(recognitionInput.mode);
+    recognitionServices = Object.fromEntries(
+      RECOGNITION_SERVICE_KEYS.map((key) => [key, globalMode]),
+    ) as RecognitionServices;
+  } else {
+    recognitionServices = configuredRecognitionServices(existingRecognition?.recognition ?? null);
+  }
+  const recognitionMode: RecognitionMode = recognitionInput.mode !== undefined
+    ? normalizeRecognitionMode(recognitionInput.mode)
+    : recognitionProvided
+      ? (Object.values(recognitionServices).includes("completion") ? "completion" : "invoice_issue")
+      : normalizeRecognitionMode(existingRecognition?.recognition?.mode);
+  const hasCompletion =
+    recognitionMode === "completion" || Object.values(recognitionServices).includes("completion");
+  const approvalReference = hasCompletion
+    ? String(recognitionInput.approvalReference ?? existingRecognition?.recognition?.approvalReference ?? "").trim()
+    : "";
 
   const ledgerIds = [...new Set([...TRAVEL_ACCOUNT_ROLES.map((role) => String(accounts[role] || "")).filter(Boolean), ...walletRows.map((w: { ledgerAccountId?: unknown }) => String(w.ledgerAccountId || ""))])];
   if (ledgerIds.some((id) => !id)) return NextResponse.json({ error: "accounting_mapping_incomplete" }, { status: 400 });
@@ -87,9 +132,13 @@ export async function PUT(req: NextRequest) {
         wallets: walletRows.map((w: { walletId?: unknown; ledgerAccountId?: unknown }) => ({ walletId: w.walletId, ledgerAccountId: w.ledgerAccountId })),
         recognition: {
           mode: recognitionMode,
-          approvedAt: recognitionMode === "completion" ? new Date() : null,
-          approvedBy: recognitionMode === "completion" ? session.id : null,
-          note: String(body.recognition?.note || "").trim(),
+          services: recognitionServices,
+          approvedAt: hasCompletion
+            ? (existingRecognition?.recognition?.approvedAt ?? new Date())
+            : null,
+          approvedBy: hasCompletion ? session.id : null,
+          approvalReference,
+          note: String(recognitionInput.note || "").trim(),
         },
         updatedBy: session.id,
         updatedByName: session.name,
