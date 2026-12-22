@@ -8,6 +8,7 @@ import {
   periodBounds,
   periodLabelFromKey,
 } from "@/lib/payroll";
+import { clearDemoAirTicketsData, seedAirTicketsDemoData } from "@/lib/travel/air-ticket-demo";
 import { ensureTravelDefaults } from "@/lib/travel/defaults";
 import {
   applyPaymentToHajjInstallments,
@@ -183,6 +184,7 @@ export async function resetShukranDemoData() {
     EmployeeLeave.deleteMany({ reason: /\[SHUKRAN-DEMO\]/ }),
     Payslip.deleteMany({ slipNo: /^SHU-PAYSLIP-D/ }),
     TravelPackage.deleteMany(tagFilter),
+    clearDemoAirTicketsData(),
   ]);
 
   return {
@@ -257,6 +259,7 @@ export async function runShukranDemoSeed(opts: DemoSeedOptions = {}) {
         customerPayments: 500,
         vendorBills: 300,
         vendorPayments: 200,
+        airTickets: 14,
         purchases: 100,
         expenses: 100,
         crmLeads: 150,
@@ -1609,6 +1612,12 @@ export async function runShukranDemoSeed(opts: DemoSeedOptions = {}) {
   }
   await Payslip.insertMany(payslipBulk);
 
+  // Seed 14 realistic Air Tickets & Manifest records + customer/vendor ledger movements
+  const airTicketsSeedRes = await seedAirTicketsDemoData({
+    actorId: String(adminUser._id),
+    actorName: adminUser.name,
+  });
+
   // Sync TravelCounter sequence values past all demo codes
   await Promise.all([
     TravelCounter.updateOne({ _id: "travel_pax_code" }, { $set: { seq: 500 } }, { upsert: true }),
@@ -1669,6 +1678,7 @@ export async function runShukranDemoSeed(opts: DemoSeedOptions = {}) {
       customerPayments: await TravelPayment.countDocuments({ isReversed: false }),
       vendorBills: await VendorBill.countDocuments({ isVoided: false }),
       vendorPayments: await VendorPayment.countDocuments({ isReversed: false }),
+      airTickets: airTicketsSeedRes.totalDemoTickets ?? 0,
       travelExpenses: await TravelExpense.countDocuments({ isVoided: false }),
       purchases: await Purchase.countDocuments(),
       crmLeads: await Lead.countDocuments(),
