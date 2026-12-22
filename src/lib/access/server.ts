@@ -62,6 +62,24 @@ export async function ensureAccessRoles(): Promise<void> {
       );
     }
     await AccessMeta.updateOne({ key: "permissionVersion" }, { $setOnInsert: { value: 1 } }, { upsert: true });
+
+    const airSeeded = await AccessMeta.findOne({ key: "airTicketsSeededV1" }).lean();
+    if (!airSeeded) {
+      for (const roleKey of SYSTEM_ROLE_KEYS) {
+        const defaultGrant = defaultGrantsFor(roleKey)["air-tickets"];
+        if (defaultGrant?.length) {
+          await AccessRole.updateOne(
+            { key: roleKey, "grants.air-tickets": { $exists: false } },
+            { $set: { "grants.air-tickets": defaultGrant } },
+          );
+        }
+      }
+      await AccessMeta.updateOne(
+        { key: "airTicketsSeededV1" },
+        { $setOnInsert: { value: 1 } },
+        { upsert: true },
+      );
+    }
   })();
   try {
     await seedPromise;

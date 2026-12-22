@@ -96,6 +96,11 @@ export const MODULE_TREE: ModuleNode[] = [
         label: "Master Due List",
         actions: ["view", "receive_payment", "print", "export"],
       },
+      {
+        key: "air-tickets",
+        label: "Air Tickets & Manifest",
+        actions: ["view", "create", "edit", "delete", "receive_payment", "manage_flight", "print", "export"],
+      },
     ],
   },
   {
@@ -208,6 +213,7 @@ export function pageRequirement(pathname: string): string[] | null {
   if (p.startsWith("/travel/hajj")) return ["hajj-management"];
   if (p.startsWith("/travel/flights")) return ["flight-list"];
   if (p.startsWith("/travel/due-list")) return ["master-due-list"];
+  if (p.startsWith("/travel/air-tickets")) return ["air-tickets"];
   if (p.startsWith("/travel/invoices")) return ["invoices"];
   if (p.startsWith("/travel/finance")) return ["vendor-finance"];
   if (p.startsWith("/travel/management-profit")) return ["vendor-finance"];
@@ -375,6 +381,12 @@ export function apiRequirement(method: string, pathname: string, search: URLSear
       if (sub.includes("/export")) return { modules: ["master-due-list"], action: "export" };
       return { modules: ["master-due-list"], action: generic };
     }
+    if (sec === "air-tickets") {
+      if (sub.includes("/export")) return { modules: ["air-tickets"], action: "export" };
+      if (sub.includes("/payments")) return { modules: ["air-tickets"], action: "receive_payment" };
+      if (sub.includes("/refunds")) return { modules: ["air-tickets"], action: "edit" };
+      return { modules: ["air-tickets"], action: generic };
+    }
     if (sec === "invoices") {
       if (sub.includes("/pdf")) return { modules: ["invoices"], action: "print" };
       if (m === "POST" && parts.length === 3) return { modules: ["invoices"], action: "receive_payment" };
@@ -390,10 +402,10 @@ export function apiRequirement(method: string, pathname: string, search: URLSear
       return { modules: ["vendor-finance"], action: generic };
     }
     if (sec === "payment-accounts") {
-      return { modules: ["vendor-finance", "invoices", "hajj-management", "umrah-groups", "flight-list", "master-due-list"], action: "view" };
+      return { modules: ["vendor-finance", "invoices", "hajj-management", "umrah-groups", "flight-list", "master-due-list", "air-tickets"], action: "view" };
     }
     if (sec === "bank-accounts") {
-      if (m === "GET") return { modules: ["vendor-finance", "invoices", "hajj-management", "umrah-groups"], action: "view" };
+      if (m === "GET") return { modules: ["vendor-finance", "invoices", "hajj-management", "umrah-groups", "air-tickets"], action: "view" };
       return { modules: ["vendor-finance"], action: generic };
     }
     if (sec === "expenses") {

@@ -80,11 +80,14 @@ type LedgerEntryDoc = {
     | "travel_payroll_payment"
     | "travel_office_expense"
     | "travel_commission_recovery"
+    | "air_ticket_payment"
+    | "air_ticket_vendor_payment"
+    | "air_ticket_refund"
     | "payment_reversal";
   sourceId: unknown;
   sourceNo?: string;
   transactionRef?: string;
-  referenceType: "opening" | "invoice" | "vendor_bill" | "receipt" | "payout" | "payroll" | "expense" | "refund";
+  referenceType: "opening" | "invoice" | "vendor_bill" | "receipt" | "payout" | "payroll" | "expense" | "refund" | "air_ticket";
   referenceId?: unknown;
   referenceNo?: string;
   note?: string;
@@ -794,10 +797,13 @@ export async function postAccountMovement(input: {
     | "travel_commission_recovery"
     | "travel_internal_transfer_out"
     | "travel_internal_transfer_in"
+    | "air_ticket_payment"
+    | "air_ticket_vendor_payment"
+    | "air_ticket_refund"
     | "payment_reversal";
   sourceId: unknown;
   sourceNo: string;
-  referenceType: "invoice" | "vendor_bill" | "receipt" | "payout" | "payroll" | "expense" | "refund" | "transfer";
+  referenceType: "invoice" | "vendor_bill" | "receipt" | "payout" | "payroll" | "expense" | "refund" | "transfer" | "air_ticket";
   referenceId: unknown;
   referenceNo: string;
   transactionRef?: string;

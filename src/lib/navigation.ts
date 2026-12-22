@@ -24,6 +24,7 @@ import {
   ClipboardList,
   Globe,
   Plane,
+  Ticket,
 } from "lucide-react";
 
 export type NavItem = {
@@ -53,6 +54,7 @@ export const NAV_TREE: NavItem[] = [
       { href: "/travel/hajj", labelKey: "nav.travelHajj", icon: CalendarDays },
       { href: "/travel/flights", labelKey: "nav.travelFlights", icon: Plane },
       { href: "/travel/due-list", labelKey: "nav.travelDueList", icon: Wallet },
+      { href: "/travel/air-tickets", labelKey: "nav.travelAirTickets", icon: Ticket },
     ],
   },
   { href: "/travel/invoices", labelKey: "nav.travelInvoices", icon: Receipt },
@@ -128,6 +130,7 @@ const VIEWER_HREFS = new Set([
   "/travel/hajj",
   "/travel/flights",
   "/travel/due-list",
+  "/travel/air-tickets",
   "/travel/invoices",
   "/travel/finance",
   "/contacts/customers",
@@ -147,6 +150,7 @@ const CASHIER_HREFS = new Set([
   "/travel/hajj",
   "/travel/flights",
   "/travel/due-list",
+  "/travel/air-tickets",
   "/travel/invoices",
   "/contacts/customers",
   "/pos?mode=quotation",
@@ -168,6 +172,7 @@ const ACCOUNTANT_HREFS = new Set([
   "/travel/hajj",
   "/travel/flights",
   "/travel/due-list",
+  "/travel/air-tickets",
   "/travel/invoices",
   "/travel/finance",
   "/hr/payroll",

@@ -170,7 +170,8 @@
     "travelInvoices": "Smart Invoices",
     "travelFinance": "Vendor Pay & P&L",
     "travelFlights": "Flight List",
-    "travelDueList": "Master Due List"
+    "travelDueList": "Master Due List",
+    "travelAirTickets": "Air Tickets & Manifest"
   },
   "auth": {
     "welcome": "Welcome",

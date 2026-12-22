@@ -168,7 +168,8 @@
     "travelInvoices": "স্মার্ট ইনভয়েস",
     "travelFinance": "ভেন্ডর পেমেন্ট ও লাভ-ক্ষতি",
     "travelFlights": "Flight List",
-    "travelDueList": "Master Due List"
+    "travelDueList": "Master Due List",
+    "travelAirTickets": "Air Tickets & Manifest"
   },
   "auth": {
     "welcome": "স্বাগতম",
