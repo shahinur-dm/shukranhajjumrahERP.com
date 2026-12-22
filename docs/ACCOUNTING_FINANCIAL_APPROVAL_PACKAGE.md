@@ -6,6 +6,25 @@ Status: **APPROVAL PENDING — no production financial corrections, mappings or 
 
 This package records the actual production findings, the root causes, the proposed treatments and the exact decisions required before production accounting can be activated. Technical authorization to deploy the application is not approval of these financial treatments.
 
+## 0. Critical data-provenance finding
+
+The production database currently contains demo/QA-seeded records, not a verified live accounting ledger:
+
+| Collection | Total records | Demo-marked records |
+|---|---:|---:|
+| Travel invoices | 357 | 350 |
+| Travel payments | 510 | 500 |
+| Vendor bills | 301 | 300 |
+| Expenses | 100 | 100 |
+| Payslips | 81 | 60 |
+
+Records carry notes/descriptions such as `[DEMO]`, `[SHUKRAN-DEMO]` and `QA Purposes`. The legacy amounts and source-data gaps in this package originate from these demo records. Before real production accounting can be activated, management must decide either to:
+
+- provision/confirm a real production dataset and migrate genuine opening balances; or
+- explicitly approve accounting activation on this dataset for demonstration/UAT/training only, with that limitation recorded.
+
+This is a mandatory source-data decision. No demo record has been deleted or overwritten.
+
 ---
 
 ## 1. Actual production position (recalculated)
@@ -60,6 +79,7 @@ The historical report's 4,441,500 wallet/GL difference was a staging figure. It 
 
 The following must be supplied/confirmed by authorized management/accounting:
 
+0. Confirm whether the production database (containing majorities of `[DEMO]` and `QA Purposes` records) is to be treated as real accounting data, replaced with a verified live dataset, or explicitly approved for UAT/training only.
 1. Verified cash count, bank statements and mobile-banking statements as of an approved cut-over date.
 2. Opening accounts receivable and payable aging by customer/agent/vendor as of that date, and confirmation of whether the stored subledger balances are complete.
 3. Customer and agent advances, vendor advances, commission payable, salary payable, employee advances and other liabilities as of that date.

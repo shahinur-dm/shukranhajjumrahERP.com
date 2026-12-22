@@ -40,6 +40,7 @@ Status legend: `NOT STARTED` | `IN PROGRESS` | `IMPLEMENTED` | `TESTED` | `VERIF
 6. Post-opening source/wallet coverage mismatch (after the 2026-12-05 wallet-opening date): 51 customer payments totaling 5,858,004 have only 10 wallet entries totaling 2,724,000, leaving 3,134,004 unrecorded in wallets; 22 vendor payments totaling 1,113,380 have only 4 wallet entries totaling 32,000, leaving 1,081,380 unrecorded. Two post-opening expenses (8,800) also have no wallet entries.
 7. Pre-opening travel wallet flows imply 22,047,460 net (customer payments 37,695,745 less vendor payments 15,648,285), but recorded wallet openings total only 4,220,000. The 17,827,460 gap has no cash/bank/capital/drawings evidence in the production database.
 8. The 41-account template itself lacks Tax Payable, Sales Payment Clearing, Payment Clearing and Discounts & Allowances accounts required by the master prompt. The approval package recommends four additional accounts, bringing the proposed production ledger count to 47 (4 existing + 39 template missing + 4 new).
+9. **Critically, the production database is predominantly demo/QA-seeded:** 350/357 travel invoices, 500/510 payments, 300/301 vendor bills, 100/100 expenses and 60/81 payslips are demo-marked (`[DEMO]`, `[SHUKRAN-DEMO]`, `QA Purposes`). The historical balances and gaps originate from this demo data. Management must confirm data provenance before any real production activation.
 
 ## B. Chart of Accounts and mapping
 
@@ -129,6 +130,8 @@ Status legend: `NOT STARTED` | `IN PROGRESS` | `IMPLEMENTED` | `TESTED` | `VERIF
 Consolidated package document: `docs/ACCOUNTING_FINANCIAL_APPROVAL_PACKAGE.md`.
 
 Production accounting activation MUST NOT proceed until authorized users approve, in writing, the consolidated approval package containing:
+
+- confirmation that the production dataset is genuine or explicit UAT/training-only approval for the demo-seeded dataset;
 
 - the 39 missing COA accounts and mapping;
 - the wallet account mapping and opening balance treatment;

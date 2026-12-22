@@ -7,9 +7,11 @@ Production DB: `shukranhajj`
 
 ## Final status
 
-**BLOCKED — FINANCIAL APPROVAL / SOURCE DATA REQUIRED**
+**BLOCKED — SOURCE DATA PROVENANCE / FINANCIAL APPROVAL REQUIRED**
 
 Technical accounting controls, readiness visibility, policy configuration and deployment are implemented and verified. Production accounting is **not activated** because the financial corrections and migration approach require explicit approvals and source evidence that are not present in the database.
+
+Critical finding: the production database is predominantly demo/QA-seeded data. Of 357 travel invoices, 350 are demo-marked; of 510 payments, 500; of 301 vendor bills, 300; of 100 expenses, 100; of 81 payslips, 60. Records carry notes such as `[DEMO]`, `[SHUKRAN-DEMO]` and `QA Purposes`. Production cannot be declared a real reconciled ledger until management either supplies genuine production data or explicitly approves this dataset for UAT/training only.
 
 No production journals, ledger openings, invoice/payment changes, COA accounts, mappings or legacy corrections were posted.
 
@@ -146,6 +148,7 @@ Future commission offset and shared-credit tax adjustment remain not implemented
 
 ## 16. Outstanding source-data and approval requirements
 
+0. **Data provenance:** confirm whether the production dataset (majority demo/QA-marked) is genuine, must be replaced/migrated from real source data, or is explicitly accepted for UAT/training only.
 1. Approve the production COA: 39 missing template accounts plus the four additional required accounts (1004 Payment Clearing, 1230 Sales Payment Clearing, 2300 Tax Payable, 4080 Discounts & Allowances).
 2. Approve baseline role mappings and wallet mappings.
 3. Provide verified opening source data: cash/bank/mobile statements at the cut-over date, opening AR/AP aging, advances, commission/salary liabilities, capital, retained earnings and owner drawings.
