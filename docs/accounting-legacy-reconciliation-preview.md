@@ -1,6 +1,6 @@
 # Shukran Hajj ERP — Legacy Reconciliation Preview (Dry Run)
 
-Generated: 2026-12-21T18:35:53.386Z
+Generated: 2026-12-22T11:14:19.408Z
 Database: **shukranhajj_p1_staging** (staging only). **No writes performed. Production untouched.**
 
 > This preview is designed for explicit business approval. It does not classify unmatched balances, write off balances, or post journals. Migration scripts remain dry-run only until approved.
@@ -11,9 +11,9 @@ Database: **shukranhajj_p1_staging** (staging only). **No writes performed. Prod
 - legacyInvoiceDiscount: BDT 5,000.00
 - orphanDirectEntryTotal: BDT 990.00
 - orphanDirectEntryCount: BDT 10.00
-- walletTotal: BDT 11,307,500.00
-- glCashTotal: BDT 6,866,000.00
-- glCashCachedTotal: BDT 8,786,000.00
+- walletTotal: BDT 12,395,500.00
+- glCashTotal: BDT 7,954,000.00
+- glCashCachedTotal: BDT 9,874,000.00
 - walletGlDifference: BDT 4,441,500.00
 - cachedWalletGlDifference: BDT 2,521,500.00
 - cachedVsDerivedGlDifference: BDT 1,920,000.00
@@ -97,11 +97,11 @@ Database: **shukranhajj_p1_staging** (staging only). **No writes performed. Prod
 **Proposed correction options (dry-run, not posted):**
 - **Option A:** Agent owes (receivable): Dr AR / Cr Opening Balance Equity
   - Required approval: business approves that each listed agent owes the opening balance; obtain supporting statements
-  - Before/after: {"account1200":{"before":2594500,"after":3038500},"account3000":{"before":2200,"after":-441800},"account2100":{"before":-7700,"after":-7700}}
+  - Before/after: {"account1200":{"before":3476000,"after":3920000},"account3000":{"before":2800,"after":-441200},"account2100":{"before":-9800,"after":-9800}}
   - Dry-run validation: {"debit":444000,"credit":444000,"balanced":true}
 - **Option B:** Advance held (liability): Dr Opening Balance Equity / Cr Customer & Agent Advances
   - Required approval: business approves that each listed opening balance is an advance held on behalf of the agent
-  - Before/after: {"account1200":{"before":2594500,"after":2594500},"account3000":{"before":2200,"after":446200},"account2100":{"before":-7700,"after":-451700}}
+  - Before/after: {"account1200":{"before":3476000,"after":3476000},"account3000":{"before":2800,"after":446800},"account2100":{"before":-9800,"after":-453800}}
   - Dry-run validation: {"debit":444000,"credit":444000,"balanced":true}
 
 **Rollback:** No changes have been made. If an approved migration is later executed, reverse the migration journal(s) by postingKey and restore the prior AgentLedger opening records from backup; do not delete history.
@@ -162,7 +162,7 @@ Database: **shukranhajj_p1_staging** (staging only). **No writes performed. Prod
 **Proposed correction options (dry-run, not posted):**
 - **Option A_BACKFILL:** Approve the BDT 5,000 'managemnt' adjustment as an authorized historical discount and include it in the legacy invoice/receipt backfill
   - Required approval: management approves the historical discount, and Finance approves the legacy invoice/receipt backfill and wallet mapping
-  - Before/after: {"revenue4001":{"before":-4839000,"after":-5024000},"discount4900":{"before":104000,"after":109000},"receivable1200":{"before":2594500,"after":2594500}}
+  - Before/after: {"revenue4001":{"before":-5856000,"after":-6041000},"discount4900":{"before":145000,"after":150000},"receivable1200":{"before":3476000,"after":3476000}}
   - Dry-run validation: {"debit":365000,"credit":365000,"balanced":true}
 - **Option B_REVERSE:** Reverse the unapproved BDT 5,000 discount in the AgentLedger (restore 5,000 due) and collect/recover from the agent; no GL discount is recognized.
   - Required approval: management confirms the discount was not authorized and authorizes collection
@@ -306,9 +306,9 @@ Database: **shukranhajj_p1_staging** (staging only). **No writes performed. Prod
 
 ## Wallet balances versus General Ledger cash/bank/mobile accounts
 
-- **Discrepancy:** Wallets total BDT 11,307,500.00 while journal-derived GL cash/bank/mobile accounts total BDT 6,866,000.00; difference BDT 4,441,500.00. The cached LedgerAccount.balance fields total BDT 8,786,000.00 (wallet difference BDT 2,521,500.00); cached-vs-journal difference is BDT 1,920,000.00. Opening balances alone differ by BDT 1,920,000.00; a residual remains that requires ledger-by-ledger bank/cash reconciliation.
+- **Discrepancy:** Wallets total BDT 12,395,500.00 while journal-derived GL cash/bank/mobile accounts total BDT 7,954,000.00; difference BDT 4,441,500.00. The cached LedgerAccount.balance fields total BDT 9,874,000.00 (wallet difference BDT 2,521,500.00); cached-vs-journal difference is BDT 1,920,000.00. Opening balances alone differ by BDT 1,920,000.00; a residual remains that requires ledger-by-ledger bank/cash reconciliation.
 - **Required approval:** Per-account bank/cash reconciliation and explicit correction approval. No plug figure is proposed in this dry-run.
-- **Current accounting impact:** walletTotal: BDT 11,307,500.00; glCashTotal: BDT 6,866,000.00; glCashCachedTotal: BDT 8,786,000.00; difference: BDT 4,441,500.00; cachedDifference: BDT 2,521,500.00; cachedVsDerivedDifference: BDT 1,920,000.00; walletOpeningTotal: BDT 4,220,000.00; glOpeningTotal: BDT 2,300,000.00; openingDifference: BDT 1,920,000.00; residualAfterOpeningDifference: BDT 2,521,500.00
+- **Current accounting impact:** walletTotal: BDT 12,395,500.00; glCashTotal: BDT 7,954,000.00; glCashCachedTotal: BDT 9,874,000.00; difference: BDT 4,441,500.00; cachedDifference: BDT 2,521,500.00; cachedVsDerivedDifference: BDT 1,920,000.00; walletOpeningTotal: BDT 4,220,000.00; glOpeningTotal: BDT 2,300,000.00; openingDifference: BDT 1,920,000.00; residualAfterOpeningDifference: BDT 2,521,500.00
 
 **Original records:**
 ```json
@@ -319,7 +319,7 @@ Database: **shukranhajj_p1_staging** (staging only). **No writes performed. Prod
       "name": "Dutch-Bangla Bank PLC",
       "type": "bank",
       "isActive": true,
-      "balance": 2739500,
+      "balance": 2880500,
       "openingBalance": 1120000
     },
     {
@@ -335,7 +335,7 @@ Database: **shukranhajj_p1_staging** (staging only). **No writes performed. Prod
       "name": "bKash - Main",
       "type": "bkash",
       "isActive": true,
-      "balance": 310000,
+      "balance": 515000,
       "openingBalance": 0
     },
     {
@@ -343,7 +343,7 @@ Database: **shukranhajj_p1_staging** (staging only). **No writes performed. Prod
       "name": "Cash in Hand",
       "type": "cash",
       "isActive": true,
-      "balance": 5807500,
+      "balance": 6549500,
       "openingBalance": 650000
     }
   ],
@@ -351,19 +351,19 @@ Database: **shukranhajj_p1_staging** (staging only). **No writes performed. Prod
     {
       "code": "1001",
       "name": "Cash in Hand",
-      "cachedBalance": 4574000,
+      "cachedBalance": 5316000,
       "openingBalance": 500000
     },
     {
       "code": "1002",
       "name": "Bank Accounts",
-      "cachedBalance": 3902000,
+      "cachedBalance": 4043000,
       "openingBalance": 1800000
     },
     {
       "code": "1003",
       "name": "Mobile Banking",
-      "cachedBalance": 310000,
+      "cachedBalance": 515000,
       "openingBalance": 0
     }
   ]
@@ -372,11 +372,11 @@ Database: **shukranhajj_p1_staging** (staging only). **No writes performed. Prod
 **Proposed correction options (dry-run, not posted):**
 - **Option A_GL_TO_WALLET:** After independent bank/cash statement reconciliation confirms wallets are correct, post the approved differences to the mapped journal-derived GL cash/bank accounts against Opening Balance Equity (exact per-account amounts must be agreed; cached balances also require correction/revalidation).
   - Required approval: Bank/cash reconciliations and Finance approval; the precise accounts and amounts must be agreed first
-  - Before/after: {"walletTotal":{"before":11307500,"after":11307500},"journalDerivedGlCashTotal":{"before":6866000,"after":11307500},"cachedGlCashTotal":{"before":8786000,"after":11307500},"difference":{"before":4441500,"after":0}}
+  - Before/after: {"walletTotal":{"before":12395500,"after":12395500},"journalDerivedGlCashTotal":{"before":7954000,"after":12395500},"cachedGlCashTotal":{"before":9874000,"after":12395500},"difference":{"before":4441500,"after":0}}
   - Dry-run validation: {"debit":4441500,"credit":4441500,"balanced":true}
 - **Option B_CORRECT_WALLET:** If GL is correct, correct the wallet ledger via approved opening-balance adjustments or reversal of erroneous receipts (never silent overwrite of history).
   - Required approval: Finance approval after matching each wallet to statements
-  - Before/after: {"walletTotal":{"before":11307500,"after":6866000},"glCashTotal":{"before":6866000,"after":6866000},"difference":{"before":4441500,"after":0}}
+  - Before/after: {"walletTotal":{"before":12395500,"after":7954000},"glCashTotal":{"before":7954000,"after":7954000},"difference":{"before":4441500,"after":0}}
   - Dry-run validation: {"debit":0,"credit":0,"balanced":true}
 
 **Rollback:** Dry-run only. If a later approved correction is posted, reverse the correction journal(s) and restore account opening balances from backup; preserve both wallet and GL audit trails.
@@ -455,11 +455,11 @@ Database: **shukranhajj_p1_staging** (staging only). **No writes performed. Prod
 **Proposed correction options (dry-run, not posted):**
 - **Option A_CUSTOMER_CHARGE:** Classify as customer charge: Dr Accounts Receivable / Cr Service Revenue
   - Required approval: business confirms the fees are billable to customers and are not already included in package prices
-  - Before/after: {"receivable1200":{"before":2594500,"after":2646499},"revenue4001":{"before":-4839000,"after":-4890999}}
+  - Before/after: {"receivable1200":{"before":3476000,"after":3527999},"revenue4001":{"before":-5856000,"after":-5907999}}
   - Dry-run validation: {"debit":51999,"credit":51999,"balanced":true}
 - **Option B_VENDOR_COST:** Classify as vendor/direct cost: Dr Direct Cost / Cr Vendor Payable
   - Required approval: business confirms vendor invoices/costs are payable and not already recorded elsewhere
-  - Before/after: {"directCost5001":{"before":3175000,"after":3226999},"payable2000":{"before":-3085000,"after":-3136999}}
+  - Before/after: {"directCost5001":{"before":3748000,"after":3799999},"payable2000":{"before":-3655000,"after":-3706999}}
   - Dry-run validation: {"debit":51999,"credit":51999,"balanced":true}
 - **Option C_PASSTHROUGH:** Bill customers and recognize both customer charge and vendor cost as a pass-through; requires both approvals.
   - Required approval: approval of both customer charge and vendor cost treatments

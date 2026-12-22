@@ -1,5 +1,7 @@
 # Shukran Hajj Umrah ERP — Accounting Production Readiness (Staging Evidence)
 
+> **Historical snapshot.** This document reflects the turn-30 staging-only state. See [accounting-delivery-report-turn34.md](./accounting-delivery-report-turn34.md) for the later expanded implementation, production deployment and current remaining approvals.
+
 **Prepared:** 2026-12-22 (Asia/Dhaka)  
 **Code baseline:** `b3ccece` (preceded by `207af43`)  
 **Database tested:** `shukranhajj_p1_staging` only  

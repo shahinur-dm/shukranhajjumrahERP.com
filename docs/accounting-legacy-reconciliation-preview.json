@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-21T18:35:53.386Z",
+  "generatedAt": "2026-12-22T11:14:19.408Z",
   "database": "shukranhajj_p1_staging",
   "mode": "dry-run-read-only",
   "writesPerformed": false,
@@ -9,9 +9,9 @@
     "legacyInvoiceDiscount": 5000,
     "orphanDirectEntryTotal": 990,
     "orphanDirectEntryCount": 10,
-    "walletTotal": 11307500,
-    "glCashTotal": 6866000,
-    "glCashCachedTotal": 8786000,
+    "walletTotal": 12395500,
+    "glCashTotal": 7954000,
+    "glCashCachedTotal": 9874000,
     "walletGlDifference": 4441500,
     "cachedWalletGlDifference": 2521500,
     "cachedVsDerivedGlDifference": 1920000,
@@ -116,16 +116,16 @@
           "requiredApproval": "business approves that each listed agent owes the opening balance; obtain supporting statements",
           "beforeAfter": {
             "account1200": {
-              "before": 2594500,
-              "after": 3038500
+              "before": 3476000,
+              "after": 3920000
             },
             "account3000": {
-              "before": 2200,
-              "after": -441800
+              "before": 2800,
+              "after": -441200
             },
             "account2100": {
-              "before": -7700,
-              "after": -7700
+              "before": -9800,
+              "after": -9800
             }
           }
         },
@@ -152,16 +152,16 @@
           "requiredApproval": "business approves that each listed opening balance is an advance held on behalf of the agent",
           "beforeAfter": {
             "account1200": {
-              "before": 2594500,
-              "after": 2594500
+              "before": 3476000,
+              "after": 3476000
             },
             "account3000": {
-              "before": 2200,
-              "after": 446200
+              "before": 2800,
+              "after": 446800
             },
             "account2100": {
-              "before": -7700,
-              "after": -451700
+              "before": -9800,
+              "after": -453800
             }
           }
         }
@@ -298,16 +298,16 @@
           "requiredApproval": "management approves the historical discount, and Finance approves the legacy invoice/receipt backfill and wallet mapping",
           "beforeAfter": {
             "revenue4001": {
-              "before": -4839000,
-              "after": -5024000
+              "before": -5856000,
+              "after": -6041000
             },
             "discount4900": {
-              "before": 104000,
-              "after": 109000
+              "before": 145000,
+              "after": 150000
             },
             "receivable1200": {
-              "before": 2594500,
-              "after": 2594500
+              "before": 3476000,
+              "after": 3476000
             }
           }
         },
@@ -535,7 +535,7 @@
             "name": "Dutch-Bangla Bank PLC",
             "type": "bank",
             "isActive": true,
-            "balance": 2739500,
+            "balance": 2880500,
             "openingBalance": 1120000
           },
           {
@@ -551,7 +551,7 @@
             "name": "bKash - Main",
             "type": "bkash",
             "isActive": true,
-            "balance": 310000,
+            "balance": 515000,
             "openingBalance": 0
           },
           {
@@ -559,7 +559,7 @@
             "name": "Cash in Hand",
             "type": "cash",
             "isActive": true,
-            "balance": 5807500,
+            "balance": 6549500,
             "openingBalance": 650000
           }
         ],
@@ -567,27 +567,27 @@
           {
             "code": "1001",
             "name": "Cash in Hand",
-            "cachedBalance": 4574000,
+            "cachedBalance": 5316000,
             "openingBalance": 500000
           },
           {
             "code": "1002",
             "name": "Bank Accounts",
-            "cachedBalance": 3902000,
+            "cachedBalance": 4043000,
             "openingBalance": 1800000
           },
           {
             "code": "1003",
             "name": "Mobile Banking",
-            "cachedBalance": 310000,
+            "cachedBalance": 515000,
             "openingBalance": 0
           }
         ]
       },
       "currentAccountingImpact": {
-        "walletTotal": 11307500,
-        "glCashTotal": 6866000,
-        "glCashCachedTotal": 8786000,
+        "walletTotal": 12395500,
+        "glCashTotal": 7954000,
+        "glCashCachedTotal": 9874000,
         "difference": 4441500,
         "cachedDifference": 2521500,
         "cachedVsDerivedDifference": 1920000,
@@ -596,7 +596,7 @@
         "openingDifference": 1920000,
         "residualAfterOpeningDifference": 2521500
       },
-      "discrepancy": "Wallets total BDT 11,307,500.00 while journal-derived GL cash/bank/mobile accounts total BDT 6,866,000.00; difference BDT 4,441,500.00. The cached LedgerAccount.balance fields total BDT 8,786,000.00 (wallet difference BDT 2,521,500.00); cached-vs-journal difference is BDT 1,920,000.00. Opening balances alone differ by BDT 1,920,000.00; a residual remains that requires ledger-by-ledger bank/cash reconciliation.",
+      "discrepancy": "Wallets total BDT 12,395,500.00 while journal-derived GL cash/bank/mobile accounts total BDT 7,954,000.00; difference BDT 4,441,500.00. The cached LedgerAccount.balance fields total BDT 9,874,000.00 (wallet difference BDT 2,521,500.00); cached-vs-journal difference is BDT 1,920,000.00. Opening balances alone differ by BDT 1,920,000.00; a residual remains that requires ledger-by-ledger bank/cash reconciliation.",
       "proposedCorrectionOptions": [
         {
           "id": "A_GL_TO_WALLET",
@@ -620,16 +620,16 @@
           "requiredApproval": "Bank/cash reconciliations and Finance approval; the precise accounts and amounts must be agreed first",
           "beforeAfter": {
             "walletTotal": {
-              "before": 11307500,
-              "after": 11307500
+              "before": 12395500,
+              "after": 12395500
             },
             "journalDerivedGlCashTotal": {
-              "before": 6866000,
-              "after": 11307500
+              "before": 7954000,
+              "after": 12395500
             },
             "cachedGlCashTotal": {
-              "before": 8786000,
-              "after": 11307500
+              "before": 9874000,
+              "after": 12395500
             },
             "difference": {
               "before": 4441500,
@@ -644,12 +644,12 @@
           "requiredApproval": "Finance approval after matching each wallet to statements",
           "beforeAfter": {
             "walletTotal": {
-              "before": 11307500,
-              "after": 6866000
+              "before": 12395500,
+              "after": 7954000
             },
             "glCashTotal": {
-              "before": 6866000,
-              "after": 6866000
+              "before": 7954000,
+              "after": 7954000
             },
             "difference": {
               "before": 4441500,
@@ -763,12 +763,12 @@
           "requiredApproval": "business confirms the fees are billable to customers and are not already included in package prices",
           "beforeAfter": {
             "receivable1200": {
-              "before": 2594500,
-              "after": 2646499
+              "before": 3476000,
+              "after": 3527999
             },
             "revenue4001": {
-              "before": -4839000,
-              "after": -4890999
+              "before": -5856000,
+              "after": -5907999
             }
           }
         },
@@ -794,12 +794,12 @@
           "requiredApproval": "business confirms vendor invoices/costs are payable and not already recorded elsewhere",
           "beforeAfter": {
             "directCost5001": {
-              "before": 3175000,
-              "after": 3226999
+              "before": 3748000,
+              "after": 3799999
             },
             "payable2000": {
-              "before": -3085000,
-              "after": -3136999
+              "before": -3655000,
+              "after": -3706999
             }
           }
         },
