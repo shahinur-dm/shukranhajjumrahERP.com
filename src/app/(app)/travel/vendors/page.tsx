@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { AlertBanner, EmptyState, Field, TableSkeleton } from "@/components/ui";
+import { VendorRatesEditor, type VendorRateForm } from "@/components/travel/VendorRatesEditor";
 import { moneyTk, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
 import { VendorCategoryBadge, categoryVisual } from "@/components/travel/VendorCategoryBadge";
 import VendorCategorySelect, { type CategoryOption } from "@/components/travel/VendorCategorySelect";
@@ -71,6 +72,7 @@ export default function TravelVendorsPage() {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(EMPTY_VENDOR);
   const [saving, setSaving] = useState(false);
+  const [vendorRates, setVendorRates] = useState<VendorRateForm[]>([]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -122,6 +124,24 @@ export default function TravelVendorsPage() {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.message || json.error || "Save failed");
+      const vendorId = String(json.data?._id || form._id || "");
+      if (vendorId) {
+        const ratesRes = await fetch(`/api/travel/vendors/${vendorId}/rates`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            rates: vendorRates.map((rate) => ({
+              ...rate,
+              baseRate: Number(rate.baseRate || 0),
+              fixedAmount: Number(rate.fixedAmount || 0),
+              percentageCharge: Number(rate.percentageCharge || 0),
+              additionalFee: Number(rate.additionalFee || 0),
+            })),
+          }),
+        });
+        const ratesJson = await ratesRes.json().catch(() => ({}));
+        if (!ratesRes.ok) throw new Error(ratesJson.message || ratesJson.error || "Vendor saved, but service rates were not saved.");
+      }
       setOpen(false);
       setBanner({ tone: "success", message: isEdit ? "Vendor updated" : "Vendor created" });
       await load();
@@ -226,6 +246,7 @@ export default function TravelVendorsPage() {
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#0EA5E9] px-3 py-2 text-xs font-extrabold text-[#04121F] shadow-[0_6px_18px_rgba(14,165,233,0.35)] transition hover:bg-[#38BDF8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
                 onClick={() => {
                   setForm(EMPTY_VENDOR);
+                  setVendorRates([]);
                   setOpen(true);
                 }}
               >
@@ -368,6 +389,7 @@ export default function TravelVendorsPage() {
                 className="gp-btn gp-btn-primary"
                 onClick={() => {
                   setForm(EMPTY_VENDOR);
+                  setVendorRates([]);
                   setOpen(true);
                 }}
               >
@@ -441,6 +463,25 @@ export default function TravelVendorsPage() {
                           className="gp-btn gp-btn-ghost"
                           title="Edit Vendor"
                           onClick={() => {
+                            setVendorRates([]);
+                            void fetch(`/api/travel/vendors/${r._id}/rates`).then(async (ratesRes) => {
+                              const ratesJson = await ratesRes.json().catch(() => ({}));
+                              if (!ratesRes.ok) return;
+                              setVendorRates((ratesJson.data || []).map((rate: Record<string, unknown>) => ({
+                                service: String(rate.service || "other"),
+                                pricingType: String(rate.pricingType || "fixed"),
+                                baseRate: String(rate.baseRate ?? ""),
+                                fixedAmount: String(rate.fixedAmount ?? ""),
+                                percentageCharge: String(rate.percentageCharge ?? ""),
+                                percentageBasis: String(rate.percentageBasis || "net_selling"),
+                                additionalFee: String(rate.additionalFee ?? ""),
+                                feeIncludedInCost: Boolean(rate.feeIncludedInCost),
+                                effectiveDate: rate.effectiveDate ? String(rate.effectiveDate).slice(0, 10) : "",
+                                currency: String(rate.currency || "BDT"),
+                                active: rate.active !== false,
+                                notes: String(rate.notes || ""),
+                              })));
+                            });
                             setForm({
                               _id: r._id,
                               name: r.name,
@@ -569,6 +610,7 @@ export default function TravelVendorsPage() {
               onChange={(e) => setForm({ ...form, notes: e.target.value })}
             />
           </Field>
+          <VendorRatesEditor rates={vendorRates} onChange={setVendorRates} />
         </form>
       </VendorModal>
     </div>

@@ -90,6 +90,9 @@ export default function SmartDynamicInvoicesPage() {
 
   const [vendorId, setVendorId] = useState("");
   const [vendorCost, setVendorCost] = useState("");
+  const [commissionPreview, setCommissionPreview] = useState<{ amount: number; reason?: string; rule?: { commissionType?: string; commissionValue?: number } | null } | null>(null);
+  const [commissionOverride, setCommissionOverride] = useState("");
+  const [commissionOverrideReason, setCommissionOverrideReason] = useState("");
 
   const [payInv, setPayInv] = useState<InvoiceRow | null>(null);
   const [canApplyDiscount, setCanApplyDiscount] = useState(false);
@@ -138,6 +141,30 @@ export default function SmartDynamicInvoicesPage() {
     () => purposes.find((p) => p._id === purposeId) || null,
     [purposes, purposeId],
   );
+
+  useEffect(() => {
+    if (!createOpen) return;
+    const timer = setTimeout(() => {
+      void fetch("/api/travel/commissions/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          clientType,
+          agentId: clientType === "agent" ? agentId : undefined,
+          service: activePurpose?.code || "other",
+          grossSelling: Number(subtotal || 0),
+          discount: Number(discount || 0),
+          tax: Number(tax || 0),
+          overrideAmount: commissionOverride === "" ? undefined : Number(commissionOverride),
+          overrideReason: commissionOverrideReason,
+        }),
+      }).then(async (res) => {
+        const json = await res.json().catch(() => ({}));
+        if (res.ok) setCommissionPreview(json.data || null);
+      });
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [createOpen, clientType, agentId, activePurpose?.code, subtotal, discount, tax, commissionOverride, commissionOverrideReason]);
 
   function openNewInvoice() {
     const first = purposes.find((p) => p.code === "air_ticket") || purposes[0];
@@ -200,6 +227,10 @@ export default function SmartDynamicInvoicesPage() {
           vendorCostEntry:
             vendorId && Number(vendorCost || 0) > 0
               ? { vendorId, totalCost: Number(vendorCost) }
+              : undefined,
+          commissionOverride:
+            commissionOverride !== ""
+              ? { amount: Number(commissionOverride), reason: commissionOverrideReason }
               : undefined,
         }),
       });
@@ -438,6 +469,23 @@ export default function SmartDynamicInvoicesPage() {
             <Field label="Discount (BDT)"><input type="number" min="0" step="0.01" className="gp-input" value={discount} onChange={(e) => setDiscount(e.target.value)} /></Field>
             <Field label="Tax (BDT)"><input type="number" min="0" step="0.01" className="gp-input" value={tax} onChange={(e) => setTax(e.target.value)} /></Field>
             <Field label="Due Date (for overdue tracking)"><input type="date" className="gp-input" value={dueDate} onChange={(e) => setDueDate(e.target.value)} /></Field>
+          </div>
+
+          <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-2">
+            <p className="text-xs font-extrabold uppercase tracking-wider text-[#0F172A]">Agent Commission</p>
+            <p className="text-xs text-[#475569]">
+              {clientType !== "agent"
+                ? "Direct and walk-in clients have zero commission."
+                : commissionPreview
+                  ? `Calculated commission ${moneyTk(commissionPreview.amount)}${commissionPreview.rule ? ` · ${commissionPreview.rule.commissionType} ${commissionPreview.rule.commissionValue}` : ""}${commissionPreview.reason ? ` · ${commissionPreview.reason}` : ""}`
+                  : "Select an agent to calculate commission from the saved rule."}
+            </p>
+            {clientType === "agent" ? (
+              <div className="gp-form-grid">
+                <Field label="Authorized override (BDT)"><input className="gp-input" type="number" min="0" step="0.01" value={commissionOverride} onChange={(e) => setCommissionOverride(e.target.value)} /></Field>
+                <Field label="Override reason"><input className="gp-input" value={commissionOverrideReason} onChange={(e) => setCommissionOverrideReason(e.target.value)} placeholder="Required when overriding" /></Field>
+              </div>
+            ) : null}
           </div>
 
           <div className="rounded-xl border border-[#E2E8F0] bg-[#F0F9FF]/60 p-3 space-y-2">

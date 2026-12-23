@@ -28,6 +28,7 @@ import {
 import { AlertBanner, EmptyState, Field, Modal, TableSkeleton } from "@/components/ui";
 import { PaymentAccountFields } from "@/components/travel/PaymentAccountFields";
 import { fmtDate, moneyTk, newIdempotencyKey } from "@/components/travel/TravelUI";
+import { costComponentsPayload, emptyCostComponents, PackageCostingFields, type CostComponentForm } from "@/components/travel/PackageCostingFields";
 import { BRAND } from "@/lib/brand";
 
 type Installment = {
@@ -94,11 +95,24 @@ type RegDetail = {
   activity: Array<{ _id?: string; action?: string; summary?: string; actorName?: string; createdAt?: string }>;
   canManage: boolean;
   canRecordPayment: boolean;
+  financials?: {
+    grossPackageAmount: number;
+    discount: number;
+    netPackageAmount: number;
+    paidAmount: number;
+    dueAmount: number;
+    agentCommission: number;
+    vendorCosts: number;
+    otherDirectCosts: number;
+    estimatedContribution: number;
+    actualRecognizedContribution: number | null;
+    costCompleteness: string;
+  };
 };
 
 type PassengerOption = { _id: string; fullName: string; paxCode?: string; passportNumber?: string };
 
-const TABS = ["Overview", "Installments", "Payment History", "Documents", "Visa & Flights", "Package Details", "Activity"] as const;
+const TABS = ["Overview", "Installments", "Financials", "Payment History", "Documents", "Visa & Flights", "Package Details", "Activity"] as const;
 type Tab = (typeof TABS)[number];
 
 const TASK_LABELS: Record<string, string> = {
@@ -188,6 +202,7 @@ export default function HajjManagementPage() {
     quota: "",
     notes: "",
   });
+  const [seasonCosts, setSeasonCosts] = useState<CostComponentForm[]>(emptyCostComponents);
   const [regModal, setRegModal] = useState(false);
   const [regForm, setRegForm] = useState({
     seasonId: "",
@@ -353,6 +368,7 @@ export default function HajjManagementPage() {
           defaultPrice: Number(seasonForm.defaultPrice || 0),
           defaultInstallments: Number(seasonForm.defaultInstallments || 3),
           quota: seasonForm.quota === "" ? null : Number(seasonForm.quota),
+          costComponents: costComponentsPayload(seasonCosts),
         }),
       });
       const json = await res.json().catch(() => ({}));
@@ -792,6 +808,7 @@ export default function HajjManagementPage() {
           <Field label="Default Installments"><input type="number" min="1" max="12" className="gp-input" value={seasonForm.defaultInstallments} onChange={(e) => setSeasonForm({ ...seasonForm, defaultInstallments: e.target.value })} /></Field>
           <Field label="Configured Quota (optional, manual)"><input type="number" min="0" className="gp-input" value={seasonForm.quota} onChange={(e) => setSeasonForm({ ...seasonForm, quota: e.target.value })} placeholder="Leave blank if not configured" /></Field>
           <Field label="Notes"><input className="gp-input sm:col-span-2" value={seasonForm.notes} onChange={(e) => setSeasonForm({ ...seasonForm, notes: e.target.value })} /></Field>
+          <PackageCostingFields rows={seasonCosts} onChange={setSeasonCosts} />
           <div className="flex justify-end gap-2 sm:col-span-2">
             <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setSeasonModal(false)}>Cancel</button>
             <button type="submit" disabled={busy} className="gp-btn gp-btn-primary">{busy ? "Creating..." : "Create Season"}</button>
@@ -1065,6 +1082,20 @@ export default function HajjManagementPage() {
                     </table>
                   </div>
                 )}
+              </div>
+            ) : null}
+
+            {detailTab === "Financials" ? (
+              <div className="grid gap-2 sm:grid-cols-4">
+                <div className="rounded-xl border border-[#E2E8F0] bg-white p-3"><p className="text-[10px] font-extrabold uppercase text-[#64748B]">Gross Package</p><p className="mt-1 text-sm font-extrabold">{moneyTk(detail.financials?.grossPackageAmount || detail.registration.totalPackagePrice)}</p></div>
+                <div className="rounded-xl border border-[#E2E8F0] bg-white p-3"><p className="text-[10px] font-extrabold uppercase text-[#64748B]">Discount</p><p className="mt-1 text-sm font-extrabold">{moneyTk(detail.financials?.discount || 0)}</p></div>
+                <div className="rounded-xl border border-[#E2E8F0] bg-white p-3"><p className="text-[10px] font-extrabold uppercase text-[#64748B]">Net Package</p><p className="mt-1 text-sm font-extrabold">{moneyTk(detail.financials?.netPackageAmount || detail.registration.totalPackagePrice)}</p></div>
+                <div className="rounded-xl border border-[#E2E8F0] bg-white p-3"><p className="text-[10px] font-extrabold uppercase text-[#64748B]">Paid / Due</p><p className="mt-1 text-sm font-extrabold">{moneyTk(detail.financials?.paidAmount || detail.registration.paidAmount)} / {moneyTk(detail.financials?.dueAmount || detail.registration.remainingAmount)}</p></div>
+                <div className="rounded-xl border border-[#E2E8F0] bg-white p-3"><p className="text-[10px] font-extrabold uppercase text-[#64748B]">Agent Commission</p><p className="mt-1 text-sm font-extrabold">{moneyTk(detail.financials?.agentCommission || 0)}</p></div>
+                <div className="rounded-xl border border-[#E2E8F0] bg-white p-3"><p className="text-[10px] font-extrabold uppercase text-[#64748B]">Vendor Costs</p><p className="mt-1 text-sm font-extrabold">{moneyTk(detail.financials?.vendorCosts || 0)}</p></div>
+                <div className="rounded-xl border border-[#E2E8F0] bg-white p-3"><p className="text-[10px] font-extrabold uppercase text-[#64748B]">Estimated Contribution</p><p className="mt-1 text-sm font-extrabold">{moneyTk(detail.financials?.estimatedContribution || 0)}</p></div>
+                <div className="rounded-xl border border-[#E2E8F0] bg-white p-3"><p className="text-[10px] font-extrabold uppercase text-[#64748B]">Recognized Contribution</p><p className="mt-1 text-sm font-extrabold">{detail.financials?.actualRecognizedContribution == null ? "Not recognized" : moneyTk(detail.financials.actualRecognizedContribution)}</p><p className="text-[10px] uppercase text-[#64748B]">{detail.financials?.costCompleteness || "missing"}</p></div>
+                <p className="sm:col-span-4 text-[11px] text-[#64748B]">Advance receipts stay as collections until the approved completion and settlement conditions are met. They are not treated as earned revenue here.</p>
               </div>
             ) : null}
 

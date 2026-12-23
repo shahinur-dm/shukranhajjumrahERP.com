@@ -3,6 +3,7 @@ import { connectDB } from "@/lib/db";
 import { ensureTravelDefaults, nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
 import { roundMoney } from "@/lib/travel/money";
 import { requireTravelPermission } from "@/lib/travel/rbac";
+import { sanitizeCostComponents } from "@/lib/travel/profit-engine";
 import { HajjRegistration, HajjSeason } from "@/models/travel";
 
 export async function GET() {
@@ -78,6 +79,7 @@ export async function POST(req: NextRequest) {
     status: body.status || "open",
     quota: body.quota !== undefined && body.quota !== "" && body.quota !== null ? Number(body.quota) : null,
     notes: String(body.notes || "").trim(),
+    costComponents: sanitizeCostComponents(body.costComponents),
     createdBy: session.id,
   });
 

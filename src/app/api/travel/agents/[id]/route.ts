@@ -110,6 +110,17 @@ export async function GET(req: NextRequest, ctx: Ctx) {
         unallocatedAdvance,
         commissionPayable,
         commissionPaid,
+        commissionAccrued: roundMoney(
+          commissions
+            .filter((c) => c.approvalStatus === "approved" && c.status !== "reversed")
+            .reduce((sum, c) => sum + roundMoney((c as { amount?: number }).amount || 0), 0),
+        ),
+        commissionEstimated: roundMoney(
+          commissions
+            .filter((c) => c.approvalStatus !== "rejected" && c.status !== "reversed")
+            .reduce((sum, c) => sum + roundMoney((c as { amount?: number }).amount || 0), 0),
+        ),
+        totalBookings: invoices.length,
         openingBalanceClass: agent.openingBalanceType || (opening !== 0 ? (opening > 0 ? "legacy_agent_owes" : "legacy_advance_held") : "none"),
       },
       passengers,

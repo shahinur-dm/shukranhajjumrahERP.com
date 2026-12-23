@@ -2,10 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { ensureTravelDefaults } from "@/lib/travel/defaults";
 import { roundMoney } from "@/lib/travel/money";
+import { getInvoiceEligibility } from "@/lib/travel/profit-eligibility";
+import { operatingProfit, packageContribution } from "@/lib/travel/profit-engine";
+import { getManagementExpenseSummary } from "@/lib/travel/management-expenses";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import {
   TravelAuditLog,
-  TravelExpense,
+  TravelCommission,
   TravelInvoice,
   TravelPayment,
   TravelReceipt,
@@ -23,6 +26,14 @@ function rangeBounds(mode: string, dateParam?: string, fromParam?: string, toPar
     };
   }
   const ref = dateParam ? new Date(dateParam) : new Date();
+  if (mode === "yearly") {
+    const y = ref.getFullYear();
+    return {
+      start: new Date(`${y}-01-01T00:00:00.000Z`),
+      end: new Date(`${y}-12-31T23:59:59.999Z`),
+      label: String(y),
+    };
+  }
   if (mode === "daily") {
     const y = ref.getFullYear();
     const m = String(ref.getMonth() + 1).padStart(2, "0");
@@ -52,7 +63,8 @@ export async function GET(req: NextRequest) {
   await ensureTravelDefaults();
 
   const sp = req.nextUrl.searchParams;
-  const mode = sp.get("mode") === "daily" ? "daily" : "monthly";
+  const requestedMode = sp.get("mode");
+  const mode = requestedMode === "daily" || requestedMode === "yearly" ? requestedMode : "monthly";
   const bounds = rangeBounds(
     mode,
     sp.get("date") || undefined,
@@ -68,7 +80,6 @@ export async function GET(req: NextRequest) {
     receiptAgg,
     billAgg,
     vPayAgg,
-    expAgg,
     custRefundAgg,
     vendRefundAgg,
     liveReceivableAgg,
@@ -103,10 +114,6 @@ export async function GET(req: NextRequest) {
       { $match: { isReversed: false, ...dateFilter("paymentDate") } },
       { $group: { _id: null, vendorPayments: { $sum: "$amount" }, count: { $sum: 1 } } },
     ]),
-    TravelExpense.aggregate([
-      { $match: { isVoided: false, ...dateFilter("expenseDate") } },
-      { $group: { _id: null, operatingExpenses: { $sum: "$amount" }, count: { $sum: 1 } } },
-    ]),
     TravelRefund.aggregate([
       { $match: { refundType: "customer_refund", ...dateFilter("refundDate") } },
       { $group: { _id: null, total: { $sum: "$amount" } } },
@@ -133,15 +140,53 @@ export async function GET(req: NextRequest) {
   const totalCashCollections = roundMoney(cashCollections + receiptCashCollections);
   const vendorCostIncurred = roundMoney(billAgg[0]?.vendorCostIncurred || 0);
   const vendorPayments = roundMoney(vPayAgg[0]?.vendorPayments || 0);
-  const operatingExpenses = roundMoney(expAgg[0]?.operatingExpenses || 0);
   const customerRefunds = roundMoney(custRefundAgg[0]?.total || 0);
   const vendorRefunds = roundMoney(vendRefundAgg[0]?.total || 0);
 
-  // Accrual-basis Revenue & Profit/Loss (does not confuse cash collections with earned revenue)
-  const recognizedRevenue = roundMoney(invoicedSales - customerRefunds);
+  const periodInvoices = await TravelInvoice.find({
+    isVoided: false,
+    invoiceDate: { $lte: bounds.end },
+  }).select("_id totalAmount").lean();
+  let recognizedRevenue = 0;
+  for (const invoice of periodInvoices) {
+    const eligibility = await getInvoiceEligibility(String(invoice._id));
+    if (!eligibility?.eligible || !eligibility.eligibilityDate) continue;
+    const eligibleAt = new Date(eligibility.eligibilityDate).getTime();
+    if (eligibleAt < bounds.start.getTime() || eligibleAt > bounds.end.getTime()) continue;
+    recognizedRevenue = roundMoney(recognizedRevenue + Number(invoice.totalAmount || 0));
+  }
+  recognizedRevenue = roundMoney(Math.max(0, recognizedRevenue - customerRefunds));
+
+  const accruedCommissions = await TravelCommission.find({
+    approvalStatus: "approved",
+    status: { $in: ["payable", "partially_paid", "paid"] },
+    accrualPostedAt: { $gte: bounds.start, $lte: bounds.end },
+  }).select("amount").lean();
+  const commissionExpense = roundMoney(accruedCommissions.reduce((sum, row) => sum + Number(row.amount || 0), 0));
+  const commissionPayable = roundMoney(
+    (await TravelCommission.find({
+      approvalStatus: "approved",
+      status: { $in: ["payable", "partially_paid"] },
+    }).select("outstandingAmount").lean()).reduce((sum, row) => sum + Number(row.outstandingAmount || 0), 0),
+  );
+
+  const expenseSummary = await getManagementExpenseSummary({
+    start: bounds.start,
+    endExclusive: new Date(bounds.end.getTime() + 1),
+  });
+  const operatingExpenses = roundMoney(expenseSummary.operatingExpenses);
   const netVendorCost = roundMoney(vendorCostIncurred - vendorRefunds);
-  const grossProfit = roundMoney(recognizedRevenue - netVendorCost);
-  const netProfitLoss = roundMoney(grossProfit - operatingExpenses);
+  const contribution = packageContribution({
+    eligibleRevenue: recognizedRevenue,
+    directCosts: netVendorCost,
+    commission: commissionExpense,
+    costsComplete: true,
+  });
+  const grossProfit = contribution.grossContributionBeforeCommission;
+  const netProfitLoss = operatingProfit({
+    contributionAfterCommission: contribution.contributionAfterCommission,
+    operatingExpenses,
+  });
 
   // Cash-basis movement shown separately for transparent reconciliation
   const netCashFlow = roundMoney(
@@ -154,7 +199,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     data: {
       period: { mode, label: bounds.label, start: bounds.start, end: bounds.end },
-      accountingBasis: "Accrual P&L (Recognized Revenue vs Vendor Cost Incurred & Operating Expenses) + Separate Cash Flow",
+      accountingBasis: "Provisional recognition preview: revenue is recognized only after completion and full settlement. Booked sales and collections are shown separately. This is operating profit, not profit after tax.",
       accrual: {
         invoicedSales,
         totalDiscounts,
@@ -163,9 +208,12 @@ export async function GET(req: NextRequest) {
         vendorCostIncurred,
         vendorRefunds,
         netVendorCost,
+        commissionExpense,
         grossProfit,
+        contributionAfterCommission: contribution.contributionAfterCommission,
         operatingExpenses,
         netProfitLoss,
+        profitLabel: "Net operating profit",
       },
       cashFlow: {
         cashCollections: totalCashCollections,
@@ -180,6 +228,7 @@ export async function GET(req: NextRequest) {
       balances: {
         accountsReceivable,
         accountsPayable,
+        commissionPayable,
       },
       auditLogs,
     },

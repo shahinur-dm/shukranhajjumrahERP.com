@@ -39,6 +39,8 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       idempotencyKey: body.idempotencyKey,
       actorId: session.id,
       actorName: session.name,
+      allowAnyService: Boolean(body.allowAnyService),
+      overrideReason: body.overrideReason,
     });
     return NextResponse.json({ data: result }, { status: result.deduplicated ? 200 : 201 });
   } catch (err) {

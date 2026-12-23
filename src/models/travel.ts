@@ -49,6 +49,8 @@ const TravelPackageSchema = new Schema(
     expectedDepartureDate: { type: Date },
     expectedReturnDate: { type: Date },
     notes: { type: String, default: "" },
+    /** Default direct-cost components. Editing these never rewrites historical booking snapshots. */
+    costComponents: { type: [Schema.Types.Mixed], default: [] },
     sourceUrl: { type: String, default: "https://shukranhajjumrah.com/" },
     retrievedDate: { type: String, default: "2026-12-05" },
     isReference: { type: Boolean, default: true },
@@ -430,6 +432,7 @@ const UmrahGroupSchema = new Schema(
     returnDate: { type: Date },
     packageName: { type: String, required: true, trim: true },
     packagePrice: { type: Number, required: true, min: 0 },
+    costComponents: { type: [Schema.Types.Mixed], default: [] },
     paxLimit: { type: Number, required: true, min: 1 },
     status: {
       type: String,
@@ -486,6 +489,7 @@ const HajjSeasonSchema = new Schema(
     status: { type: String, enum: ["open", "active", "closed"], default: "open" },
     quota: { type: Number, default: null, min: 0 },
     notes: { type: String, default: "" },
+    costComponents: { type: [Schema.Types.Mixed], default: [] },
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
   },
   { timestamps: true },
@@ -589,6 +593,8 @@ const TravelInvoiceSchema = new Schema(
     invoiceDate: { type: Date, default: Date.now, index: true },
     dueDate: { type: Date, index: true },
     notes: { type: String, default: "" },
+    /** Package cost defaults copied at booking time. Later package edits do not change this snapshot. */
+    costSnapshot: { type: Schema.Types.Mixed, default: null },
     isDemoData: { type: Boolean, default: false, index: true },
     demoSeedTag: { type: String, default: "", index: true },
     idempotencyKey: { type: String, unique: true, sparse: true },
@@ -1209,6 +1215,11 @@ const TravelCommissionSchema = new Schema(
     serviceType: { type: String, default: "" },
     basisAmount: { type: Number, default: 0, min: 0 },
     rate: { type: Number, default: null },
+    commissionType: { type: String, enum: ["percentage", "fixed", "manual"], default: "manual" },
+    calculationBasis: { type: String, default: "" },
+    ruleId: { type: Schema.Types.ObjectId, ref: "TravelCommissionRule", default: null },
+    ruleSnapshot: { type: Schema.Types.Mixed, default: null },
+    overrideReason: { type: String, default: "" },
     amount: { type: Number, required: true, min: 0.01 },
     approvalStatus: { type: String, enum: ["pending", "approved", "rejected"], default: "pending", index: true },
     status: { type: String, enum: ["pending", "payable", "partially_paid", "paid", "rejected", "reversed"], default: "pending", index: true },
@@ -1333,3 +1344,72 @@ export const TravelAccountingConfig = models.TravelAccountingConfig || model("Tr
 export const TravelReceipt = models.TravelReceipt || model("TravelReceipt", TravelReceiptSchema);
 export const TravelCommission = models.TravelCommission || model("TravelCommission", TravelCommissionSchema);
 export const TravelCommissionPayout = models.TravelCommissionPayout || model("TravelCommissionPayout", TravelCommissionPayoutSchema);
+
+const TravelCommissionRuleSchema = new Schema(
+  {
+    agentId: { type: Schema.Types.ObjectId, ref: "TravelAgent", required: true, index: true },
+    service: { type: String, required: true, index: true },
+    packageId: { type: Schema.Types.ObjectId, ref: "TravelPackage", default: null },
+    packageName: { type: String, default: "" },
+    commissionType: { type: String, enum: ["percentage", "fixed"], required: true },
+    commissionValue: { type: Number, required: true, min: 0 },
+    calculationBasis: { type: String, enum: ["net_selling", "gross_selling", "service_line"], default: "net_selling" },
+    effectiveDate: { type: Date, default: Date.now },
+    active: { type: Boolean, default: true, index: true },
+    additive: { type: Boolean, default: false },
+    notes: { type: String, default: "" },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true },
+);
+TravelCommissionRuleSchema.index({ agentId: 1, service: 1, active: 1 });
+
+const TravelVendorRateSchema = new Schema(
+  {
+    vendorId: { type: Schema.Types.ObjectId, ref: "TravelVendor", required: true, index: true },
+    service: { type: String, required: true, index: true },
+    pricingType: { type: String, default: "fixed" },
+    baseRate: { type: Number, default: 0, min: 0 },
+    fixedAmount: { type: Number, default: 0, min: 0 },
+    percentageCharge: { type: Number, default: 0, min: 0 },
+    percentageBasis: { type: String, default: "net_selling" },
+    additionalFee: { type: Number, default: 0, min: 0 },
+    feeIncludedInCost: { type: Boolean, default: false },
+    effectiveDate: { type: Date, default: Date.now },
+    currency: { type: String, default: "BDT" },
+    active: { type: Boolean, default: true },
+    notes: { type: String, default: "" },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true },
+);
+
+const PassengerServiceCostSchema = new Schema(
+  {
+    passengerId: { type: Schema.Types.ObjectId, ref: "Passenger", required: true, index: true },
+    service: { type: String, required: true, index: true },
+    vendorId: { type: Schema.Types.ObjectId, ref: "TravelVendor", default: null },
+    agentId: { type: Schema.Types.ObjectId, ref: "TravelAgent", default: null },
+    invoiceId: { type: Schema.Types.ObjectId, ref: "TravelInvoice", default: null },
+    bookingRef: { type: String, default: "" },
+    estimatedCost: { type: Number, default: 0, min: 0 },
+    actualCost: { type: Number, default: null },
+    additionalFee: { type: Number, default: 0, min: 0 },
+    feeIncludedInCost: { type: Boolean, default: false },
+    totalDirectCost: { type: Number, default: 0, min: 0 },
+    commissionAmount: { type: Number, default: 0, min: 0 },
+    vendorBillId: { type: Schema.Types.ObjectId, ref: "VendorBill", default: null },
+    paidAmount: { type: Number, default: 0, min: 0 },
+    outstandingAmount: { type: Number, default: 0, min: 0 },
+    paymentStatus: { type: String, enum: ["unpaid", "partial", "paid"], default: "unpaid" },
+    costStatus: { type: String, enum: ["missing", "unverified", "verified"], default: "missing", index: true },
+    notes: { type: String, default: "" },
+    isVoided: { type: Boolean, default: false },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true },
+);
+
+export const TravelCommissionRule = models.TravelCommissionRule || model("TravelCommissionRule", TravelCommissionRuleSchema);
+export const TravelVendorRate = models.TravelVendorRate || model("TravelVendorRate", TravelVendorRateSchema);
+export const PassengerServiceCost = models.PassengerServiceCost || model("PassengerServiceCost", PassengerServiceCostSchema);

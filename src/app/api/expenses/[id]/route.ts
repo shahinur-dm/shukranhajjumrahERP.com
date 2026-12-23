@@ -20,6 +20,12 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
       paymentMethod: body.paymentMethod,
       note: body.note,
       expenseDate: body.expenseDate ? new Date(body.expenseDate) : undefined,
+      costClass: body.costClass === "trip_direct" ? "trip_direct" : body.costClass === "operating" ? "operating" : undefined,
+      paidAmount: body.paidAmount === undefined ? undefined : Number(body.paidAmount),
+      referenceNo: body.referenceNo,
+      packageRef: body.packageRef,
+      passengerRef: body.passengerRef,
+      recurring: body.recurring,
     },
     { new: true },
   );

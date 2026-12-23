@@ -3,6 +3,7 @@ import { connectDB } from "@/lib/db";
 import { ensureTravelDefaults, nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
 import { roundMoney } from "@/lib/travel/money";
 import { hasTravelPermission, requireTravelPermission } from "@/lib/travel/rbac";
+import { sanitizeCostComponents } from "@/lib/travel/profit-engine";
 import { TravelInvoice, UmrahGroup, UmrahGroupMember } from "@/models/travel";
 
 export async function GET(req: NextRequest) {
@@ -113,6 +114,7 @@ export async function POST(req: NextRequest) {
     returnDate: body.returnDate ? new Date(body.returnDate) : undefined,
     packageName,
     packagePrice,
+    costComponents: sanitizeCostComponents(body.costComponents),
     paxLimit,
     status: body.status || "open",
     isActive: body.isActive !== undefined ? Boolean(body.isActive) : true,

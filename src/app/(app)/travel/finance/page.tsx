@@ -21,8 +21,11 @@ type FinanceSummary = {
     vendorRefunds: number;
     netVendorCost: number;
     grossProfit: number;
+    commissionExpense?: number;
+    contributionAfterCommission?: number;
     operatingExpenses: number;
     netProfitLoss: number;
+    profitLabel?: string;
   };
   cashFlow: {
     cashCollections: number;
@@ -32,7 +35,7 @@ type FinanceSummary = {
     vendorRefunds: number;
     netCashFlow: number;
   };
-  balances: { accountsReceivable: number; accountsPayable: number };
+  balances: { accountsReceivable: number; accountsPayable: number; commissionPayable?: number };
   auditLogs: { _id: string; module: string; action: string; summary: string; actorName: string; createdAt: string }[];
 };
 
@@ -71,7 +74,7 @@ export default function TravelFinancePage() {
   const locale = useLocale();
   const bn = locale === "bn";
 
-  const [mode, setMode] = useState<"daily" | "monthly">("monthly");
+  const [mode, setMode] = useState<"daily" | "monthly" | "yearly">("monthly");
   const [refDate, setRefDate] = useState(new Date().toISOString().slice(0, 10));
   const [tab, setTab] = useState<"bills" | "expenses" | "refunds" | "credits" | "audit">("bills");
 
@@ -509,6 +512,7 @@ export default function TravelFinancePage() {
         <div className="flex items-center gap-2">
           <button type="button" className={`gp-btn text-xs ${mode === "daily" ? "gp-btn-primary" : "gp-btn-ghost"}`} onClick={() => setMode("daily")}>Daily P&L</button>
           <button type="button" className={`gp-btn text-xs ${mode === "monthly" ? "gp-btn-primary" : "gp-btn-ghost"}`} onClick={() => setMode("monthly")}>Monthly P&L</button>
+          <button type="button" className={`gp-btn text-xs ${mode === "yearly" ? "gp-btn-primary" : "gp-btn-ghost"}`} onClick={() => setMode("yearly")}>Yearly P&L</button>
         </div>
         <div className="flex items-center gap-2">
           <span className="text-xs font-bold text-[#64748B]">Reference Date:</span>
@@ -525,11 +529,13 @@ export default function TravelFinancePage() {
             <div className="space-y-1 text-sm">
               <div className="flex justify-between"><span>Invoiced Sales</span><b className="gp-money">{moneyTk(summary.accrual.invoicedSales)}</b></div>
               <div className="flex justify-between text-rose-700"><span>Less: Customer Refunds</span><b className="gp-money">-{moneyTk(summary.accrual.customerRefunds)}</b></div>
-              <div className="flex justify-between font-bold border-t border-[#E2E8F0] pt-1"><span>Recognized Revenue</span><b className="gp-money">{moneyTk(summary.accrual.recognizedRevenue)}</b></div>
-              <div className="flex justify-between text-[#334155]"><span>Vendor Cost Incurred (Net)</span><b className="gp-money">-{moneyTk(summary.accrual.netVendorCost)}</b></div>
-              <div className="flex justify-between text-[#334155]"><span>Operating Expenses</span><b className="gp-money">-{moneyTk(summary.accrual.operatingExpenses)}</b></div>
+              <div className="flex justify-between font-bold border-t border-[#E2E8F0] pt-1"><Link href="/travel/management-profit" className="hover:underline">Recognized Revenue</Link><b className="gp-money">{moneyTk(summary.accrual.recognizedRevenue)}</b></div>
+              <div className="flex justify-between text-[#334155]"><Link href="/travel/finance" className="hover:underline">Vendor Cost Incurred (Net)</Link><b className="gp-money">-{moneyTk(summary.accrual.netVendorCost)}</b></div>
+              <div className="flex justify-between text-[#334155]"><span>Gross Contribution Before Commission</span><b className="gp-money">{moneyTk(summary.accrual.grossProfit)}</b></div>
+              <div className="flex justify-between text-[#334155]"><Link href="/travel/agents" className="hover:underline">Agent Commission Expense</Link><b className="gp-money">-{moneyTk(summary.accrual.commissionExpense || 0)}</b></div>
+              <div className="flex justify-between text-[#334155]"><Link href="/expenses" className="hover:underline">Operating Expenses</Link><b className="gp-money">-{moneyTk(summary.accrual.operatingExpenses)}</b></div>
               <div className={`flex justify-between border-t border-[#CBD5E1] pt-1.5 text-base font-extrabold ${summary.accrual.netProfitLoss >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
-                <span>Net Profit / Loss</span>
+                <span>{summary.accrual.profitLabel || "Net Operating Profit"}</span>
                 <b className="gp-money">{moneyTk(summary.accrual.netProfitLoss)}</b>
               </div>
             </div>
@@ -561,6 +567,10 @@ export default function TravelFinancePage() {
             <div className="rounded-xl bg-rose-50 p-3">
               <span className="text-xs font-bold uppercase text-rose-700">Accounts Payable (Vendor Due)</span>
               <p className="gp-money mt-1 text-xl text-rose-700">{moneyTk(summary.balances.accountsPayable)}</p>
+            </div>
+            <div className="rounded-xl bg-violet-50 p-3">
+              <span className="text-xs font-bold uppercase text-violet-700">Commission Payable</span>
+              <p className="gp-money mt-1 text-xl text-violet-700">{moneyTk(summary.balances.commissionPayable || 0)}</p>
             </div>
           </div>
         </div>

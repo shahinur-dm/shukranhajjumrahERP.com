@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import { ArrowLeft, Download, Eye, Printer } from "lucide-react";
 import { AlertBanner, PageHeader } from "@/components/ui";
 import { fmtDate, moneyTk, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
+import { ServiceCostPanel } from "@/components/travel/ServiceCostPanel";
 
 type PaxDetail = {
   _id: string;
@@ -602,6 +603,7 @@ export default function PassengerDetailPage() {
             </div>
           )}
         </div>
+        <ServiceCostPanel passengerId={data._id} />
       </div>
     </div>
   );

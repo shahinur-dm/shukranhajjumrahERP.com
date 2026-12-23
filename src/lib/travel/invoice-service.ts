@@ -104,6 +104,7 @@ export type CreateInvoiceInput = {
   };
   actorId: string;
   actorName: string;
+  commissionOverride?: { amount?: number; reason?: string };
 };
 
 export function sanitizeServiceDetails(purposeCode: string, raw: Record<string, unknown> = {}) {
@@ -701,6 +702,19 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
     return { invoice: created.toObject(), deduplicated: false };
     });
 
+    if (!result.deduplicated) {
+      try {
+        const { applyCommissionForCreatedInvoice } = await import("@/lib/travel/commission-apply");
+        await applyCommissionForCreatedInvoice({
+          invoice: result.invoice as { _id: unknown; clientType?: string; agentId?: unknown; purposeCode?: string; subtotal?: number; discount?: number; tax?: number; totalAmount?: number; umrahGroupId?: unknown; serviceDetails?: Record<string, unknown> },
+          override: input.commissionOverride,
+          actorId: input.actorId,
+          actorName: input.actorName,
+        });
+      } catch (commissionErr) {
+        console.error("[invoice] commission snapshot failed", commissionErr);
+      }
+    }
     return result;
   } catch (err: unknown) {
     // Concurrent retries with the same idempotency key: return the winning invoice.

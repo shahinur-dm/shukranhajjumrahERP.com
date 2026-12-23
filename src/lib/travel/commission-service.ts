@@ -29,8 +29,15 @@ export async function createTravelCommission(input: {
   idempotencyKey?: string;
   actorId: string;
   actorName: string;
+  basisAmount?: number;
+  rate?: number | null;
+  commissionType?: "percentage" | "fixed" | "manual";
+  calculationBasis?: string;
+  ruleId?: string;
+  ruleSnapshot?: unknown;
+  overrideReason?: string;
+  allowAnyService?: boolean;
 }) {
-  await requirePostingConfig();
   if (input.idempotencyKey) {
     const existing = await TravelCommission.findOne({ idempotencyKey: input.idempotencyKey }).lean();
     if (existing) return { commission: existing, deduplicated: true };
@@ -43,10 +50,16 @@ export async function createTravelCommission(input: {
   if (!invoice) throw new Error("invoice_not_found");
   if (invoice.clientType !== "agent") throw new Error("commission_requires_agent_invoice");
   if (String(invoice.agentId || "") !== String(input.agentId)) throw new Error("commission_agent_invoice_mismatch");
-  if (!["umrah", "hajj"].includes(String(invoice.purposeCode))) {
+  if (!input.allowAnyService && !["umrah", "hajj"].includes(String(invoice.purposeCode))) {
     throw new Error("commission_requires_hajj_or_umrah_invoice");
   }
   if (amount > roundMoney(invoice.totalAmount)) throw new Error("commission_exceeds_invoice");
+  const duplicate = await TravelCommission.findOne({
+    invoiceId: invoice._id,
+    approvalStatus: { $ne: "rejected" },
+    status: { $ne: "reversed" },
+  }).lean();
+  if (duplicate) return { commission: duplicate, deduplicated: true };
 
   const commissionNo = await nextTravelCode("travel_commission_no", "SHU-COM");
   const commission = await TravelCommission.create({
@@ -56,7 +69,13 @@ export async function createTravelCommission(input: {
     invoiceId: invoice._id,
     purposeCode: invoice.purposeCode,
     serviceType: invoice.purposeCode,
-    basisAmount: roundMoney(invoice.totalAmount),
+    basisAmount: roundMoney(input.basisAmount ?? invoice.totalAmount),
+    rate: input.rate ?? null,
+    commissionType: input.commissionType || "manual",
+    calculationBasis: input.calculationBasis || "",
+    ruleId: input.ruleId || null,
+    ruleSnapshot: input.ruleSnapshot || null,
+    overrideReason: String(input.overrideReason || "").trim(),
     amount,
     approvalStatus: "pending",
     status: "pending",

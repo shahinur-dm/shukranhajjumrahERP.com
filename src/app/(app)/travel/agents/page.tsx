@@ -6,6 +6,7 @@ import { useLocale } from "next-intl";
 import { Eye, FileCheck2, Pencil, Plus, Printer, Search, Users } from "lucide-react";
 import { AlertBanner, EmptyState, Field, Modal, PageHeader, TableSkeleton } from "@/components/ui";
 import AgentDocumentFields, { type StagedAgentDocument } from "@/components/travel/AgentDocumentFields";
+import { CommissionRulesEditor, type CommissionRuleForm } from "@/components/travel/CommissionRulesEditor";
 import { moneyTk, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
 
 type AgentRow = {
@@ -83,6 +84,7 @@ export default function TravelAgentsPage() {
   const [documents, setDocuments] = useState<StagedAgentDocument[]>([]);
   const [docError, setDocError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [commissionRules, setCommissionRules] = useState<CommissionRuleForm[]>([]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -134,6 +136,20 @@ export default function TravelAgentsPage() {
         }
         throw new Error(json.message || json.error || "Save failed");
       }
+      const agentId = String(json.data?._id || form._id || "");
+      if (agentId) {
+        const rulesRes = await fetch(`/api/travel/agents/${agentId}/commission-rules`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            rules: commissionRules
+              .filter((rule) => rule.commissionValue !== "")
+              .map((rule) => ({ ...rule, commissionValue: Number(rule.commissionValue || 0) })),
+          }),
+        });
+        const rulesJson = await rulesRes.json().catch(() => ({}));
+        if (!rulesRes.ok) throw new Error(rulesJson.message || rulesJson.error || "Agent saved, but commission rules were not saved.");
+      }
       setOpen(false);
       setDocuments([]);
       setDocError("");
@@ -179,6 +195,7 @@ export default function TravelAgentsPage() {
                   setForm(EMPTY_AGENT);
                   setDocuments([]);
                   setDocError("");
+                  setCommissionRules([]);
                   setOpen(true);
                 }}
               >
@@ -309,6 +326,22 @@ export default function TravelAgentsPage() {
                         type="button"
                         className="gp-btn gp-btn-ghost"
                         onClick={() => {
+                          setCommissionRules([]);
+                          void fetch(`/api/travel/agents/${r._id}/commission-rules`).then(async (res) => {
+                            const json = await res.json().catch(() => ({}));
+                            if (!res.ok) return;
+                            setCommissionRules((json.data || []).map((rule: Record<string, unknown>) => ({
+                              service: String(rule.service || "other"),
+                              packageName: String(rule.packageName || ""),
+                              commissionType: rule.commissionType === "fixed" ? "fixed" : "percentage",
+                              commissionValue: String(rule.commissionValue ?? ""),
+                              calculationBasis: (rule.calculationBasis as CommissionRuleForm["calculationBasis"]) || "net_selling",
+                              effectiveDate: rule.effectiveDate ? String(rule.effectiveDate).slice(0, 10) : "",
+                              active: rule.active !== false,
+                              additive: Boolean(rule.additive),
+                              notes: String(rule.notes || ""),
+                            })));
+                          });
                           setForm({
                             _id: r._id,
                             name: r.name,
@@ -437,6 +470,7 @@ export default function TravelAgentsPage() {
           <Field label="Notes">
             <input className="gp-input" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
           </Field>
+          <CommissionRulesEditor rules={commissionRules} onChange={setCommissionRules} />
           {!form._id ? (
             <AgentDocumentFields
               documents={documents}

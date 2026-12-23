@@ -62,6 +62,10 @@ type AgentStatementData = {
     unallocatedAdvance?: number;
     commissionPayable?: number | null;
     commissionPaid?: number;
+    commissionAccrued?: number;
+    commissionEstimated?: number;
+    commissionRecovery?: number;
+    totalBookings?: number;
     openingBalanceClass?: string;
   };
   receipts?: AgentReceiptRow[];
@@ -674,6 +678,10 @@ export default function AgentStatementPage() {
           <p className="gp-money mt-1 text-xl text-violet-700">{data.summary.commissionPayable == null ? "Not tracked" : moneyTk(data.summary.commissionPayable)}</p>
           <p className="text-[0.68rem] text-[#64748B]">Approved commission payable; payout reduces only this liability</p>
         </div>
+        <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-[#64748B]">Bookings</span><p className="gp-money mt-1 text-xl">{data.summary.totalBookings ?? data.invoices.length}</p></div>
+        <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-[#64748B]">Estimated Commission</span><p className="gp-money mt-1 text-xl">{moneyTk(data.summary.commissionEstimated || 0)}</p></div>
+        <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-[#64748B]">Accrued Commission</span><p className="gp-money mt-1 text-xl">{moneyTk(data.summary.commissionAccrued || 0)}</p></div>
+        <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-emerald-700">Commission Paid</span><p className="gp-money mt-1 text-xl text-emerald-700">{moneyTk(data.summary.commissionPaid || 0)}</p></div>
       </div>
 
       <div className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-[#475569]">

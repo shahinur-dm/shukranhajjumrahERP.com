@@ -68,6 +68,11 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
       activity,
       canManage: hasTravelPermission(session.role, "travel:hajj.manage"),
       canRecordPayment: hasTravelPermission(session.role, "travel:payments.record"),
+      financials: await (await import("@/lib/travel/booking-financials")).bookingFinancialDrilldown({
+        invoiceId,
+        passengerId,
+        hajjRegistrationId: id,
+      }),
     },
   });
 }

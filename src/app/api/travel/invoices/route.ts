@@ -173,6 +173,10 @@ export async function POST(req: NextRequest) {
           : undefined,
       actorId: session.id,
       actorName: session.name,
+      commissionOverride:
+        body.commissionOverride && body.commissionOverride.amount !== undefined
+          ? { amount: Number(body.commissionOverride.amount), reason: String(body.commissionOverride.reason || "") }
+          : undefined,
     });
     return NextResponse.json({ data: res.invoice, deduplicated: res.deduplicated }, { status: res.deduplicated ? 200 : 201 });
   } catch (err) {

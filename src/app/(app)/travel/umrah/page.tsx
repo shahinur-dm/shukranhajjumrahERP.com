@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { AlertBanner, EmptyState, Field, Modal, TableSkeleton } from "@/components/ui";
 import { fmtDate, moneyTk } from "@/components/travel/TravelUI";
+import { costComponentsPayload, emptyCostComponents, PackageCostingFields, type CostComponentForm } from "@/components/travel/PackageCostingFields";
 import { BRAND } from "@/lib/brand";
 import PassengerSearchSelect, { type ActiveMembershipLite, type PassengerLite } from "@/components/travel/PassengerSearchSelect";
 import RecordPaymentModal, { type PayInvoiceLike } from "@/components/travel/RecordPaymentModal";
@@ -97,7 +98,23 @@ type MemberRow = {
 
 type DetailData = {
   group: GroupRow;
-  summary: { occupiedSeats: number; availableSeats: number; totalGroupPrice: number; totalBilling: number; totalCollected: number; totalOutstanding: number };
+  summary: {
+    occupiedSeats: number;
+    availableSeats: number;
+    totalGroupPrice: number;
+    totalBilling: number;
+    totalCollected: number;
+    totalOutstanding: number;
+    totalDiscounts?: number;
+    estimatedDirectCosts?: number;
+    actualDirectCosts?: number;
+    agentCommissions?: number;
+    vendorPayables?: number;
+    estimatedGroupProfit?: number;
+    recognizedGroupContribution?: number | null;
+    profitMargin?: number | null;
+    costCompleteness?: string;
+  };
   members: MemberRow[];
   sharedCosts?: Array<{
     _id: string;
@@ -224,6 +241,8 @@ export default function UmrahGroupsPage() {
     madinahHotel: "",
     notes: "",
   });
+  const [createCosts, setCreateCosts] = useState<CostComponentForm[]>(emptyCostComponents);
+  const [editCosts, setEditCosts] = useState<CostComponentForm[]>(emptyCostComponents);
 
   const [detail, setDetail] = useState<DetailData | null>(null);
   const [detailTab, setDetailTab] = useState<(typeof TABS)[number]>("Overview");
@@ -407,6 +426,7 @@ export default function UmrahGroupsPage() {
           ...form,
           packagePrice: Number(form.packagePrice || 0),
           paxLimit: Number(form.paxLimit || 1),
+          costComponents: costComponentsPayload(createCosts),
         }),
       });
       const json = await res.json().catch(() => ({}));
@@ -437,6 +457,13 @@ export default function UmrahGroupsPage() {
       madinahHotel: group.madinahHotel || "",
       notes: group.notes || "",
     });
+    const saved = Array.isArray((group as GroupRow & { costComponents?: Array<{ key?: string; amount?: number; basis?: CostComponentForm["basis"]; quantity?: number }> }).costComponents)
+      ? (group as GroupRow & { costComponents?: Array<{ key?: string; amount?: number; basis?: CostComponentForm["basis"]; quantity?: number }> }).costComponents || []
+      : [];
+    setEditCosts(emptyCostComponents().map((row) => {
+      const match = saved.find((item) => item.key === row.key);
+      return match ? { ...row, amount: String(match.amount ?? ""), basis: match.basis || row.basis, quantity: String(match.quantity ?? 1) } : row;
+    }));
     setEditOpen(true);
   }
 
@@ -452,6 +479,7 @@ export default function UmrahGroupsPage() {
           ...editForm,
           packagePrice: Number(editForm.packagePrice || 0),
           paxLimit: Number(editForm.paxLimit || 1),
+          costComponents: costComponentsPayload(editCosts),
         }),
       });
       const json = await res.json().catch(() => ({}));
@@ -936,6 +964,7 @@ export default function UmrahGroupsPage() {
           <Field label="Makkah Hotel"><input className="gp-input" value={form.makkahHotel} onChange={(e) => setForm({ ...form, makkahHotel: e.target.value })} /></Field>
           <Field label="Madinah Hotel"><input className="gp-input" value={form.madinahHotel} onChange={(e) => setForm({ ...form, madinahHotel: e.target.value })} /></Field>
           <Field label="Notes"><input className="gp-input sm:col-span-2" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></Field>
+          <PackageCostingFields rows={createCosts} onChange={setCreateCosts} />
           <div className="flex justify-end gap-2 pt-2 sm:col-span-2">
             <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setCreateOpen(false)}>Cancel</button>
             <button type="submit" disabled={saving} className="gp-btn gp-btn-primary">{saving ? "Creating..." : "Create Group"}</button>
@@ -1171,6 +1200,16 @@ export default function UmrahGroupsPage() {
                   <div className="rounded-xl border border-[#E2E8F0] bg-white p-3"><p className="text-[10px] font-extrabold uppercase text-[#64748B]">Outstanding</p><p className="mt-1 text-base font-extrabold text-rose-700">{moneyTk(detail.summary.totalOutstanding)}</p></div>
                   <div className="rounded-xl border border-[#E2E8F0] bg-white p-3"><p className="text-[10px] font-extrabold uppercase text-[#64748B]">Collection Rate</p><p className="mt-1 text-base font-extrabold">{detail.summary.totalBilling > 0 ? Math.round((detail.summary.totalCollected / detail.summary.totalBilling) * 100) : 0}%</p></div>
                 </div>
+                <div className="grid gap-2 sm:grid-cols-4">
+                  <div className="rounded-xl border border-[#E2E8F0] bg-white p-3"><p className="text-[10px] font-extrabold uppercase text-[#64748B]">Discounts</p><p className="mt-1 text-sm font-extrabold">{moneyTk(detail.summary.totalDiscounts || 0)}</p></div>
+                  <div className="rounded-xl border border-[#E2E8F0] bg-white p-3"><p className="text-[10px] font-extrabold uppercase text-[#64748B]">Estimated Direct Cost</p><p className="mt-1 text-sm font-extrabold">{moneyTk(detail.summary.estimatedDirectCosts || 0)}</p></div>
+                  <div className="rounded-xl border border-[#E2E8F0] bg-white p-3"><p className="text-[10px] font-extrabold uppercase text-[#64748B]">Actual Direct Cost</p><p className="mt-1 text-sm font-extrabold">{moneyTk(detail.summary.actualDirectCosts || 0)}</p></div>
+                  <div className="rounded-xl border border-[#E2E8F0] bg-white p-3"><p className="text-[10px] font-extrabold uppercase text-[#64748B]">Agent Commission</p><p className="mt-1 text-sm font-extrabold">{moneyTk(detail.summary.agentCommissions || 0)}</p></div>
+                  <div className="rounded-xl border border-[#E2E8F0] bg-white p-3"><p className="text-[10px] font-extrabold uppercase text-[#64748B]">Vendor Payable</p><p className="mt-1 text-sm font-extrabold">{moneyTk(detail.summary.vendorPayables || 0)}</p></div>
+                  <div className="rounded-xl border border-[#E2E8F0] bg-white p-3"><p className="text-[10px] font-extrabold uppercase text-[#64748B]">Estimated Profit</p><p className="mt-1 text-sm font-extrabold">{moneyTk(detail.summary.estimatedGroupProfit || 0)}</p></div>
+                  <div className="rounded-xl border border-[#E2E8F0] bg-white p-3"><p className="text-[10px] font-extrabold uppercase text-[#64748B]">Recognized Contribution</p><p className="mt-1 text-sm font-extrabold">{detail.summary.recognizedGroupContribution == null ? "Not recognized" : moneyTk(detail.summary.recognizedGroupContribution)}</p></div>
+                  <div className="rounded-xl border border-[#E2E8F0] bg-white p-3"><p className="text-[10px] font-extrabold uppercase text-[#64748B]">Cost Completeness</p><p className="mt-1 text-sm font-extrabold uppercase">{detail.summary.costCompleteness || "missing"}</p></div>
+                </div>
                 <div className="h-2.5 overflow-hidden rounded-full bg-[#E2E8F0]">
                   <div className="h-full rounded-full bg-emerald-600" style={{ width: `${detail.summary.totalBilling > 0 ? Math.min(100, Math.round((detail.summary.totalCollected / detail.summary.totalBilling) * 100)) : 0}%` }} />
                 </div>
@@ -1380,6 +1419,7 @@ export default function UmrahGroupsPage() {
           <Field label="Makkah Hotel"><input className="gp-input" value={editForm.makkahHotel || ""} onChange={(e) => setEditForm({ ...editForm, makkahHotel: e.target.value })} /></Field>
           <Field label="Madinah Hotel"><input className="gp-input" value={editForm.madinahHotel || ""} onChange={(e) => setEditForm({ ...editForm, madinahHotel: e.target.value })} /></Field>
           <Field label="Notes"><input className="gp-input sm:col-span-2" value={editForm.notes || ""} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} /></Field>
+          <PackageCostingFields rows={editCosts} onChange={setEditCosts} />
           <p className="text-[11px] text-[#64748B] sm:col-span-2">Changing the package price does not change historical invoices or already agreed member prices.</p>
           <div className="flex justify-end gap-2 sm:col-span-2">
             <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setEditOpen(false)}>Cancel</button>

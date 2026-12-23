@@ -162,6 +162,11 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
         totalBilling: roundMoney(totalBilling),
         totalCollected: roundMoney(totalCollected),
         totalOutstanding: roundMoney(totalOutstanding),
+        ...await (async () => {
+          const financials = await (await import("@/lib/travel/booking-financials")).groupFinancialSummary(id);
+          const { totalOutstanding: _ignored, totalCollections: _collections, netBilledAmount: _billed, ...rest } = financials;
+          return rest;
+        })(),
       },
       members: enrichedMembers,
       sharedCosts,
@@ -218,6 +223,10 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
   if (body.returnDate !== undefined) group.returnDate = body.returnDate ? new Date(body.returnDate) : undefined;
   if (body.packageName !== undefined) group.packageName = String(body.packageName).trim();
   if (body.packagePrice !== undefined) group.packagePrice = roundMoney(body.packagePrice);
+  if (body.costComponents !== undefined) {
+    const { sanitizeCostComponents } = await import("@/lib/travel/profit-engine");
+    group.costComponents = sanitizeCostComponents(body.costComponents);
+  }
   if (body.paxLimit !== undefined) group.paxLimit = Number(body.paxLimit);
   if (body.status !== undefined) group.status = body.status;
   if (body.isActive !== undefined) group.isActive = Boolean(body.isActive);

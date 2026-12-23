@@ -50,6 +50,13 @@ export async function POST(req: NextRequest) {
     note: body.note,
     expenseDate: body.expenseDate ? new Date(body.expenseDate) : new Date(),
     costClass: body.costClass === "trip_direct" ? "trip_direct" : "operating",
+    paidAmount: body.paidAmount === undefined || body.paidAmount === "" ? Number(body.amount) : Number(body.paidAmount),
+    outstandingAmount: Math.max(0, Number(body.amount || 0) - Number(body.paidAmount === undefined || body.paidAmount === "" ? body.amount : body.paidAmount)),
+    paymentStatus: Number(body.paidAmount === undefined || body.paidAmount === "" ? body.amount : body.paidAmount) <= 0 ? "unpaid" : Number(body.paidAmount === undefined || body.paidAmount === "" ? body.amount : body.paidAmount) + 0.001 >= Number(body.amount || 0) ? "paid" : "partial",
+    referenceNo: String(body.referenceNo || ""),
+    packageRef: String(body.packageRef || ""),
+    passengerRef: String(body.passengerRef || ""),
+    recurring: ["daily", "weekly", "monthly", "yearly"].includes(body.recurring) ? body.recurring : "none",
     createdBy: session.id,
   });
   return NextResponse.json({ data: expense }, { status: 201 });
