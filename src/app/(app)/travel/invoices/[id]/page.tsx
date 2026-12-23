@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import { ArrowLeft, CheckCircle2, FileDown, Plus, Printer } from "lucide-react";
 import { AlertBanner, Field, Modal, PageHeader } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
+import { DualBrandLogos } from "@/components/BrandLogo";
 import { fmtDate, moneyTk, TravelStatusBadge } from "@/components/travel/TravelUI";
 
 type InvoiceDetail = {
@@ -257,16 +258,18 @@ export default function TravelInvoiceDetailPage() {
       </div>
 
       <article className="mx-auto w-full max-w-4xl rounded-2xl border border-[#E2E8F0] bg-white p-6 md:p-8 shadow-sm print:max-w-none print:rounded-none print:border-0 print:shadow-none">
-        <header className="flex flex-wrap items-center justify-between gap-4 border-b-2 border-[#0F172A] pb-4">
-          <div className="flex items-center gap-3">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={BRAND.logoPath} alt={BRAND.appName} className="h-[72px] w-auto object-contain" />
-            <div>
-              <h2 className="text-xl font-extrabold text-[#0F172A]">{BRAND.company}</h2>
+        <header className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 border-b-2 border-[#0F172A] pb-4">
+          <div className="flex min-w-0 flex-wrap items-center gap-3 sm:flex-nowrap">
+            <DualBrandLogos
+              size="invoice"
+              className="h-12 w-[184px] sm:h-14 sm:w-[216px] print:h-14 print:w-[216px]"
+            />
+            <div className="min-w-0">
+              <h2 className="text-lg sm:text-xl font-extrabold text-[#0F172A] leading-tight">{BRAND.company}</h2>
               <p className="text-xs font-semibold text-[#0284C7]">{BRAND.documentTagline}</p>
             </div>
           </div>
-          <div className="text-right">
+          <div className="ml-auto shrink-0 text-right">
             <p className="text-xs font-bold uppercase tracking-widest text-[#64748B]">{inv.purposeName} Invoice</p>
             <p className="font-mono text-xl font-extrabold text-[#0F172A]">{inv.invoiceNo}</p>
             <TravelStatusBadge status={inv.paymentStatus} />

@@ -1,10 +1,9 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import { connectDB } from "@/lib/db";
 import { BRAND } from "@/lib/brand";
+import { drawHorizontalDualLogosPdf } from "@/lib/pdf-brand";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { TravelInvoice, TravelPayment } from "@/models/travel";
 
@@ -42,11 +41,9 @@ export async function GET(
   const pageW = doc.internal.pageSize.getWidth();
   const m = 14;
 
-  // Header with official Shukran Air International & Separa Overseas (RL-2445) dual logo
+  // Header with horizontal dual logos: Shukran Air International | Separa Overseas (RL-2445)
   try {
-    const logoPath = path.join(process.cwd(), "public", "shukran-logo.png");
-    const logoBuf = await readFile(logoPath);
-    doc.addImage(`data:image/png;base64,${logoBuf.toString("base64")}`, "PNG", m, 8, 22, 20.5);
+    await drawHorizontalDualLogosPdf(doc, { x: m, y: 10.5, heightMm: 12.5 });
   } catch {
     /* optional */
   }

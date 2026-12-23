@@ -4,10 +4,11 @@ import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
-import { ArrowLeft, Wrench } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { EmptyState, Field } from "@/components/ui";
 import { amountInWords, formatBDT, formatDateBD } from "@/lib/utils";
 import { BRAND, displayBusinessName } from "@/lib/brand";
+import { DualBrandLogos } from "@/components/BrandLogo";
 
 type ServiceItem = {
   name: string;
@@ -176,11 +177,12 @@ export default function ServiceInvoiceViewPage() {
       <article className="invoice-sheet mx-auto max-w-4xl overflow-hidden rounded-2xl border border-line bg-white shadow-md print:max-w-none print:rounded-none print:border-0 print:shadow-none">
         <header className="bg-[var(--gp-secondary)] border-b-[3px] border-[var(--gp-primary)] px-6 py-5 text-white md:px-8">
           <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="flex items-start gap-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-white/15 ring-1 ring-white/20">
-                <Wrench className="h-6 w-6" />
-              </div>
-              <div>
+            <div className="flex min-w-0 flex-wrap items-center gap-3 sm:flex-nowrap">
+              <DualBrandLogos
+                size="invoice"
+                className="h-12 w-[180px] sm:h-14 sm:w-[208px] print:h-14 print:w-[204px] rounded-xl px-2 py-1 shadow-sm"
+              />
+              <div className="min-w-0">
                 <p className="gp-display text-2xl font-bold leading-tight md:text-3xl">{bizName}</p>
                 <p className="mt-1 text-sm text-white/85">{bizAddress}</p>
                 <p className="mt-1 text-sm text-white/75">

@@ -4,6 +4,7 @@ import { amountInWords, formatDateBD } from "@/lib/utils";
 import { DEFAULT_DOCUMENT_BODY } from "@/lib/default-document-body";
 import { resolveDocumentSubject } from "@/lib/document-subject";
 import { BRAND, companyLetterhead } from "@/lib/brand";
+import { DualBrandLogos } from "@/components/BrandLogo";
 
 export type TradeDocKind = "bill" | "quotation" | "challan" | "proposal";
 
@@ -307,20 +308,28 @@ function LetterheadLayout({
 
             {/* Letterhead Header */}
             <header className="border-b-[3px] border-[#0B0F19] pb-1 mb-1 relative">
-              <div className="border-b border-[#0EA5E9] pb-2 flex items-center gap-4">
-                <div className="w-[120px] h-[76px] shrink-0 flex items-center justify-center">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={business?.logoUrl || BRAND.logoPath}
-                    alt={bizName}
-                    className="w-full h-full object-contain"
+              <div className="border-b border-[#0EA5E9] pb-2 flex flex-wrap sm:flex-nowrap items-center gap-3 sm:gap-4">
+                {kind === "bill" ? (
+                  <DualBrandLogos
+                    customUrl={business?.logoUrl}
+                    size="invoice"
+                    className="h-[50px] w-[184px] sm:h-[58px] sm:w-[216px] print:h-[54px] print:w-[204px]"
                   />
-                </div>
-                <div className="flex-1 text-center">
-                  <h1 className="text-[30px] leading-none font-serif font-black uppercase text-[#0B0F19]" style={{ fontFamily: '"Times New Roman", Times, serif', transform: 'scaleY(1.12)', transformOrigin: 'center bottom' }}>
+                ) : (
+                  <div className="w-[120px] h-[76px] shrink-0 flex items-center justify-center">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={business?.logoUrl || BRAND.logoPath}
+                      alt={bizName}
+                      className="w-full h-full object-contain"
+                    />
+                  </div>
+                )}
+                <div className="min-w-0 flex-1 text-center">
+                  <h1 className="text-[22px] sm:text-[28px] print:text-[28px] leading-none font-serif font-black uppercase text-[#0B0F19]" style={{ fontFamily: '"Times New Roman", Times, serif', transform: 'scaleY(1.12)', transformOrigin: 'center bottom' }}>
                     {bizName}
                   </h1>
-                  <p className="text-[12px] font-bold uppercase tracking-[0.04em] mt-2 text-[#0284C7]">
+                  <p className="text-[11px] sm:text-[12px] font-bold uppercase tracking-[0.04em] mt-2 text-[#0284C7]">
                     {BRAND.documentTagline}
                   </p>
                 </div>

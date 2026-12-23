@@ -40,34 +40,44 @@ export function DualBrandLogos({
   customUrl,
   className,
   compact = false,
+  size,
 }: {
   customUrl?: string;
   className?: string;
   compact?: boolean;
+  size?: "default" | "compact" | "invoice";
 }) {
   const hasCustomLogo = Boolean(
     customUrl && customUrl !== BRAND.logoPath && customUrl !== BRAND.markPath,
   );
   if (hasCustomLogo) {
-    return <BrandLogo variant={compact ? "mark" : "full"} customUrl={customUrl} className={className} />;
+    return <BrandLogo variant={compact || size === "compact" ? "mark" : "full"} customUrl={customUrl} className={className} />;
   }
+  const mode = size || (compact ? "compact" : "default");
+  const imgMax =
+    mode === "compact"
+      ? "max-h-[34px] w-[46%]"
+      : mode === "invoice"
+        ? "max-h-full w-[45%]"
+        : "max-h-[60px] w-[46%]";
+  const dividerClass =
+    mode === "compact"
+      ? "mx-1 h-6 w-[1.5px]"
+      : mode === "invoice"
+        ? "mx-2 h-8 sm:h-10 w-[1.5px]"
+        : "mx-1.5 h-11 w-[2px]";
+
   return (
     <span className={cn("inline-flex shrink-0 items-center justify-center overflow-hidden bg-white", className)}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src="/shukran-air-logo.png"
         alt="Shukran Air International"
-        className={cn(
-          "h-auto shrink-0 object-contain",
-          compact ? "max-h-[34px] w-[46%]" : "max-h-[60px] w-[46%]",
-        )}
+        className={cn("h-auto shrink-0 object-contain", imgMax)}
       />
       <span
         aria-hidden="true"
-        className={cn(
-          "shrink-0 rounded-full bg-[#7C828D]",
-          compact ? "mx-1 h-6 w-[1.5px]" : "mx-1.5 h-11 w-[2px]",
-        )}
+        className={cn("shrink-0 rounded-full bg-[#7C828D]", dividerClass)}
       />
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
@@ -75,7 +85,8 @@ export function DualBrandLogos({
         alt="Separa Overseas"
         className={cn(
           "h-auto shrink-0 object-contain",
-          compact ? "max-h-[34px] w-[46%] -translate-y-[1px]" : "max-h-[60px] w-[46%] -translate-y-[2px]",
+          imgMax,
+          mode === "compact" ? "-translate-y-[1px]" : "-translate-y-[2px]",
         )}
       />
     </span>

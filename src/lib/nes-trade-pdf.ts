@@ -7,6 +7,11 @@ import { paymentStatusFromAmounts } from "@/lib/sale-finance";
 import { DEFAULT_DOCUMENT_BODY } from "@/lib/default-document-body";
 import { resolveDocumentSubject } from "@/lib/document-subject";
 import { BRAND, companyLetterhead } from "@/lib/brand";
+import {
+  drawHorizontalDualLogosPdfSync,
+  dualLogosPdfWidth,
+  loadDualLogoDataUrls,
+} from "@/lib/pdf-brand";
 
 type Kind = "bill" | "quotation" | "challan" | "proposal";
 
@@ -152,23 +157,34 @@ export async function buildTradePdf(opts: {
   const m = 10;
   const boxW = 62;
   const contentW = pageW - m * 2;
-  const logoData = await loadImageDataUrl(business?.logoUrl || BRAND.markPath);
+  const hasCustomLogo = Boolean(
+    business?.logoUrl &&
+      business.logoUrl !== BRAND.logoPath &&
+      business.logoUrl !== BRAND.markPath,
+  );
+  const useDualInvoiceLogos = kind === "bill" && !hasCustomLogo;
+  const dualLogoUrls = useDualInvoiceLogos ? await loadDualLogoDataUrls().catch(() => null) : null;
+  const logoData = useDualInvoiceLogos
+    ? null
+    : await loadImageDataUrl(business?.logoUrl || BRAND.markPath);
   const footerH = 16;
   const lineGap = 4.2;
   let headerBottom = 34;
 
   function drawLetterhead() {
+    const dualHeightMm = 10.5;
+    const logoW = dualLogoUrls ? dualLogosPdfWidth(dualHeightMm) : 18;
+    const titleFontSize = dualLogoUrls ? 14.5 : 17;
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(17);
-    const logoW = 18;
-    const officeGap = 4;
+    doc.setFontSize(titleFontSize);
+    const officeGap = 3;
     const officeLeft = pageW - m - boxW;
     const brandLeft = m + logoW + officeGap;
     const brandRight = officeLeft - officeGap;
     const brandMax = Math.max(40, brandRight - brandLeft);
     const brandCenter = (brandLeft + brandRight) / 2;
     const nameLines = doc.splitTextToSize(bizName, brandMax);
-    const nameBottom = 16 + (nameLines.length - 1) * 6;
+    const nameBottom = 16 + (nameLines.length - 1) * 5.5;
     doc.setFont("helvetica", "normal");
     doc.setFontSize(7);
     const officeLines = [
@@ -183,7 +199,13 @@ export async function buildTradePdf(opts: {
     headerBottom = ruleY + 4;
     if (!headerFooter) return;
 
-    if (logoData) {
+    if (dualLogoUrls) {
+      try {
+        drawHorizontalDualLogosPdfSync(doc, dualLogoUrls, { x: m, y: 11, heightMm: dualHeightMm });
+      } catch {
+        /* skip */
+      }
+    } else if (logoData) {
       try {
         doc.addImage(logoData, pdfImageFormat(logoData), m, 9, logoW, logoW);
       } catch {
@@ -204,11 +226,11 @@ export async function buildTradePdf(opts: {
 
     doc.setFont("helvetica", "bold");
     doc.setTextColor(48, 37, 27);
-    doc.setFontSize(17);
+    doc.setFontSize(titleFontSize);
     doc.text(nameLines, brandCenter, 16, { align: "center" });
     doc.setTextColor(140, 99, 24);
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(8);
+    doc.setFontSize(dualLogoUrls ? 7.5 : 8);
     const tagLines = doc.splitTextToSize(BRAND.documentTagline, brandMax);
     doc.text(tagLines, brandCenter, nameBottom + 5.5, { align: "center" });
     doc.setTextColor(48, 37, 27);
