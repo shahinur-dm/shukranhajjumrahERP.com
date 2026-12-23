@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { recordTravelAudit } from "@/lib/travel/defaults";
+import { ensureDefaultAccountingMapping } from "@/lib/travel/accounting-setup";
 import { TRAVEL_ACCOUNT_ROLES, type TravelAccountRole } from "@/lib/travel/accounting";
 import {
   configuredRecognitionServices,
@@ -155,6 +156,22 @@ export async function PUT(req: NextRequest) {
     meta: { accounts, walletCount: walletRows.length },
     actorId: session.id,
     actorName: session.name,
+  });
+  return NextResponse.json({ data: doc });
+}
+
+export async function POST(req: NextRequest) {
+  const { session, error } = await requireTravelPermission("travel:finance.manage");
+  if (error || !session) return error!;
+  await connectDB();
+  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  if (body.action !== "auto_enable") {
+    return NextResponse.json({ error: "invalid_action", message: "Unsupported action." }, { status: 400 });
+  }
+  const doc = await ensureDefaultAccountingMapping({
+    actorId: session.id,
+    actorName: session.name,
+    forceEnable: true,
   });
   return NextResponse.json({ data: doc });
 }

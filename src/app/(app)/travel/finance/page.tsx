@@ -431,30 +431,15 @@ export default function TravelFinancePage() {
         subtitle={`Period: ${summary?.period.label || ""}`}
       />
 
-      <div className="no-print">
+      <div className="no-print space-y-2.5">
         <PageHeader
           kicker={bn ? "শুকরান হজ্ব ওমরাহ · মডিউল ৭" : "Shukran Hajj Umrah · Module 7"}
           title={bn ? "ভেন্ডর পেমেন্ট ও লাভ-ক্ষতি ব্যবস্থাপনা" : "Vendor Payment & Profit-Loss"}
           subtitle="Accrual P&L (Recognized Revenue vs Vendor Cost Incurred & Operating Expenses) + separate Cash Collections & Payables."
           actions={
-            <div className="flex flex-wrap gap-2">
-              <Link href="/travel/accounting-dashboard" className="gp-btn gp-btn-ghost">
-                Accounting Dashboard
-              </Link>
-              <Link href="/travel/management-profit" className="gp-btn gp-btn-ghost">
-                Management Profit (Provisional)
-              </Link>
-              <Link href="/travel/financial-reports" className="gp-btn gp-btn-ghost">
-                Financial Reports
-              </Link>
-              <Link href="/travel/accounting-controls" className="gp-btn gp-btn-ghost">
-                Accounting Controls
-              </Link>
-              <Link href="/travel/sales-bridge" className="gp-btn gp-btn-ghost">
-                Sales Bridge
-              </Link>
+            <>
               <button type="button" className="gp-btn gp-btn-ghost" onClick={() => window.print()}>
-                <Printer className="h-4 w-4" /> Print P&L
+                <Printer className="h-4 w-4" /> Print P&amp;L
               </button>
               <button type="button" className="gp-btn gp-btn-ghost" onClick={() => { setExpKey(newIdempotencyKey("exp")); setExpModal(true); }}>
                 <Plus className="h-4 w-4" /> Add Expense
@@ -490,9 +475,32 @@ export default function TravelFinancePage() {
               <button type="button" className="gp-btn gp-btn-primary" onClick={() => setBillModal(true)}>
                 <Plus className="h-4 w-4" /> Add Vendor Bill
               </button>
-            </div>
+            </>
           }
         />
+
+        <div className="dash-panel flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+          <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#64748B]">
+            Accounting &amp; GL Workspace
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Link href="/travel/accounting-dashboard" className="gp-btn gp-btn-ghost !min-h-[30px] !px-2.5 text-xs">
+              Accounting Dashboard
+            </Link>
+            <Link href="/travel/management-profit" className="gp-btn gp-btn-ghost !min-h-[30px] !px-2.5 text-xs">
+              Management Profit (Provisional)
+            </Link>
+            <Link href="/travel/financial-reports" className="gp-btn gp-btn-ghost !min-h-[30px] !px-2.5 text-xs">
+              Financial Reports
+            </Link>
+            <Link href="/travel/accounting-controls" className="gp-btn gp-btn-ghost !min-h-[30px] !px-2.5 text-xs">
+              Accounting Controls
+            </Link>
+            <Link href="/travel/sales-bridge" className="gp-btn gp-btn-ghost !min-h-[30px] !px-2.5 text-xs">
+              Sales Bridge
+            </Link>
+          </div>
+        </div>
       </div>
 
       {banner ? <AlertBanner tone={banner.tone} message={banner.message} onClose={() => setBanner(null)} /> : null}

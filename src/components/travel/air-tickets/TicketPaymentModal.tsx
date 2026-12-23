@@ -124,10 +124,11 @@ export function TicketPaymentModal({
     }
   }
 
+  const isPkgIncluded = ticket.billingMode === "package_included";
   const tabs: Array<{ key: Mode; label: string; show: boolean }> = [
-    { key: "customer_payment", label: "Customer Receipt", show: true },
+    { key: "customer_payment", label: "Customer Receipt", show: !isPkgIncluded },
     { key: "vendor_payment", label: "Vendor Settlement", show: canVendorSettle },
-    { key: "customer_refund", label: "Customer Refund", show: canVendorSettle },
+    { key: "customer_refund", label: "Customer Refund", show: canVendorSettle && !isPkgIncluded },
     { key: "vendor_refund", label: "Vendor Refund", show: canVendorSettle },
   ];
 
@@ -139,6 +140,12 @@ export function TicketPaymentModal({
       compact
     >
       <form onSubmit={handleSubmit} className="space-y-3">
+        {isPkgIncluded ? (
+          <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
+            This ticket is included in package invoice{" "}
+            <b className="font-mono">{ticket.linkedInvoiceNo || "Smart Invoice"}</b>. Collect customer receipts on Smart Invoices; record vendor settlement or vendor refund here.
+          </div>
+        ) : null}
         <div className="flex flex-wrap gap-1.5">
           {tabs
             .filter((t) => t.show)

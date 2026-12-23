@@ -49,6 +49,16 @@ const AirTicketSchema = new Schema(
     vendorId: { type: Schema.Types.ObjectId, ref: "TravelVendor", required: true, index: true },
     vendorName: { type: String, required: true, trim: true },
 
+    // Billing mode: standalone ticket sale vs included inside an existing Umrah/Hajj package invoice
+    billingMode: {
+      type: String,
+      enum: ["standalone", "package_included"],
+      default: "standalone",
+      index: true,
+    },
+    linkedInvoiceId: { type: Schema.Types.ObjectId, ref: "TravelInvoice", default: null, index: true },
+    linkedInvoiceNo: { type: String, default: "", trim: true },
+
     // Customer Receivable Financials (strictly separated from Vendor Payable)
     salePrice: { type: Number, required: true, min: 0 },
     serviceCharge: { type: Number, default: 0, min: 0 },

@@ -1,5 +1,10 @@
 import mongoose, { type ClientSession } from "mongoose";
 import { runInTransaction } from "@/lib/db";
+import {
+  getJournalByPostingKey,
+  postTravelJournal,
+  reverseTravelJournal,
+} from "@/lib/travel/accounting";
 import { ensureTravelDefaults, nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
 import { roundMoney } from "@/lib/travel/money";
 import { normalizeTravelPaymentMethod } from "@/lib/travel/payment-methods";
@@ -12,17 +17,19 @@ import {
 import {
   AIR_TICKET_STATUS_VALUES,
   buildRouteLabel,
+  type AirTicketBillingMode,
   type AirTicketStatus,
   type AirTicketTripType,
 } from "@/lib/travel/air-ticket-constants";
 import { AirTicket, AirTicketTransaction } from "@/models/air-tickets";
-import { Passenger, TravelAgent, TravelVendor } from "@/models/travel";
+import { Passenger, TravelAgent, TravelInvoice, TravelVendor } from "@/models/travel";
 
 const ERROR_MESSAGES: Record<string, string> = {
   ticket_not_found: "Air ticket record was not found.",
   passenger_not_found: "Selected passenger was not found.",
   vendor_not_found: "Selected vendor / consolidator was not found.",
   agent_not_found: "Selected sub-agent was not found.",
+  invoice_not_found: "Linked package invoice was not found.",
   invalid_flight_date: "Enter a valid flight date.",
   invalid_ticket_fields: "Departure airport, destination airport, airline, flight number, PNR, and valid prices are required.",
   invalid_amount: "Enter an amount greater than zero.",
@@ -32,6 +39,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   refund_exceeds_customer_paid: "Refund amount exceeds net customer paid amount.",
   refund_exceeds_vendor_paid: "Vendor refund recovery exceeds net vendor paid amount.",
   ticket_inactive_for_payment: "Cancelled or refunded tickets cannot receive new payments.",
+  package_included_customer_billed_on_invoice:
+    "This ticket is included in a linked package invoice. Collect customer payments on the package invoice instead.",
   cannot_delete_ticket_with_transactions: "Tickets with recorded financial transactions cannot be deleted; cancel or refund instead.",
 };
 
@@ -101,15 +110,21 @@ export async function recomputeAirTicketBalances(ticketId: unknown, session?: Cl
     }
   }
 
-  const custTotal = Math.max(
-    0,
-    toPaisa(ticket.salePrice) +
-      toPaisa(ticket.serviceCharge) +
-      toPaisa(ticket.additionalCharges) +
-      custChargeAdj -
-      toPaisa(ticket.discount) -
-      custDiscountAdj,
-  );
+  const billingMode: AirTicketBillingMode =
+    String(ticket.billingMode || "standalone") === "package_included" ? "package_included" : "standalone";
+  const isPkgIncluded = billingMode === "package_included";
+
+  const custTotal = isPkgIncluded
+    ? 0
+    : Math.max(
+        0,
+        toPaisa(ticket.salePrice) +
+          toPaisa(ticket.serviceCharge) +
+          toPaisa(ticket.additionalCharges) +
+          custChargeAdj -
+          toPaisa(ticket.discount) -
+          custDiscountAdj,
+      );
   const vndTotal = Math.max(
     0,
     toPaisa(ticket.vendorPurchasePrice) + toPaisa(ticket.vendorCharges) + vndChargeAdj,
@@ -118,18 +133,23 @@ export async function recomputeAirTicketBalances(ticketId: unknown, session?: Cl
   const status = String(ticket.status || "booked") as AirTicketStatus;
   const isClosedLifecycle = status === "cancelled" || status === "refunded";
 
-  const custDue = isClosedLifecycle ? 0 : Math.max(0, custTotal - custPaid);
+  const custDue = isPkgIncluded || isClosedLifecycle ? 0 : Math.max(0, custTotal - custPaid);
   const vndDue = isClosedLifecycle ? 0 : Math.max(0, vndTotal - vndPaid);
 
-  const grossProfit = isClosedLifecycle
-    ? fromPaisa(custPaid - custRefunded - (vndPaid - vndRefunded))
-    : fromPaisa(custTotal - vndTotal);
+  const grossProfit = isPkgIncluded
+    ? 0
+    : isClosedLifecycle
+      ? fromPaisa(custPaid - custRefunded - (vndPaid - vndRefunded))
+      : fromPaisa(custTotal - vndTotal);
 
+  ticket.billingMode = billingMode;
   ticket.customerTotalAmount = fromPaisa(custTotal);
-  ticket.customerPaidAmount = fromPaisa(custPaid);
-  ticket.customerRefundedAmount = fromPaisa(custRefunded);
+  ticket.customerPaidAmount = isPkgIncluded ? 0 : fromPaisa(custPaid);
+  ticket.customerRefundedAmount = isPkgIncluded ? 0 : fromPaisa(custRefunded);
   ticket.customerDueAmount = fromPaisa(custDue);
-  ticket.customerPaymentStatus = calcPaymentStatus(custTotal, custPaid, custRefunded, status);
+  ticket.customerPaymentStatus = isPkgIncluded
+    ? "paid"
+    : calcPaymentStatus(custTotal, custPaid, custRefunded, status);
 
   ticket.vendorTotalPayable = fromPaisa(vndTotal);
   ticket.vendorPaidAmount = fromPaisa(vndPaid);
@@ -162,6 +182,8 @@ export type AirTicketCreateInput = {
   pnr: string;
   ticketNumber?: string;
   flightSegmentId?: string;
+  billingMode?: AirTicketBillingMode;
+  linkedInvoiceId?: string;
   vendorId: string;
   salePrice: number;
   serviceCharge?: number;
@@ -231,12 +253,28 @@ export async function createAirTicket(input: AirTicketCreateInput) {
   const pnr = String(input.pnr || "").trim().toUpperCase();
   const flightDate = parseValidDateStrict(input.flightDate);
 
-  const salePrice = roundMoney(input.salePrice);
-  const serviceCharge = roundMoney(input.serviceCharge || 0);
-  const additionalCharges = roundMoney(input.additionalCharges || 0);
-  const discount = roundMoney(input.discount || 0);
+  const billingMode: AirTicketBillingMode =
+    input.billingMode === "package_included" ? "package_included" : "standalone";
+  const isPkgIncluded = billingMode === "package_included";
+
+  const salePrice = isPkgIncluded ? 0 : roundMoney(input.salePrice || 0);
+  const serviceCharge = isPkgIncluded ? 0 : roundMoney(input.serviceCharge || 0);
+  const additionalCharges = isPkgIncluded ? 0 : roundMoney(input.additionalCharges || 0);
+  const discount = isPkgIncluded ? 0 : roundMoney(input.discount || 0);
   const vendorPurchasePrice = roundMoney(input.vendorPurchasePrice);
   const vendorCharges = roundMoney(input.vendorCharges || 0);
+
+  let linkedInvoiceId: unknown = null;
+  let linkedInvoiceNo = "";
+  if (input.linkedInvoiceId) {
+    if (!mongoose.isValidObjectId(input.linkedInvoiceId)) throw new Error("invoice_not_found");
+    const inv = (await TravelInvoice.findOne({ _id: input.linkedInvoiceId, isVoided: false })
+      .select("invoiceNo")
+      .lean()) as { _id: unknown; invoiceNo?: string } | null;
+    if (!inv) throw new Error("invoice_not_found");
+    linkedInvoiceId = inv._id;
+    linkedInvoiceNo = String(inv.invoiceNo || "");
+  }
 
   if (
     !input.passengerId ||
@@ -334,6 +372,9 @@ export async function createAirTicket(input: AirTicketCreateInput) {
                 : null,
             vendorId: vendor._id,
             vendorName: vendor.name,
+            billingMode,
+            linkedInvoiceId,
+            linkedInvoiceNo,
             salePrice,
             serviceCharge,
             additionalCharges,
@@ -341,8 +382,8 @@ export async function createAirTicket(input: AirTicketCreateInput) {
             customerTotalAmount: customerTotal,
             customerPaidAmount: 0,
             customerRefundedAmount: 0,
-            customerDueAmount: status === "cancelled" || status === "refunded" ? 0 : customerTotal,
-            customerPaymentStatus: customerTotal <= 0 ? "paid" : "unpaid",
+            customerDueAmount: isPkgIncluded || status === "cancelled" || status === "refunded" ? 0 : customerTotal,
+            customerPaymentStatus: isPkgIncluded || customerTotal <= 0 ? "paid" : "unpaid",
             vendorPurchasePrice,
             vendorCharges,
             vendorTotalPayable: vendorTotal,
@@ -350,7 +391,7 @@ export async function createAirTicket(input: AirTicketCreateInput) {
             vendorRefundedAmount: 0,
             vendorDueAmount: status === "cancelled" || status === "refunded" ? 0 : vendorTotal,
             vendorPaymentStatus: vendorTotal <= 0 ? "paid" : "unpaid",
-            grossProfit: roundMoney(customerTotal - vendorTotal),
+            grossProfit: isPkgIncluded ? 0 : roundMoney(customerTotal - vendorTotal),
             status,
             confirmedAt: status === "confirmed" || status === "issued" || status === "re_issued" ? now : null,
             issuedAt: status === "issued" || status === "re_issued" ? now : null,
@@ -377,7 +418,7 @@ export async function createAirTicket(input: AirTicketCreateInput) {
         session ? { session } : undefined,
       );
 
-      if (input.initialCustomerPayment && roundMoney(input.initialCustomerPayment.amount) > 0) {
+      if (!isPkgIncluded && input.initialCustomerPayment && roundMoney(input.initialCustomerPayment.amount) > 0) {
         await postTicketTransactionInternal({
           ticketId: String(doc._id),
           side: "customer",
@@ -414,6 +455,47 @@ export async function createAirTicket(input: AirTicketCreateInput) {
       }
 
       const finalDoc = await recomputeAirTicketBalances(doc._id, session);
+
+      if (status !== "cancelled" && status !== "refunded") {
+        if (!isPkgIncluded && finalDoc.customerTotalAmount > 0) {
+          await postTravelJournal({
+            postingKey: `air_ticket:${String(doc._id)}:sale`,
+            action: "issue",
+            sourceType: "AirTicket",
+            sourceId: String(doc._id),
+            sourceNo: ticketCode,
+            entryDate: now,
+            memo: `Air ticket sale ${ticketCode} (${passenger.fullName}, ${depAirport}->${dstAirport})`,
+            lines: [
+              { role: "receivable", debit: finalDoc.customerTotalAmount, memo: `Ticket receivable ${ticketCode}` },
+              { role: "ticketRevenue", credit: finalDoc.customerTotalAmount, memo: `Ticket revenue ${ticketCode}` },
+            ],
+            actorId: input.actorId,
+            actorName: input.actorName,
+            session,
+            optional: true,
+          });
+        }
+        if (finalDoc.vendorTotalPayable > 0) {
+          await postTravelJournal({
+            postingKey: `air_ticket:${String(doc._id)}:cost`,
+            action: "vendor_cost",
+            sourceType: "AirTicket",
+            sourceId: String(doc._id),
+            sourceNo: ticketCode,
+            entryDate: now,
+            memo: `Air ticket vendor cost ${ticketCode} (${vendor.name})`,
+            lines: [
+              { role: "directCost", debit: finalDoc.vendorTotalPayable, memo: `Ticket cost ${ticketCode}` },
+              { role: "payable", credit: finalDoc.vendorTotalPayable, memo: `Ticket vendor payable ${ticketCode}` },
+            ],
+            actorId: input.actorId,
+            actorName: input.actorName,
+            session,
+            optional: true,
+          });
+        }
+      }
 
       await recordTravelAudit({
         module: "air_tickets",
@@ -476,6 +558,8 @@ export type AirTicketUpdateInput = {
   travelClass?: string;
   pnr?: string;
   ticketNumber?: string;
+  billingMode?: AirTicketBillingMode;
+  linkedInvoiceId?: string | null;
   vendorId?: string;
   agentId?: string | null;
   salePrice?: number;
@@ -560,6 +644,31 @@ export async function updateAirTicket(input: AirTicketUpdateInput) {
     if (input.vendorPurchasePrice !== undefined) ticket.vendorPurchasePrice = Math.max(0, roundMoney(input.vendorPurchasePrice));
     if (input.vendorCharges !== undefined) ticket.vendorCharges = Math.max(0, roundMoney(input.vendorCharges));
 
+    if (input.billingMode !== undefined) {
+      ticket.billingMode = input.billingMode === "package_included" ? "package_included" : "standalone";
+      if (ticket.billingMode === "package_included") {
+        ticket.salePrice = 0;
+        ticket.serviceCharge = 0;
+        ticket.additionalCharges = 0;
+        ticket.discount = 0;
+      }
+    }
+    if (input.linkedInvoiceId !== undefined) {
+      if (!input.linkedInvoiceId) {
+        ticket.linkedInvoiceId = null;
+        ticket.linkedInvoiceNo = "";
+      } else {
+        if (!mongoose.isValidObjectId(input.linkedInvoiceId)) throw new Error("invoice_not_found");
+        const inv = (await TravelInvoice.findOne({ _id: input.linkedInvoiceId, isVoided: false })
+          .session(session || null)
+          .select("invoiceNo")
+          .lean()) as { _id: unknown; invoiceNo?: string } | null;
+        if (!inv) throw new Error("invoice_not_found");
+        ticket.linkedInvoiceId = inv._id;
+        ticket.linkedInvoiceNo = String(inv.invoiceNo || "");
+      }
+    }
+
     const now = new Date();
     if (input.status !== undefined) {
       if (!AIR_TICKET_STATUS_VALUES.includes(input.status)) throw new Error("invalid_status");
@@ -599,6 +708,31 @@ export async function updateAirTicket(input: AirTicketUpdateInput) {
 
     await ticket.save(session ? { session } : undefined);
     const updated = await recomputeAirTicketBalances(ticket._id, session);
+
+    if ((ticket.status === "cancelled" || ticket.status === "refunded") && prevStatus !== "cancelled" && prevStatus !== "refunded") {
+      const saleJe = await getJournalByPostingKey(`air_ticket:${String(ticket._id)}:sale`);
+      if (saleJe) {
+        await reverseTravelJournal({
+          journal: saleJe,
+          reason: `Air ticket ${ticket.ticketCode} marked ${ticket.status}`,
+          actorId: input.actorId,
+          actorName: input.actorName,
+          session,
+          optional: true,
+        });
+      }
+      const costJe = await getJournalByPostingKey(`air_ticket:${String(ticket._id)}:cost`);
+      if (costJe) {
+        await reverseTravelJournal({
+          journal: costJe,
+          reason: `Air ticket ${ticket.ticketCode} marked ${ticket.status}`,
+          actorId: input.actorId,
+          actorName: input.actorName,
+          session,
+          optional: true,
+        });
+      }
+    }
 
     await recordTravelAudit({
       module: "air_tickets",
@@ -661,10 +795,13 @@ async function postTicketTransactionInternal(input: {
     if (!guarded) {
       const checkTicket = (await AirTicket.findOne({ _id: input.ticketId, isDeleted: false })
         .session(input.session || null)
-        .lean()) as { status?: string } | null;
+        .lean()) as { status?: string; billingMode?: string } | null;
       if (!checkTicket) throw new Error("ticket_not_found");
       if (checkTicket.status === "cancelled" || checkTicket.status === "refunded") {
         throw new Error("ticket_inactive_for_payment");
+      }
+      if (String(checkTicket.billingMode || "standalone") === "package_included" && input.side === "customer") {
+        throw new Error("package_included_customer_billed_on_invoice");
       }
       throw new Error(
         input.side === "customer" ? "payment_exceeds_customer_due" : "payment_exceeds_vendor_payable",
@@ -692,6 +829,9 @@ async function postTicketTransactionInternal(input: {
 
   const ticketDoc = await AirTicket.findById(input.ticketId).session(input.session || null);
   if (!ticketDoc) throw new Error("ticket_not_found");
+  if (String(ticketDoc.billingMode || "standalone") === "package_included" && input.side === "customer") {
+    throw new Error("package_included_customer_billed_on_invoice");
+  }
 
   const method = normalizeTravelPaymentMethod(input.method);
   const postToWallet = input.postToWallet !== false;
@@ -798,6 +938,44 @@ async function postTicketTransactionInternal(input: {
     });
     createdTx.walletLedgerEntryId = ledgerEntry?._id || null;
     await createdTx.save(input.session ? { session: input.session } : undefined);
+
+    const glLines =
+      input.side === "customer"
+        ? input.txType === "payment"
+          ? [
+              { walletId: String(wallet._id), debit: amount, memo: `Ticket receipt ${txNo}` },
+              { role: "receivable" as const, credit: amount, memo: `Ticket AR settlement ${ticketDoc.ticketCode}` },
+            ]
+          : [
+              { role: "ticketRevenue" as const, debit: amount, memo: `Ticket refund ${txNo}` },
+              { walletId: String(wallet._id), credit: amount, memo: `Ticket refund ${ticketDoc.ticketCode}` },
+            ]
+        : input.txType === "payment"
+          ? [
+              { role: "payable" as const, debit: amount, memo: `Vendor settlement ${txNo}` },
+              { walletId: String(wallet._id), credit: amount, memo: `Vendor payment ${ticketDoc.ticketCode}` },
+            ]
+          : [
+              { walletId: String(wallet._id), debit: amount, memo: `Vendor refund recovery ${txNo}` },
+              { role: "directCost" as const, credit: amount, memo: `Vendor refund ${ticketDoc.ticketCode}` },
+            ];
+
+    await postTravelJournal({
+      postingKey: `air_ticket_tx:${String(createdTx._id)}`,
+      action: walletSourceType,
+      sourceType: "AirTicketTransaction",
+      sourceId: String(createdTx._id),
+      sourceNo: txNo,
+      entryDate: txDate,
+      memo:
+        input.note ||
+        `${input.side === "customer" ? "Customer" : "Vendor"} ${input.txType} ${txNo} (${ticketDoc.ticketCode})`,
+      lines: glLines,
+      actorId: input.actorId,
+      actorName: input.actorName,
+      session: input.session,
+      optional: true,
+    });
   }
 
   if (input.newStatus && AIR_TICKET_STATUS_VALUES.includes(input.newStatus)) {

@@ -26,18 +26,20 @@ export function PageHeader({
         <h1>{title}</h1>
         {subtitle ? <p className="fld-lead">{subtitle}</p> : null}
       </div>
-      <div className="desk-hero-side">
-        {stats?.length ? (
-          <div className="fld-hero-stats">
-            {stats.map((stat) => (
-              <b key={stat.label}>
-                {stat.label} <em>({stat.value})</em>
-              </b>
-            ))}
-          </div>
-        ) : null}
-        {actions ? <div className="desk-hero-actions">{actions}</div> : null}
-      </div>
+      {stats?.length || actions ? (
+        <div className="desk-hero-side">
+          {stats?.length ? (
+            <div className="fld-hero-stats">
+              {stats.map((stat) => (
+                <b key={stat.label}>
+                  {stat.label} <em>({stat.value})</em>
+                </b>
+              ))}
+            </div>
+          ) : null}
+          {actions ? <div className="desk-hero-actions">{actions}</div> : null}
+        </div>
+      ) : null}
     </section>
   );
 }

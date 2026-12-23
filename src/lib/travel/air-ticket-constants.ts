@@ -65,6 +65,13 @@ export const AIR_TICKET_TRIP_TYPES = [
 
 export type AirTicketTripType = (typeof AIR_TICKET_TRIP_TYPES)[number]["value"];
 
+export const AIR_TICKET_BILLING_MODES = [
+  { value: "standalone", label: "Standalone Ticket Sale" },
+  { value: "package_included", label: "Included in Umrah / Hajj Package" },
+] as const;
+
+export type AirTicketBillingMode = (typeof AIR_TICKET_BILLING_MODES)[number]["value"];
+
 export const COMMON_AIRLINES = [
   "Saudia",
   "Biman Bangladesh Airlines",

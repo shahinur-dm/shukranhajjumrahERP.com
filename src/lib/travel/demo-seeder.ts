@@ -9,6 +9,7 @@ import {
   periodLabelFromKey,
 } from "@/lib/payroll";
 import { clearDemoAirTicketsData, seedAirTicketsDemoData } from "@/lib/travel/air-ticket-demo";
+import { ensureDefaultAccountingMapping } from "@/lib/travel/accounting-setup";
 import { ensureTravelDefaults } from "@/lib/travel/defaults";
 import {
   applyPaymentToHajjInstallments,
@@ -408,6 +409,11 @@ export async function runShukranDemoSeed(opts: DemoSeedOptions = {}) {
 
   await ensureTravelDefaults();
   await ensureOfficialPackages();
+  await ensureDefaultAccountingMapping({
+    actorId: String(adminUser._id),
+    actorName: adminUser.name,
+    forceEnable: true,
+  });
 
   const rng = mulberry32(20261205);
   const pick = <T,>(arr: readonly T[]) => arr[Math.floor(rng() * arr.length)]!;

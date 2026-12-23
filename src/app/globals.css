@@ -237,14 +237,19 @@ body {
 
 .desk-hero-side {
   display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 8px;
 }
 
 .desk-hero-actions {
   display: flex;
+  min-width: 0;
+  max-width: 100%;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
@@ -3626,6 +3631,20 @@ body.gp-nav-lock {
   .fld-hero-stats {
     justify-content: flex-end;
   }
+}
+
+.fld-hero.desk-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 18px;
+}
+
+.fld-hero.desk-hero > div:first-child {
+  flex: 1 1 320px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .fld-boardhead {

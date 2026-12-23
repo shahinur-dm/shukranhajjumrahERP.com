@@ -1,4 +1,4 @@
-import type { AirTicketStatus, AirTicketTripType } from "@/lib/travel/air-ticket-constants";
+import type { AirTicketBillingMode, AirTicketStatus, AirTicketTripType } from "@/lib/travel/air-ticket-constants";
 
 export type AirTicketPermissions = {
   canView: boolean;
@@ -40,6 +40,9 @@ export type AirTicketRow = {
   ticketNumber: string;
   vendorId: string;
   vendorName: string;
+  billingMode: AirTicketBillingMode;
+  linkedInvoiceId: string;
+  linkedInvoiceNo: string;
   salePrice: number;
   serviceCharge: number;
   additionalCharges: number;
@@ -95,11 +98,22 @@ export type PassengerOption = {
 export type VendorOption = { id: string; name: string; category: string };
 export type AgentOption = { id: string; name: string; code: string };
 
+export type PackageInvoiceOption = {
+  id: string;
+  invoiceNo: string;
+  passengerId: string;
+  passengerName: string;
+  serviceType: string;
+  totalAmount: number;
+  dueAmount: number;
+};
+
 export type AirTicketFilterOptions = {
   airlines: string[];
   vendors: VendorOption[];
   agents: AgentOption[];
   passengers: PassengerOption[];
+  umrahHajjInvoices?: PackageInvoiceOption[];
 };
 
 export type AirTicketTxRow = {

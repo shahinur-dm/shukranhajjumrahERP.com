@@ -4,10 +4,11 @@ import { businessDateString, businessDayBounds } from "@/lib/travel/flights";
 import {
   ACTIVE_TICKET_STATUSES,
   ISSUED_TICKET_STATUSES,
+  type AirTicketBillingMode,
   type AirTicketStatus,
 } from "@/lib/travel/air-ticket-constants";
 import { AirTicket, AirTicketTransaction } from "@/models/air-tickets";
-import { Passenger, PassengerTask, TravelAgent, TravelVendor } from "@/models/travel";
+import { Passenger, PassengerTask, TravelAgent, TravelInvoice, TravelVendor } from "@/models/travel";
 
 export type AirTicketLean = {
   _id: unknown;
@@ -38,6 +39,9 @@ export type AirTicketLean = {
   flightSegmentId?: unknown;
   vendorId: unknown;
   vendorName: string;
+  billingMode?: AirTicketBillingMode;
+  linkedInvoiceId?: unknown;
+  linkedInvoiceNo?: string;
   salePrice: number;
   serviceCharge: number;
   additionalCharges: number;
@@ -112,6 +116,9 @@ function serializeTicket(t: AirTicketLean, clearanceStatus?: string) {
     ticketNumber: t.ticketNumber || "",
     vendorId: String(t.vendorId),
     vendorName: t.vendorName,
+    billingMode: (t.billingMode === "package_included" ? "package_included" : "standalone") as AirTicketBillingMode,
+    linkedInvoiceId: t.linkedInvoiceId ? String(t.linkedInvoiceId) : "",
+    linkedInvoiceNo: t.linkedInvoiceNo || "",
     salePrice: roundMoney(t.salePrice),
     serviceCharge: roundMoney(t.serviceCharge),
     additionalCharges: roundMoney(t.additionalCharges),
@@ -150,7 +157,7 @@ export async function queryAirTicketRegistry(params: AirTicketQuery) {
   const todayStr = businessDateString(new Date());
   const todayBounds = businessDayBounds(todayStr);
 
-  const [allActiveAndHistory, vendors, agents, passengers] = await Promise.all([
+  const [allActiveAndHistory, vendors, agents, passengers, packageInvoices] = await Promise.all([
     AirTicket.find({ isDeleted: false }).sort({ flightDate: 1, createdAt: -1 }).lean() as Promise<AirTicketLean[]>,
     TravelVendor.find({ isDeleted: false }).select("_id name vendorCode category status").sort({ name: 1 }).lean() as Promise<
       Array<{ _id: unknown; name: string; vendorCode?: string; category?: string; status?: string }>
@@ -172,6 +179,22 @@ export async function queryAirTicketRegistry(params: AirTicketQuery) {
         nationality?: string;
         clientType?: string;
         agentId?: unknown;
+      }>
+    >,
+    TravelInvoice.find({ isVoided: false })
+      .populate("passengerId", "fullName")
+      .select("_id invoiceNo passengerId purposeCode purposeName totalAmount outstandingAmount")
+      .sort({ createdAt: -1 })
+      .limit(300)
+      .lean() as Promise<
+      Array<{
+        _id: unknown;
+        invoiceNo: string;
+        passengerId?: { _id?: unknown; fullName?: string } | unknown;
+        purposeCode?: string;
+        purposeName?: string;
+        totalAmount?: number;
+        outstandingAmount?: number;
       }>
     >,
   ]);
@@ -196,9 +219,11 @@ export async function queryAirTicketRegistry(params: AirTicketQuery) {
 
   // Real-time KPIs computed strictly from DB records
   const activeRows = allActiveAndHistory.filter((t) => ACTIVE_TICKET_STATUSES.includes(t.status));
+  const standaloneActiveRows = activeRows.filter((t) => t.billingMode !== "package_included");
   const issuedRows = allActiveAndHistory.filter((t) => ISSUED_TICKET_STATUSES.includes(t.status));
   const activeNonCancelledSales = roundMoney(activeRows.reduce((s, r) => s + (r.customerTotalAmount || 0), 0));
-  const avgTicketValue = activeRows.length > 0 ? roundMoney(activeNonCancelledSales / activeRows.length) : 0;
+  const avgTicketValue =
+    standaloneActiveRows.length > 0 ? roundMoney(activeNonCancelledSales / standaloneActiveRows.length) : 0;
   const dueRows = activeRows.filter((r) => roundMoney(r.customerDueAmount || 0) > 0);
   const totalDueReceivables = roundMoney(dueRows.reduce((s, r) => s + (r.customerDueAmount || 0), 0));
   const unsettledPaxSet = new Set(dueRows.map((r) => String(r.passengerId)));
@@ -313,6 +338,21 @@ export async function queryAirTicketRegistry(params: AirTicketQuery) {
         clientType: p.clientType || "direct",
         agentId: p.agentId ? String(p.agentId) : "",
       })),
+      umrahHajjInvoices: packageInvoices.map((inv) => {
+        const paxObj =
+          inv.passengerId && typeof inv.passengerId === "object" && "_id" in inv.passengerId
+            ? (inv.passengerId as { _id?: unknown; fullName?: string })
+            : null;
+        return {
+          id: String(inv._id),
+          invoiceNo: inv.invoiceNo,
+          passengerId: paxObj?._id ? String(paxObj._id) : inv.passengerId ? String(inv.passengerId) : "",
+          passengerName: paxObj?.fullName || "",
+          serviceType: inv.purposeName || inv.purposeCode || "",
+          totalAmount: roundMoney(inv.totalAmount || 0),
+          dueAmount: roundMoney(inv.outstandingAmount || 0),
+        };
+      }),
     },
     rows: paged.map((r) => serializeTicket(r, clearanceByPax.get(String(r.passengerId)))),
     meta: {

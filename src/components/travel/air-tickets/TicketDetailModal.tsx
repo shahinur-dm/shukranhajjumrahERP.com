@@ -154,9 +154,22 @@ export function TicketDetailModal({
             <div className="rounded-xl border border-[#E2E8F0] bg-white p-3 text-xs space-y-1">
               <div className="flex items-center justify-between">
                 <span className="font-extrabold uppercase text-[#0F172A]">Customer Receivable</span>
-                <TravelStatusBadge status={tk.customerPaymentStatus} />
+                {tk.billingMode === "package_included" ? (
+                  <span className="rounded bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-700 border border-sky-200">
+                    Pkg Included
+                  </span>
+                ) : (
+                  <TravelStatusBadge status={tk.customerPaymentStatus} />
+                )}
               </div>
-              <p>Sale ({moneyTk(tk.salePrice)}) + Charges ({moneyTk(tk.serviceCharge + tk.additionalCharges)}) - Disc ({moneyTk(tk.discount)})</p>
+              {tk.billingMode === "package_included" ? (
+                <p className="text-sky-800">
+                  Customer billing included in package invoice{" "}
+                  {tk.linkedInvoiceNo ? <b className="font-mono">{tk.linkedInvoiceNo}</b> : "(Unlinked)"}.
+                </p>
+              ) : (
+                <p>Sale ({moneyTk(tk.salePrice)}) + Charges ({moneyTk(tk.serviceCharge + tk.additionalCharges)}) - Disc ({moneyTk(tk.discount)})</p>
+              )}
               <p className="text-sm font-extrabold text-[#0F172A]">Net Sale: {moneyTk(tk.customerTotalAmount)}</p>
               <p className="text-emerald-700 font-bold">Collected: {moneyTk(tk.customerPaidAmount)}</p>
               {tk.customerRefundedAmount > 0 ? (
@@ -185,10 +198,19 @@ export function TicketDetailModal({
 
             <div className="rounded-xl border border-[#BAE6FD] bg-[#F0F9FF] p-3 text-xs space-y-1">
               <span className="font-extrabold uppercase text-[#0369A1]">Net Profit Margin</span>
-              <p className={`gp-money text-xl font-extrabold ${tk.grossProfit >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
-                {moneyTk(tk.grossProfit)}
-              </p>
-              <p className="text-[#475569]">Customer Total - Vendor Purchase</p>
+              {tk.billingMode === "package_included" ? (
+                <>
+                  <p className="text-sm font-extrabold text-[#0369A1]">Tracked on Package Invoice</p>
+                  <p className="text-[#475569]">Package revenue sits on {tk.linkedInvoiceNo || "Smart Invoice"}; vendor cost tracked separately.</p>
+                </>
+              ) : (
+                <>
+                  <p className={`gp-money text-xl font-extrabold ${tk.grossProfit >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
+                    {moneyTk(tk.grossProfit)}
+                  </p>
+                  <p className="text-[#475569]">Customer Total - Vendor Purchase</p>
+                </>
+              )}
               {tk.notes ? <p className="pt-1 text-[#334155]">Note: {tk.notes}</p> : null}
             </div>
           </div>

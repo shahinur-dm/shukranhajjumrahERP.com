@@ -555,10 +555,23 @@ export default function AirTicketsManifestPage() {
                           <p className="text-[11px] text-[#64748B]">Agent: {r.agentName}</p>
                         </td>
                         <td className="gp-money text-right">
-                          <p className="font-bold text-[#0F172A]">{moneyTk(r.customerTotalAmount)}</p>
-                          <p className={`text-[10px] font-semibold ${r.grossProfit >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
-                            Profit {moneyTk(r.grossProfit)}
-                          </p>
+                          {r.billingMode === "package_included" ? (
+                            <>
+                              <span className="inline-block rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-bold text-sky-700 border border-sky-200">
+                                Pkg Included
+                              </span>
+                              {r.linkedInvoiceNo ? (
+                                <p className="font-mono text-[10px] text-[#64748B]">{r.linkedInvoiceNo}</p>
+                              ) : null}
+                            </>
+                          ) : (
+                            <>
+                              <p className="font-bold text-[#0F172A]">{moneyTk(r.customerTotalAmount)}</p>
+                              <p className={`text-[10px] font-semibold ${r.grossProfit >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
+                                Profit {moneyTk(r.grossProfit)}
+                              </p>
+                            </>
+                          )}
                         </td>
                         <td className="gp-money text-right">
                           <p className={`font-extrabold ${r.customerDueAmount > 0 ? "text-rose-700" : "text-emerald-700"}`}>
@@ -596,16 +609,22 @@ export default function AirTicketsManifestPage() {
                             ) : null}
                             {permissions?.canReceivePayment &&
                             r.status !== "cancelled" &&
-                            r.status !== "refunded" ? (
+                            r.status !== "refunded" &&
+                            (r.billingMode !== "package_included" || r.vendorDueAmount > 0) ? (
                               <button
                                 type="button"
                                 className="gp-btn gp-btn-primary !px-2 !py-1 text-[11px]"
-                                title="Customer / Vendor Payment"
+                                title={r.billingMode === "package_included" ? "Settle Vendor Payable" : "Customer / Vendor Payment"}
                                 onClick={() =>
                                   setPaymentModal({
                                     open: true,
                                     ticket: r,
-                                    mode: r.customerDueAmount > 0 ? "customer_payment" : "vendor_payment",
+                                    mode:
+                                      r.billingMode === "package_included"
+                                        ? "vendor_payment"
+                                        : r.customerDueAmount > 0
+                                          ? "customer_payment"
+                                          : "vendor_payment",
                                   })
                                 }
                               >

@@ -2,6 +2,7 @@ import mongoose, { type ClientSession } from "mongoose";
 import { Account, AccountLedgerEntry } from "@/models";
 import { runInTransaction } from "@/lib/db";
 import { recordTravelAudit } from "@/lib/travel/defaults";
+import { autoMapWalletIfConfigEnabled } from "@/lib/travel/accounting-setup";
 import { roundMoney } from "@/lib/travel/money";
 import { normalizeTravelPaymentMethod, type TravelPaymentMethod } from "@/lib/travel/payment-methods";
 import { assertAccountingPeriodOpen } from "@/lib/travel/period-lock";
@@ -583,6 +584,7 @@ export async function createBankAccount(input: {
     );
 
     const { calculatedBalance } = await recomputeAccountLedgerAndVerify(created._id, session);
+    await autoMapWalletIfConfigEnabled(created._id, accountType, session);
 
     await recordTravelAudit({
       module: "bank_accounts",

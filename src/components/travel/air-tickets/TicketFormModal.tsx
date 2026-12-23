@@ -6,11 +6,13 @@ import { PaymentAccountFields } from "@/components/travel/PaymentAccountFields";
 import { moneyTk, newIdempotencyKey } from "@/components/travel/TravelUI";
 import type { TravelPaymentMethod } from "@/lib/travel/payment-methods";
 import {
+  AIR_TICKET_BILLING_MODES,
   AIR_TICKET_STATUS_META,
   AIR_TICKET_STATUS_VALUES,
   AIR_TICKET_TRIP_TYPES,
   COMMON_AIRLINES,
   COMMON_TRAVEL_CLASSES,
+  type AirTicketBillingMode,
   type AirTicketStatus,
   type AirTicketTripType,
 } from "@/lib/travel/air-ticket-constants";
@@ -49,6 +51,8 @@ export function TicketFormModal({ open, mode, initial, options, onClose, onSaved
   const [pnr, setPnr] = useState(initial?.pnr || "");
   const [ticketNumber, setTicketNumber] = useState(initial?.ticketNumber || "");
   const [vendorId, setVendorId] = useState(initial?.vendorId || options.vendors[0]?.id || "");
+  const [billingMode, setBillingMode] = useState<AirTicketBillingMode>(initial?.billingMode || "standalone");
+  const [linkedInvoiceId, setLinkedInvoiceId] = useState(initial?.linkedInvoiceId || "");
   const [status, setStatus] = useState<AirTicketStatus>(
     mode === "reissue" ? "re_issued" : initial?.status || "booked",
   );
@@ -74,21 +78,26 @@ export function TicketFormModal({ open, mode, initial, options, onClose, onSaved
   });
 
   const selectedPax = options.passengers.find((p) => p.id === passengerId) || null;
-  const custTotal = Math.max(
-    0,
-    (Number(salePrice) || 0) +
-      (Number(serviceCharge) || 0) +
-      (Number(additionalCharges) || 0) -
-      (Number(discount) || 0),
-  );
+  const isPkgIncluded = billingMode === "package_included";
+  const packageInvoices = options.umrahHajjInvoices || [];
+  const paxInvoices = packageInvoices.filter((inv) => inv.passengerId === passengerId);
+  const custTotal = isPkgIncluded
+    ? 0
+    : Math.max(
+        0,
+        (Number(salePrice) || 0) +
+          (Number(serviceCharge) || 0) +
+          (Number(additionalCharges) || 0) -
+          (Number(discount) || 0),
+      );
   const vndTotal = Math.max(0, (Number(vendorPurchasePrice) || 0) + (Number(vendorCharges) || 0));
-  const estProfit = custTotal - vndTotal;
+  const estProfit = isPkgIncluded ? 0 : custTotal - vndTotal;
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError("");
 
-    const payAmt = Number(initPayAmt || 0);
+    const payAmt = isPkgIncluded ? 0 : Number(initPayAmt || 0);
     if (mode === "create" && payAmt > 0 && initPayMethod !== "cash" && !initBankId) {
       setError("Select an active payment account for initial customer receipt.");
       return;
@@ -113,16 +122,18 @@ export function TicketFormModal({ open, mode, initial, options, onClose, onSaved
         pnr,
         ticketNumber,
         vendorId,
-        salePrice: Number(salePrice || 0),
-        serviceCharge: Number(serviceCharge || 0),
-        additionalCharges: Number(additionalCharges || 0),
-        discount: Number(discount || 0),
+        billingMode,
+        linkedInvoiceId: isPkgIncluded ? linkedInvoiceId || null : null,
+        salePrice: isPkgIncluded ? 0 : Number(salePrice || 0),
+        serviceCharge: isPkgIncluded ? 0 : Number(serviceCharge || 0),
+        additionalCharges: isPkgIncluded ? 0 : Number(additionalCharges || 0),
+        discount: isPkgIncluded ? 0 : Number(discount || 0),
         vendorPurchasePrice: Number(vendorPurchasePrice || 0),
         vendorCharges: Number(vendorCharges || 0),
         status,
         cancellationReason,
         notes,
-        ...(mode === "create" && payAmt > 0
+        ...(mode === "create" && payAmt > 0 && !isPkgIncluded
           ? {
               initialCustomerPayment: {
                 amount: payAmt,
@@ -405,52 +416,117 @@ export function TicketFormModal({ open, mode, initial, options, onClose, onSaved
 
         {/* Separated Financial Pricing (Customer Sale vs Vendor Purchase) */}
         <div className="rounded-xl border border-[#BAE6FD] bg-[#F0F9FF]/60 p-3 space-y-3">
-          <p className="text-xs font-extrabold uppercase tracking-wider text-[#0369A1]">
-            Ticket Financial Ledger (Receivable vs Vendor Payable)
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-extrabold uppercase tracking-wider text-[#0369A1]">
+              Ticket Financial Ledger (Receivable vs Vendor Payable)
+            </p>
+            <div className="flex items-center gap-1.5">
+              {AIR_TICKET_BILLING_MODES.map((bm) => (
+                <button
+                  key={bm.value}
+                  type="button"
+                  onClick={() => {
+                    setBillingMode(bm.value);
+                    if (bm.value === "package_included" && !linkedInvoiceId) {
+                      const firstMatch = packageInvoices.find((inv) => inv.passengerId === passengerId);
+                      if (firstMatch) setLinkedInvoiceId(firstMatch.id);
+                    }
+                  }}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                    billingMode === bm.value
+                      ? "bg-[#0B0F19] text-white"
+                      : "bg-white text-[#475569] border border-[#CBD5E1] hover:bg-slate-50"
+                  }`}
+                >
+                  {bm.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {isPkgIncluded ? (
+            <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900 space-y-2">
+              <p>
+                <b>Package-Included Mode:</b> Customer ticket revenue &amp; receivable stay inside the passenger&apos;s Umrah/Hajj Smart Invoice to avoid double-counting. Only <b>Vendor Cost / Payable</b> and flight/PNR tracking are recorded here.
+              </p>
+              <Field label="Linked Umrah / Hajj Package Invoice (Optional)">
+                <select
+                  className="gp-input bg-white"
+                  value={linkedInvoiceId}
+                  onChange={(e) => setLinkedInvoiceId(e.target.value)}
+                >
+                  <option value="">No specific invoice linked</option>
+                  {paxInvoices.length > 0 ? (
+                    <optgroup label="Selected Passenger Invoices">
+                      {paxInvoices.map((inv) => (
+                        <option key={inv.id} value={inv.id}>
+                          {inv.invoiceNo} · {inv.serviceType.toUpperCase()} · Total {moneyTk(inv.totalAmount)} (Due {moneyTk(inv.dueAmount)})
+                        </option>
+                      ))}
+                    </optgroup>
+                  ) : null}
+                  <optgroup label="Recent Invoices">
+                    {packageInvoices
+                      .filter((inv) => inv.passengerId !== passengerId)
+                      .slice(0, 50)
+                      .map((inv) => (
+                        <option key={inv.id} value={inv.id}>
+                          {inv.invoiceNo} · {inv.passengerName} ({inv.serviceType}) · {moneyTk(inv.totalAmount)}
+                        </option>
+                      ))}
+                  </optgroup>
+                </select>
+              </Field>
+            </div>
+          ) : null}
+
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <Field label="Passenger Sale Price (BDT) *">
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                required
-                className="gp-input"
-                value={salePrice}
-                onChange={(e) => setSalePrice(e.target.value)}
-                placeholder="85000"
-              />
-            </Field>
-            <Field label="Service Charge (BDT)">
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                className="gp-input"
-                value={serviceCharge}
-                onChange={(e) => setServiceCharge(e.target.value)}
-              />
-            </Field>
-            <Field label="Additional Charges (BDT)">
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                className="gp-input"
-                value={additionalCharges}
-                onChange={(e) => setAdditionalCharges(e.target.value)}
-              />
-            </Field>
-            <Field label="Discount (BDT)">
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                className="gp-input"
-                value={discount}
-                onChange={(e) => setDiscount(e.target.value)}
-              />
-            </Field>
+            {!isPkgIncluded ? (
+              <>
+                <Field label="Passenger Sale Price (BDT) *">
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    required
+                    className="gp-input"
+                    value={salePrice}
+                    onChange={(e) => setSalePrice(e.target.value)}
+                    placeholder="85000"
+                  />
+                </Field>
+                <Field label="Service Charge (BDT)">
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className="gp-input"
+                    value={serviceCharge}
+                    onChange={(e) => setServiceCharge(e.target.value)}
+                  />
+                </Field>
+                <Field label="Additional Charges (BDT)">
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className="gp-input"
+                    value={additionalCharges}
+                    onChange={(e) => setAdditionalCharges(e.target.value)}
+                  />
+                </Field>
+                <Field label="Discount (BDT)">
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className="gp-input"
+                    value={discount}
+                    onChange={(e) => setDiscount(e.target.value)}
+                  />
+                </Field>
+              </>
+            ) : null}
             <Field label="Vendor Purchase Price (BDT) *">
               <input
                 type="number"
@@ -478,7 +554,9 @@ export function TicketFormModal({ open, mode, initial, options, onClose, onSaved
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 rounded-lg bg-white p-2.5 border border-[#BAE6FD] text-xs">
             <div>
               <span className="text-[#64748B]">Net Customer Receivable</span>
-              <p className="gp-money text-sm font-extrabold text-[#0F172A]">{moneyTk(custTotal)}</p>
+              <p className="gp-money text-sm font-extrabold text-[#0F172A]">
+                {isPkgIncluded ? "Pkg Included (৳0)" : moneyTk(custTotal)}
+              </p>
             </div>
             <div>
               <span className="text-[#64748B]">Net Vendor Payable</span>
@@ -487,12 +565,12 @@ export function TicketFormModal({ open, mode, initial, options, onClose, onSaved
             <div>
               <span className="text-[#64748B]">Estimated Gross Profit</span>
               <p className={`gp-money text-sm font-extrabold ${estProfit >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
-                {moneyTk(estProfit)}
+                {isPkgIncluded ? "On Package Invoice" : moneyTk(estProfit)}
               </p>
             </div>
           </div>
 
-          {mode === "create" ? (
+          {mode === "create" && !isPkgIncluded ? (
             <div className="rounded-lg border border-[#E2E8F0] bg-white p-3 space-y-2">
               <p className="text-xs font-bold text-[#0F172A]">Initial Customer Payment (Optional)</p>
               <div className="gp-form-grid">

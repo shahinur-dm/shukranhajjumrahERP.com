@@ -74,6 +74,7 @@ export default function AccountingDashboardPage() {
   const [periods, setPeriods] = useState<PeriodRow[]>([]);
   const [pending, setPending] = useState({ openings: 0, legacy: 0, reconciliations: 0, costEstimates: 0, costEstimateAvailable: false });
   const [loading, setLoading] = useState(true);
+  const [enablingGl, setEnablingGl] = useState(false);
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
@@ -138,6 +139,25 @@ export default function AccountingDashboardPage() {
   const maxMonthly = Math.max(1, ...(report?.monthly || []).flatMap((row) => [Math.abs(row.income), Math.abs(row.expense)]));
   const maxCashFlow = Math.max(1, ...(report?.monthlyCashFlow || []).flatMap((row) => [Math.abs(row.inflow), Math.abs(row.outflow)]));
 
+  async function enableGlAutoPosting() {
+    setEnablingGl(true);
+    setError("");
+    try {
+      const res = await fetch("/api/travel/accounting/mapping", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "auto_enable" }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || json.error || "Could not enable GL auto-posting.");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not enable GL auto-posting.");
+    } finally {
+      setEnablingGl(false);
+    }
+  }
+
   return (
     <div className="gp-desk">
       <PageHeader
@@ -147,6 +167,24 @@ export default function AccountingDashboardPage() {
         actions={<button type="button" className="gp-btn gp-btn-ghost text-xs" disabled={loading} onClick={() => void load()}><RefreshCw className="h-3.5 w-3.5" /> Refresh</button>}
       />
       {error ? <AlertBanner tone="error" message={error} /> : null}
+      {report && !report.control.mappingEnabled ? (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+            <div>
+              <b>GL Auto-Posting is disabled:</b> Invoices, payments, and tickets update Cash/Bank wallets &amp; operational P&amp;L, but double-entry Trial Balance journals are paused until GL role &amp; wallet mapping is enabled.
+            </div>
+          </div>
+          <button
+            type="button"
+            className="gp-btn gp-btn-primary text-xs shrink-0"
+            disabled={enablingGl}
+            onClick={() => void enableGlAutoPosting()}
+          >
+            {enablingGl ? "Enabling..." : "Auto-Configure & Enable GL Posting"}
+          </button>
+        </div>
+      ) : null}
       {loading && !report ? <p className="text-sm text-slate-500">Loading accounting dashboard…</p> : null}
 
       {report && metrics ? (
