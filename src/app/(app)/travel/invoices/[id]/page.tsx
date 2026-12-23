@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, CheckCircle2, FileDown, Plus, Printer } from "lucide-react";
+import { ArrowLeft, CheckCircle2, CreditCard, FileDown, Pencil, Plus, Printer } from "lucide-react";
 import { AlertBanner, Field, Modal, PageHeader } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
 import { DualBrandLogos } from "@/components/BrandLogo";
+import RecordPaymentModal, { type PayInvoiceLike } from "@/components/travel/RecordPaymentModal";
 import { fmtDate, moneyTk, TravelStatusBadge } from "@/components/travel/TravelUI";
 
 type InvoiceDetail = {
@@ -15,8 +16,23 @@ type InvoiceDetail = {
   purposeCode: string;
   purposeName: string;
   clientType: string;
-  passengerId?: { fullName: string; passportNumber: string; paxCode: string; mobile: string; address?: string };
+  umrahGroupId?: string | null;
+  passengerId?: { _id?: string; fullName: string; passportNumber: string; paxCode: string; mobile: string; address?: string };
   agentId?: { name: string; agentCode: string; phone: string };
+  editState?: {
+    isDraftEligible: boolean;
+    hasReceipts: boolean;
+    hasPostedJournal: boolean;
+    hasCreditNotes: boolean;
+    hasRefunds: boolean;
+    isGroupAgreed: boolean;
+    periodLocked: boolean;
+  };
+  permissions?: {
+    canEdit: boolean;
+    canRecordPayment: boolean;
+    canApplyDiscount: boolean;
+  };
   serviceDetails: Record<string, unknown>;
   subtotal: number;
   discount: number;
@@ -106,27 +122,99 @@ export default function TravelInvoiceDetailPage() {
   const [completionBusy, setCompletionBusy] = useState(false);
   const [completionError, setCompletionError] = useState("");
   const [completionForm, setCompletionForm] = useState({ completionDate: new Date().toISOString().slice(0, 10), evidenceReference: "", note: "" });
+  const [editOpen, setEditOpen] = useState(false);
+  const [editBusy, setEditBusy] = useState(false);
+  const [editError, setEditError] = useState("");
+  const [editForm, setEditForm] = useState({ subtotal: "0", discount: "0", tax: "0", dueDate: "", notes: "" });
+  const [payOpen, setPayOpen] = useState(false);
+  const [agents, setAgents] = useState<Array<{ _id: string; name: string; agentCode?: string }>>([]);
+  const [actionMessage, setActionMessage] = useState("");
+  const [returnNav, setReturnNav] = useState<{ returnTo: string; groupId: string }>({ returnTo: "", groupId: "" });
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
-      const res = await fetch(`/api/travel/invoices/${params.id}`);
+      const res = await fetch(`/api/travel/invoices/${params.id}`, { cache: "no-store" });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Not found");
       setInv(json.data);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Error");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [params.id]);
 
   useEffect(() => {
+    const qs = new URLSearchParams(window.location.search);
+    const returnTo = qs.get("returnTo") || "";
+    const groupId = qs.get("groupId") || "";
     const timer = setTimeout(() => {
+      if (returnTo || groupId) {
+        setReturnNav({ returnTo, groupId });
+      }
       void load();
     }, 0);
     return () => clearTimeout(timer);
   }, [load]);
+
+  function openEditInvoiceModal() {
+    if (!inv) return;
+    setEditError("");
+    setEditForm({
+      subtotal: String(inv.subtotal ?? 0),
+      discount: String(inv.discount ?? 0),
+      tax: String(inv.tax ?? 0),
+      dueDate: inv.dueDate ? new Date(inv.dueDate).toISOString().slice(0, 10) : "",
+      notes: inv.notes || "",
+    });
+    setEditOpen(true);
+  }
+
+  async function saveEditInvoice(e: FormEvent) {
+    e.preventDefault();
+    if (!inv || editBusy) return;
+    setEditBusy(true);
+    setEditError("");
+    try {
+      const isDraft = Boolean(inv.editState?.isDraftEligible);
+      const payload: Record<string, unknown> = {
+        dueDate: editForm.dueDate || null,
+        notes: editForm.notes,
+      };
+      if (isDraft) {
+        payload.subtotal = Number(editForm.subtotal || 0);
+        payload.discount = Number(editForm.discount || 0);
+        payload.tax = Number(editForm.tax || 0);
+      }
+      const res = await fetch(`/api/travel/invoices/${inv._id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || json.error || "Could not update invoice.");
+      setEditOpen(false);
+      setActionMessage(`Invoice ${inv.invoiceNo} updated.`);
+      await load(true);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : "Could not update invoice.");
+    } finally {
+      setEditBusy(false);
+    }
+  }
+
+  async function openPayModal() {
+    if (!inv) return;
+    if (!agents.length) {
+      const agRes = await fetch("/api/travel/agents", { cache: "no-store" }).catch(() => null);
+      if (agRes && agRes.ok) {
+        const agJson = await agRes.json().catch(() => ({}));
+        if (Array.isArray(agJson.data)) setAgents(agJson.data);
+      }
+    }
+    setPayOpen(true);
+  }
 
   async function createCreditNote() {
     if (!inv) return;
@@ -218,10 +306,25 @@ export default function TravelInvoiceDetailPage() {
           subtitle={`Date: ${fmtDate(inv.invoiceDate)} · Status: ${inv.paymentStatus.toUpperCase()}`}
           actions={
             <>
-              <Link href="/travel/invoices" className="gp-btn gp-btn-ghost"><ArrowLeft className="h-4 w-4" /> Back</Link>
+              <Link
+                href={returnNav.returnTo === "umrah" ? (returnNav.groupId ? `/travel/umrah?groupId=${returnNav.groupId}` : "/travel/umrah") : "/travel/invoices"}
+                className="gp-btn gp-btn-ghost"
+              >
+                <ArrowLeft className="h-4 w-4" /> {returnNav.returnTo === "umrah" ? "Back to Umrah Group" : "Back"}
+              </Link>
               <a href={`/api/travel/invoices/${inv._id}/pdf`} target="_blank" rel="noreferrer" className="gp-btn gp-btn-ghost">
                 <FileDown className="h-4 w-4" /> Download A4 PDF
               </a>
+              {inv.permissions?.canEdit ? (
+                <button type="button" className="gp-btn gp-btn-ghost" onClick={openEditInvoiceModal}>
+                  <Pencil className="h-4 w-4" /> Edit Invoice
+                </button>
+              ) : null}
+              {inv.permissions?.canRecordPayment !== false && inv.outstandingAmount > 0 ? (
+                <button type="button" className="gp-btn gp-btn-primary" onClick={() => void openPayModal()}>
+                  <CreditCard className="h-4 w-4" /> Record Payment
+                </button>
+              ) : null}
               {inv.outstandingAmount > 0 ? (
                 <button
                   type="button"
@@ -255,6 +358,7 @@ export default function TravelInvoiceDetailPage() {
             </>
           }
         />
+        {actionMessage ? <div className="mb-3"><AlertBanner tone="success" message={actionMessage} onClose={() => setActionMessage("")} /></div> : null}
       </div>
 
       <article className="mx-auto w-full max-w-4xl rounded-2xl border border-[#E2E8F0] bg-white p-6 md:p-8 shadow-sm print:max-w-none print:rounded-none print:border-0 print:shadow-none">
@@ -610,6 +714,117 @@ export default function TravelInvoiceDetailPage() {
           </div>
         </form>
       </Modal>
+
+      <Modal open={editOpen} title={`Edit Invoice — ${inv.invoiceNo}`} onClose={() => { if (!editBusy) setEditOpen(false); }} compact>
+        <form onSubmit={saveEditInvoice} className="space-y-3">
+          {inv.editState?.periodLocked ? (
+            <p className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-semibold text-rose-800">
+              Accounting period is locked for this invoice date ({fmtDate(inv.invoiceDate)}). Edits are rejected until an administrator reopens the period.
+            </p>
+          ) : null}
+          {!inv.editState?.isDraftEligible ? (
+            <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+              <p className="font-bold">Monetary amounts are locked</p>
+              <p>
+                This invoice already has posted receipts, journals, group agreed pricing, or approved adjustments. Use Credit Note for permitted monetary adjustments. You can still update Due Date and Notes while the accounting period is open.
+              </p>
+              {inv.outstandingAmount > 0 ? (
+                <button
+                  type="button"
+                  className="gp-btn gp-btn-ghost text-xs"
+                  onClick={() => {
+                    setEditOpen(false);
+                    setCreditKey(crypto.randomUUID());
+                    setCreditForm({ amount: "", reason: "", issueDate: new Date().toISOString().slice(0, 10), allocationMethod: "proportional" });
+                    setCreditShareAmounts({});
+                    setCreditOpen(true);
+                  }}
+                >
+                  <Plus className="h-3.5 w-3.5" /> Open Credit Note
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            <p className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900">
+              Draft-eligible invoice: monetary and metadata edits are permitted before payments or journals are posted.
+            </p>
+          )}
+          <div className="grid gap-2 sm:grid-cols-3">
+            <Field label="Subtotal (BDT)">
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                className="gp-input"
+                disabled={!inv.editState?.isDraftEligible || Boolean(inv.editState?.periodLocked)}
+                value={editForm.subtotal}
+                onChange={(e) => setEditForm({ ...editForm, subtotal: e.target.value })}
+              />
+            </Field>
+            <Field label="Discount (BDT)">
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                className="gp-input"
+                disabled={!inv.editState?.isDraftEligible || Boolean(inv.editState?.periodLocked)}
+                value={editForm.discount}
+                onChange={(e) => setEditForm({ ...editForm, discount: e.target.value })}
+              />
+            </Field>
+            <Field label="Tax (BDT)">
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                className="gp-input"
+                disabled={!inv.editState?.isDraftEligible || Boolean(inv.editState?.periodLocked)}
+                value={editForm.tax}
+                onChange={(e) => setEditForm({ ...editForm, tax: e.target.value })}
+              />
+            </Field>
+          </div>
+          <Field label="Due Date">
+            <input
+              type="date"
+              className="gp-input"
+              disabled={Boolean(inv.editState?.periodLocked)}
+              value={editForm.dueDate}
+              onChange={(e) => setEditForm({ ...editForm, dueDate: e.target.value })}
+            />
+          </Field>
+          <Field label="Notes">
+            <input
+              className="gp-input"
+              disabled={Boolean(inv.editState?.periodLocked)}
+              value={editForm.notes}
+              onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
+            />
+          </Field>
+          {editError ? <p className="text-xs font-semibold text-rose-700">{editError}</p> : null}
+          <div className="flex justify-end gap-2">
+            <button type="button" className="gp-btn gp-btn-ghost" disabled={editBusy} onClick={() => setEditOpen(false)}>Cancel</button>
+            <button type="submit" className="gp-btn gp-btn-primary" disabled={editBusy}>{editBusy ? "Saving..." : "Save Invoice Changes"}</button>
+          </div>
+        </form>
+      </Modal>
+
+      <RecordPaymentModal
+        open={payOpen}
+        invoice={inv as unknown as PayInvoiceLike}
+        canApplyDiscount={Boolean(inv.permissions?.canApplyDiscount)}
+        agents={agents}
+        onClose={() => setPayOpen(false)}
+        onCommitted={(message) => {
+          setActionMessage(message);
+          void load(true);
+        }}
+        onPaid={(message) => {
+          setPayOpen(false);
+          setActionMessage(message);
+          void load(true);
+        }}
+      />
     </div>
   );
 }

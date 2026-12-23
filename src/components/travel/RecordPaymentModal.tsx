@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { Banknote, Plus, Receipt, Trash2, Wallet } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { Banknote, CheckCircle2, Plus, Receipt, Trash2, Wallet } from "lucide-react";
 import { Field, Modal } from "@/components/ui";
-import { usePaymentAccounts } from "@/components/travel/PaymentAccountFields";
+import { usePaymentAccounts, type BankDirectoryOption } from "@/components/travel/PaymentAccountFields";
 import { moneyTk, newIdempotencyKey } from "@/components/travel/TravelUI";
 import { BRAND } from "@/lib/brand";
 import { TRAVEL_PAYMENT_METHODS, TRAVEL_PAYMENT_METHOD_LABELS, type TravelPaymentMethod } from "@/lib/travel/payment-methods";
@@ -37,8 +38,25 @@ type Line = {
   key: string;
   method: TravelPaymentMethod;
   amount: string;
+  bankName: string;
   bankAccountId: string;
   transactionRef: string;
+};
+
+type CommittedReceipt = {
+  opKey: string;
+  data: { payment?: { receiptNo?: string; allocations?: Array<Record<string, unknown>> }; invoice?: Record<string, unknown> } | null;
+  amounts: {
+    paymentsTotal: number;
+    extraDiscount: number;
+    remainingDue: number;
+    cashTotal: number;
+    bankTotal: number;
+    mobileTotal: number;
+    cumulativePaid: number;
+    netPayable: number;
+  };
+  message: string;
 };
 
 function num(value: unknown): number {
@@ -74,17 +92,21 @@ export default function RecordPaymentModal({
   invoice,
   canApplyDiscount,
   agents = [],
+  defaultPassengerId,
   onClose,
   onPaid,
+  onCommitted,
 }: {
   open: boolean;
   invoice: PayInvoiceLike | null;
   canApplyDiscount: boolean;
   agents?: { _id: string; name: string; agentCode?: string }[];
+  defaultPassengerId?: string;
   onClose: () => void;
   onPaid: (message: string) => void;
+  onCommitted?: (message: string) => void;
 }) {
-  const [lines, setLines] = useState<Line[]>([{ key: "l1", method: "cash", amount: "", bankAccountId: "", transactionRef: "" }]);
+  const [lines, setLines] = useState<Line[]>([{ key: "l1", method: "cash", amount: "", bankName: "", bankAccountId: "", transactionRef: "" }]);
   const [discountType, setDiscountType] = useState<"none" | "fixed" | "percent">("none");
   const [discountValue, setDiscountValue] = useState("");
   const [discountReason, setDiscountReason] = useState("");
@@ -93,14 +115,33 @@ export default function RecordPaymentModal({
   const [note, setNote] = useState("");
   const [opKey, setOpKey] = useState("");
   const [shareAmounts, setShareAmounts] = useState<Record<string, string>>({});
+  const [committedReceipt, setCommittedReceipt] = useState<CommittedReceipt | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const { banks, loading: banksLoading, error: banksError } = usePaymentAccounts(open);
+  const { banks, bankNames, canManage, loading: banksLoading, error: banksError } = usePaymentAccounts(open);
+  const initializedForRef = useRef("");
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      initializedForRef.current = "";
+      return;
+    }
+    const initKey = `${invoice?._id || ""}:${defaultPassengerId || ""}`;
+    if (initializedForRef.current === initKey) return;
+    initializedForRef.current = initKey;
     const t = setTimeout(() => {
-      setLines([{ key: `l${Date.now()}`, method: "cash", amount: String(invoice?.outstandingAmount ?? ""), bankAccountId: "", transactionRef: "" }]);
+      const sharesList = Array.isArray(invoice?.passengerShares) ? invoice!.passengerShares! : [];
+      const matchingShare = defaultPassengerId
+        ? sharesList.find((s) => String(s.passengerId || "") === String(defaultPassengerId))
+        : null;
+      const defaultAmt = matchingShare && num(matchingShare.outstandingAmount) > 0
+        ? String(matchingShare.outstandingAmount)
+        : String(invoice?.outstandingAmount ?? "");
+      const initialShares: Record<string, string> = {};
+      if (matchingShare?._id && num(matchingShare.outstandingAmount) > 0) {
+        initialShares[String(matchingShare._id)] = String(matchingShare.outstandingAmount);
+      }
+      setLines([{ key: `l${Date.now()}`, method: "cash", amount: defaultAmt, bankName: "", bankAccountId: "", transactionRef: "" }]);
       setDiscountType("none");
       setDiscountValue("");
       setDiscountReason("");
@@ -108,12 +149,13 @@ export default function RecordPaymentModal({
       setPayerAgentId("");
       setNote("");
       setError("");
+      setCommittedReceipt(null);
       setOpKey(newIdempotencyKey("pay"));
-      setShareAmounts({});
+      setShareAmounts(initialShares);
       setBusy(false);
     }, 0);
     return () => clearTimeout(t);
-  }, [open, invoice?._id, invoice?.outstandingAmount]);
+  }, [open, invoice, defaultPassengerId]);
 
   const outstanding = num(invoice?.outstandingAmount);
   const subtotal = num(invoice?.subtotal ?? (num(invoice?.totalAmount) + num(invoice?.discount)));
@@ -144,8 +186,23 @@ export default function RecordPaymentModal({
   const statusAfter = remainingDue <= 0.005 ? "paid" : cumulativePaid > 0 ? "partial" : "unpaid";
   const discountSettledOnly = paymentsTotal <= 0 && extraDiscount > 0 && remainingDue <= 0.005;
 
+  const bankChoices = useMemo<BankDirectoryOption[]>(() => {
+    const out: BankDirectoryOption[] = [...bankNames];
+    const activeBanks = banks.filter((b) => b.type === "bank");
+    for (const acct of activeBanks) {
+      const grp = acct.bankGroup || acct.name;
+      if (grp && !out.some((b) => b.name.toLowerCase() === grp.toLowerCase())) {
+        out.push({
+          name: grp,
+          accountsCount: activeBanks.filter((a) => (a.bankGroup || a.name).toLowerCase() === grp.toLowerCase()).length,
+        });
+      }
+    }
+    return out;
+  }, [bankNames, banks]);
+
   function addLine(method: TravelPaymentMethod) {
-    setLines((prev) => [...prev, { key: `l${Date.now()}${prev.length}`, method, amount: "", bankAccountId: "", transactionRef: "" }]);
+    setLines((prev) => [...prev, { key: `l${Date.now()}${prev.length}`, method, amount: "", bankName: "", bankAccountId: "", transactionRef: "" }]);
   }
   function removeLine(key: string) {
     setLines((prev) => (prev.length === 1 ? prev : prev.filter((l) => l.key !== key)));
@@ -182,7 +239,7 @@ export default function RecordPaymentModal({
       : [{ method: lines.find((l) => num(l.amount) > 0)?.method || "cash", amount: amounts.paymentsTotal }];
     const html = `<!doctype html><html><head><meta charset="utf-8"><title>Payment Receipt ${esc(payment.receiptNo || "")}</title>
       <style>body{font-family:Arial;margin:22px;color:#0f172a}.head{display:flex;justify-content:space-between;border-bottom:2px solid #0b1120;padding-bottom:10px;margin-bottom:12px}h1{font-size:18px;margin:0 0 2px}.sub{font-size:11px;color:#475569}table{width:100%;border-collapse:collapse;font-size:11px;margin:10px 0}th,td{border:1px solid #cbd5e1;padding:5px 7px;text-align:left}th{background:#f1f5f9}.right{text-align:right}.total{font-weight:700;font-size:13px;text-align:right;margin-top:6px}@page{size:A5;margin:10mm}</style></head><body>
-      <div class="head"><img src="${esc(BRAND.logoPath)}" style="height:48px" alt="logo"/><div class="right"><strong>${esc(BRAND.company)}</strong><br/><span class="sub">${esc(BRAND.documentTagline)}</span></div></div>
+      <div class="head"><div style="display:flex;align-items:center;gap:8px;background:#fff;padding:4px 8px;border:1px solid #e2e8f0;border-radius:8px"><img src="/shukran-air-logo.png" style="height:36px;width:auto;object-fit:contain" alt="Shukran"/><span style="display:inline-block;width:1px;height:26px;background:#cbd5e1"></span><img src="/separa-overseas-logo.png" style="height:36px;width:auto;object-fit:contain" alt="Separa Overseas"/></div><div class="right"><strong>${esc(BRAND.company)}</strong><br/><span class="sub">${esc(BRAND.documentTagline)}</span></div></div>
       <h1>Payment Receipt</h1>
       <p class="sub">Receipt ${esc(payment.receiptNo || "—")} · ${esc(invoice.invoiceNo)} · ${esc(invoice.passengerId?.fullName || "Passenger")} · ${esc(invoice.paymentDate || new Date().toLocaleDateString())}</p>
       <table><thead><tr><th>Method</th><th>Account / Reference</th><th class="right">Amount</th></tr></thead><tbody>
@@ -204,6 +261,14 @@ export default function RecordPaymentModal({
 
   async function submit(print: boolean) {
     if (!invoice || busy) return;
+    if (committedReceipt && committedReceipt.opKey === opKey) {
+      if (print) {
+        printReceipt(committedReceipt.data, committedReceipt.amounts);
+      } else {
+        onPaid(committedReceipt.message);
+      }
+      return;
+    }
     setError("");
     const validLines = lines.filter((l) => num(l.amount) > 0);
     for (const line of validLines) {
@@ -294,17 +359,39 @@ export default function RecordPaymentModal({
       if (paymentsTotal > 0) parts.push(`${moneyTk(paymentsTotal)} received`);
       if (extraDiscount > 0) parts.push(`${moneyTk(extraDiscount)} discount applied`);
       parts.push(`${moneyTk(remainingDue)} remaining`);
-      if (print) printReceipt(json?.data || null, { paymentsTotal, extraDiscount, remainingDue, cashTotal, bankTotal, mobileTotal, cumulativePaid, netPayable });
+      const summaryMessage = `${receiptNo}${parts.join(" · ")}.`;
+      const amountsSnapshot = { paymentsTotal, extraDiscount, remainingDue, cashTotal, bankTotal, mobileTotal, cumulativePaid, netPayable };
+      if (print) {
+        setCommittedReceipt({
+          opKey,
+          data: json?.data || null,
+          amounts: amountsSnapshot,
+          message: summaryMessage,
+        });
+        printReceipt(json?.data || null, amountsSnapshot);
+        setBusy(false);
+        onCommitted?.(summaryMessage);
+        return;
+      }
       setBusy(false);
-      onPaid(`${receiptNo}${parts.join(" · ")}.`);
+      onPaid(summaryMessage);
     } catch (err) {
       setBusy(false);
       setError(err instanceof Error ? err.message : "Payment could not be saved.");
     }
   }
 
+  function handleCloseModal() {
+    if (busy) return;
+    if (committedReceipt) {
+      onPaid(committedReceipt.message);
+      return;
+    }
+    onClose();
+  }
+
   return (
-    <Modal open={open} title={invoice ? `Record Payment — ${invoice.invoiceNo}` : "Record Payment"} onClose={() => !busy && onClose()} wide scrollBody>
+    <Modal open={open} title={invoice ? `Record Payment — ${invoice.invoiceNo}` : "Record Payment"} onClose={handleCloseModal} wide scrollBody>
       {invoice ? (
         <div className="space-y-3">
           <div className="rounded-2xl border border-[#1E293B] px-4 py-3 text-white" style={{ background: "linear-gradient(125deg, #0B1120 0%, #0F172A 55%, #0B2B45 100%)" }}>
@@ -331,57 +418,134 @@ export default function RecordPaymentModal({
               </div>
             </div>
             <div className="mt-2 space-y-2">
-              {lines.map((line, i) => (
+              {lines.map((line, i) => {
+                const activeForBank = banks.filter((b) => b.type === "bank");
+                const selectedAcct = line.method !== "cash" ? banks.find((b) => b.id === line.bankAccountId) || null : null;
+                const effectiveBankName = line.method === "bank" ? (line.bankName || selectedAcct?.bankGroup || selectedAcct?.name || "") : "";
+                const matchingAccounts = line.method === "cash"
+                  ? []
+                  : line.method === "bank"
+                    ? (effectiveBankName
+                        ? activeForBank.filter((b) => (b.bankGroup || b.name).toLowerCase() === effectiveBankName.toLowerCase())
+                        : activeForBank)
+                    : banks.filter((b) => b.type === line.method);
+                const missingAccountMsg =
+                  line.method === "bank" && effectiveBankName && matchingAccounts.length === 0 && !banksLoading
+                    ? `No active receiving account configured for ${effectiveBankName}.`
+                    : line.method !== "cash" && matchingAccounts.length === 0 && !banksLoading
+                      ? (banksError || `No active ${TRAVEL_PAYMENT_METHOD_LABELS[line.method]} accounts configured.`)
+                      : "";
+
+                return (
                 <div key={line.key} className={`rounded-xl border p-2.5 ${line.method === "cash" ? "border-emerald-200 bg-emerald-50/60" : line.method === "bank" ? "border-blue-200 bg-blue-50/60" : "border-violet-200 bg-violet-50/60"}`}>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
                     <div className="sm:col-span-2">
                       <Field label={`Method ${i + 1}`}>
-                        <select className="gp-input" value={line.method} onChange={(e) => updateLine(line.key, { method: e.target.value as TravelPaymentMethod, bankAccountId: "", transactionRef: "" })}>
+                        <select className="gp-input" disabled={Boolean(committedReceipt)} value={line.method} onChange={(e) => updateLine(line.key, { method: e.target.value as TravelPaymentMethod, bankName: "", bankAccountId: "", transactionRef: "" })}>
                           {TRAVEL_PAYMENT_METHODS.map((value) => (
                             <option key={value} value={value}>{TRAVEL_PAYMENT_METHOD_LABELS[value]}</option>
                           ))}
                         </select>
                       </Field>
                     </div>
-                    <div className="sm:col-span-3">
+                    <div className="sm:col-span-2">
                       <Field label="Amount (BDT)">
-                        <input type="number" min="0" step="0.01" className="gp-input" value={line.amount} onChange={(e) => updateLine(line.key, { amount: e.target.value })} />
+                        <input type="number" min="0" step="0.01" className="gp-input" disabled={Boolean(committedReceipt)} value={line.amount} onChange={(e) => updateLine(line.key, { amount: e.target.value })} />
                       </Field>
                     </div>
-                    {line.method !== "cash" ? (
+                    {line.method === "bank" ? (
                       <>
-                        <div className="sm:col-span-4">
-                          <Field label={`${TRAVEL_PAYMENT_METHOD_LABELS[line.method]} Account`}>
-                            <select className="gp-input" value={line.bankAccountId} onChange={(e) => updateLine(line.key, { bankAccountId: e.target.value })}>
-                              <option value="">Select {TRAVEL_PAYMENT_METHOD_LABELS[line.method]} account</option>
-                              {banks.filter((b) => b.type === line.method).map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+                        <div className="sm:col-span-2">
+                          <Field label="Bank Name">
+                            <select
+                              className="gp-input"
+                              disabled={Boolean(committedReceipt) || banksLoading}
+                              value={effectiveBankName}
+                              onChange={(e) => {
+                                const nextBank = e.target.value;
+                                if (!nextBank) {
+                                  updateLine(line.key, { bankName: "", bankAccountId: "" });
+                                  return;
+                                }
+                                const matches = activeForBank.filter(
+                                  (b) => (b.bankGroup || b.name).toLowerCase() === nextBank.toLowerCase(),
+                                );
+                                updateLine(line.key, {
+                                  bankName: nextBank,
+                                  bankAccountId: matches.length === 1 ? matches[0].id : "",
+                                });
+                              }}
+                            >
+                              <option value="">All Banks</option>
+                              {bankChoices.map((b) => (
+                                <option key={b.name} value={b.name}>
+                                  {b.name}{b.accountsCount === 0 ? " (Unconfigured)" : ` (${b.accountsCount})`}
+                                </option>
+                              ))}
+                            </select>
+                          </Field>
+                        </div>
+                        <div className="sm:col-span-3">
+                          <Field label="Bank Account">
+                            <select
+                              className="gp-input"
+                              disabled={Boolean(committedReceipt) || banksLoading || matchingAccounts.length === 0}
+                              value={line.bankAccountId}
+                              onChange={(e) => updateLine(line.key, { bankAccountId: e.target.value })}
+                            >
+                              <option value="">Select Bank account</option>
+                              {matchingAccounts.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
                             </select>
                           </Field>
                         </div>
                         <div className="sm:col-span-2">
                           <Field label="Transaction Ref">
-                            <input className="gp-input" value={line.transactionRef} onChange={(e) => updateLine(line.key, { transactionRef: e.target.value })} />
+                            <input className="gp-input" disabled={Boolean(committedReceipt)} value={line.transactionRef} onChange={(e) => updateLine(line.key, { transactionRef: e.target.value })} />
+                          </Field>
+                        </div>
+                      </>
+                    ) : line.method !== "cash" ? (
+                      <>
+                        <div className="sm:col-span-5">
+                          <Field label={`${TRAVEL_PAYMENT_METHOD_LABELS[line.method]} Account`}>
+                            <select className="gp-input" disabled={Boolean(committedReceipt) || banksLoading || matchingAccounts.length === 0} value={line.bankAccountId} onChange={(e) => updateLine(line.key, { bankAccountId: e.target.value })}>
+                              <option value="">Select {TRAVEL_PAYMENT_METHOD_LABELS[line.method]} account</option>
+                              {matchingAccounts.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+                            </select>
+                          </Field>
+                        </div>
+                        <div className="sm:col-span-2">
+                          <Field label="Transaction Ref">
+                            <input className="gp-input" disabled={Boolean(committedReceipt)} value={line.transactionRef} onChange={(e) => updateLine(line.key, { transactionRef: e.target.value })} />
                           </Field>
                         </div>
                       </>
                     ) : (
-                      <div className="sm:col-span-6 flex items-end">
+                      <div className="sm:col-span-7 flex items-end">
                         <p className="rounded-lg border border-emerald-200 bg-white px-2.5 py-2 text-[11px] font-semibold text-emerald-800">
                           <Wallet className="mr-1 inline h-3.5 w-3.5" /> Cash in Hand · {cashTotal > 0 ? moneyTk(cashTotal) : "—"}
                         </p>
                       </div>
                     )}
                     <div className="sm:col-span-1 flex items-end justify-end">
-                      {lines.length > 1 ? (
+                      {lines.length > 1 && !committedReceipt ? (
                         <button type="button" className="gp-btn gp-btn-ghost px-2" title="Remove payment method" onClick={() => removeLine(line.key)}><Trash2 className="h-3.5 w-3.5" /></button>
                       ) : null}
                     </div>
                   </div>
-                  {line.method !== "cash" && banks.filter((b) => b.type === line.method).length === 0 && !banksLoading ? (
-                    <p className="mt-1 text-[11px] font-semibold text-rose-700">{banksError || `No active ${TRAVEL_PAYMENT_METHOD_LABELS[line.method]} accounts configured.`}</p>
+                  {missingAccountMsg ? (
+                    <p className="mt-1 text-[11px] font-semibold text-rose-700">
+                      {missingAccountMsg}{" "}
+                      {canManage ? (
+                        <Link href="/travel/accounting-controls#payment-accounts" className="underline text-[#0369A1]">
+                          Set up in Payment Accounts
+                        </Link>
+                      ) : null}
+                    </p>
                   ) : null}
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
@@ -495,16 +659,34 @@ export default function RecordPaymentModal({
             </div>
           </div>
 
+          {committedReceipt ? (
+            <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>{committedReceipt.message} Printing again will not post a duplicate receipt.</span>
+            </div>
+          ) : null}
+
           {error ? <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">{error}</p> : null}
 
           <div className="sticky bottom-0 flex flex-wrap items-center justify-end gap-2 border-t border-[#E2E8F0] bg-white/95 pb-1 pt-3">
-            <button type="button" className="gp-btn gp-btn-ghost" disabled={busy} onClick={onClose}>Cancel</button>
-            <button type="button" className="gp-btn gp-btn-primary" disabled={busy} onClick={() => void submit(true)}>
-              <Receipt className="h-4 w-4" /> {busy ? "Saving..." : "Record Payment & Print Receipt"}
-            </button>
-            <button type="button" className="gp-btn gp-btn-primary" disabled={busy} onClick={() => void submit(false)}>
-              <Banknote className="h-4 w-4" /> {busy ? "Saving..." : "Record Payment"}
-            </button>
+            {committedReceipt ? (
+              <>
+                <button type="button" className="gp-btn gp-btn-primary" onClick={() => printReceipt(committedReceipt.data, committedReceipt.amounts)}>
+                  <Receipt className="h-4 w-4" /> Reprint Receipt
+                </button>
+                <button type="button" className="gp-btn gp-btn-ghost" onClick={handleCloseModal}>Done</button>
+              </>
+            ) : (
+              <>
+                <button type="button" className="gp-btn gp-btn-ghost" disabled={busy} onClick={handleCloseModal}>Cancel</button>
+                <button type="button" className="gp-btn gp-btn-primary" disabled={busy} onClick={() => void submit(true)}>
+                  <Receipt className="h-4 w-4" /> {busy ? "Saving..." : "Record Payment & Print Receipt"}
+                </button>
+                <button type="button" className="gp-btn gp-btn-primary" disabled={busy} onClick={() => void submit(false)}>
+                  <Banknote className="h-4 w-4" /> {busy ? "Saving..." : "Record Payment"}
+                </button>
+              </>
+            )}
           </div>
         </div>
       ) : null}

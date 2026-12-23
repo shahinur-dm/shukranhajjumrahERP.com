@@ -512,6 +512,10 @@ export default function SmartDynamicInvoicesPage() {
         canApplyDiscount={canApplyDiscount}
         agents={agents}
         onClose={() => setPayInv(null)}
+        onCommitted={(message) => {
+          setBanner({ tone: "success", message });
+          void load();
+        }}
         onPaid={(message) => {
           setPayInv(null);
           setBanner({ tone: "success", message });

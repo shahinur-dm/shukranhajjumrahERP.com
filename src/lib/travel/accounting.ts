@@ -135,7 +135,13 @@ export async function postTravelJournal(input: TravelJournalInput): Promise<Post
       : line.role
         ? requireRoleAccountId(config, line.role)
         : "";
-    if (!accountId) throw new Error("accounting_mapping_incomplete:line");
+    if (!accountId) {
+      throw new Error(
+        line.walletId
+          ? `accounting_mapping_incomplete:wallet:${line.walletId}`
+          : `accounting_mapping_incomplete:role:${line.role || "unknown"}`,
+      );
+    }
     resolved.push({ accountId, debit, credit, memo: line.memo || "" });
   }
   if (resolved.length < 2) throw new Error("accounting_not_balanced");

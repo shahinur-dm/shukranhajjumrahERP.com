@@ -6,6 +6,8 @@ import { usePathname } from "next/navigation";
 import { cn, formatBDT } from "@/lib/utils";
 import { animateModalIn, animateModalOut, animateCardsIn } from "@/lib/gsap";
 
+const activeModalLocks = new Set<symbol>();
+
 export function PageHeader({
   title,
   subtitle,
@@ -56,7 +58,7 @@ export function KpiCard({
   label: string;
   value: string | number;
   hint?: string;
-  icon?: any;
+  icon?: React.ComponentType<{ className?: string }>;
   onClick?: () => void;
   tone?: "default" | "warn" | "danger" | "info";
   compact?: boolean;
@@ -253,11 +255,17 @@ export function Modal({
 }) {
   const backdropRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
   const visible = useRef(false);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    setReady(true);
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setReady(true));
+    return () => cancelAnimationFrame(id);
   }, []);
 
   useEffect(() => {
@@ -273,23 +281,28 @@ export function Modal({
 
   useEffect(() => {
     if (!open) return;
-    const prev = document.body.style.overflow;
+    const lockId = Symbol("modal");
+    activeModalLocks.add(lockId);
     document.body.style.overflow = "hidden";
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") {
         e.preventDefault();
-        animateModalOut(backdropRef.current, panelRef.current, onClose);
+        animateModalOut(backdropRef.current, panelRef.current, () => onCloseRef.current());
       }
     }
     window.addEventListener("keydown", onKey);
     return () => {
-      document.body.style.overflow = prev;
+      activeModalLocks.delete(lockId);
+      if (activeModalLocks.size === 0) {
+        document.body.style.overflow = "";
+        document.documentElement.style.overflow = "";
+      }
       window.removeEventListener("keydown", onKey);
     };
-  }, [open, onClose]);
+  }, [open]);
 
   function close() {
-    animateModalOut(backdropRef.current, panelRef.current, onClose);
+    animateModalOut(backdropRef.current, panelRef.current, () => onCloseRef.current());
   }
 
   if (!open || !ready) return null;

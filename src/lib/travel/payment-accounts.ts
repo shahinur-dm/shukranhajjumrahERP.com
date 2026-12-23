@@ -1,5 +1,6 @@
 import mongoose, { type ClientSession } from "mongoose";
-import { Account, AccountLedgerEntry } from "@/models";
+import { Account, AccountLedgerEntry, LedgerAccount } from "@/models";
+import { BankDirectory, TravelAccountingConfig } from "@/models/travel";
 import { runInTransaction } from "@/lib/db";
 import { recordTravelAudit } from "@/lib/travel/defaults";
 import { autoMapWalletIfConfigEnabled } from "@/lib/travel/accounting-setup";
@@ -10,9 +11,18 @@ import { assertAccountingPeriodOpen } from "@/lib/travel/period-lock";
 export const BUSINESS_KEY = "shukran";
 const SCOPE_FILTER = { $in: [null, undefined, BUSINESS_KEY] };
 
+export const DEFAULT_BANK_DIRECTORY = [
+  { code: "IBBL", name: "IBBL", aliases: ["ibbl", "islami bank", "islami bank bangladesh"], sortOrder: 1 },
+  { code: "DBBL", name: "DBBL", aliases: ["dbbl", "dutch-bangla", "dutch bangla"], sortOrder: 2 },
+  { code: "CITY", name: "City Bank", aliases: ["city bank", "the city bank"], sortOrder: 3 },
+  { code: "SONALI", name: "Sonali Bank", aliases: ["sonali bank"], sortOrder: 4 },
+  { code: "MERCANTILE", name: "Mercantile Bank", aliases: ["mercantile bank"], sortOrder: 5 },
+] as const;
+
 export type PaymentAccountView = {
   id: string;
   name: string;
+  bankGroup: string;
   label: string;
   accountNoMasked: string;
   balance: number;
@@ -31,6 +41,9 @@ export type ManagedAccountView = {
   openingBalance: number;
   openingBalanceDate: string | null;
   type: string;
+  mappedLedgerAccountId?: string;
+  mappedLedgerCode?: string;
+  mappedLedgerName?: string;
 };
 
 export type AccountLedgerLine = {
@@ -112,6 +125,9 @@ const PAYMENT_ERROR_MESSAGES: Record<string, string> = {
   account_not_found: "Account was not found.",
   account_inactive: "Inactive accounts cannot be modified for opening balance.",
   cannot_deactivate_cash: "System Cash in Hand cannot be deactivated.",
+  cannot_edit_system_cash: "System Cash in Hand cannot be renamed or deactivated here. Use Opening Balance instead.",
+  invalid_ledger_mapping: "Selected GL account must be an active, posting-enabled Asset ledger account.",
+  posted_invoice_monetary_locked: "Monetary values on posted or group-agreed invoices cannot be edited directly. Use Credit Note or authorized adjustment.",
   balance_mismatch: "Account balance verification against the ledger failed. Transaction rolled back.",
   invoice_not_found: "Invoice was not found.",
   bill_not_found: "Vendor bill was not found.",
@@ -154,6 +170,14 @@ const PAYMENT_ERROR_MESSAGES: Record<string, string> = {
 };
 
 export function paymentErrorMessage(code: string) {
+  if (code.startsWith("accounting_period_locked:")) {
+    const period = code.split(":")[1] || "";
+    return `Accounting period ${period} is locked. Reopen the period in Accounting Controls before posting or editing.`;
+  }
+  if (code.startsWith("accounting_mapping_incomplete:")) {
+    const detail = code.slice("accounting_mapping_incomplete:".length);
+    return `Required GL accounting mapping is missing (${detail}). Configure the mapping in Accounting Mapping or Payment Accounts; no financial entry was saved.`;
+  }
   return PAYMENT_ERROR_MESSAGES[code] || code;
 }
 
@@ -203,13 +227,59 @@ export function paymentAccountSnapshot(account: AccountDoc) {
   };
 }
 
-export function toPaymentAccountView(account: AccountDoc): PaymentAccountView {
+let bankDirectoryBootstrapped = false;
+export async function ensureDefaultBankDirectory() {
+  if (!bankDirectoryBootstrapped) {
+    for (const item of DEFAULT_BANK_DIRECTORY) {
+      await BankDirectory.updateOne(
+        { code: item.code },
+        {
+          $setOnInsert: {
+            code: item.code,
+            name: item.name,
+            aliases: [...item.aliases],
+            sortOrder: item.sortOrder,
+            isSystem: true,
+            isActive: true,
+          },
+        },
+        { upsert: true },
+      );
+    }
+    bankDirectoryBootstrapped = true;
+  }
+  const rows = (await BankDirectory.find({ isActive: { $ne: false } })
+    .sort({ sortOrder: 1, name: 1 })
+    .lean()) as Array<{ code: string; name: string; aliases?: string[] }>;
+  return rows.length
+    ? rows
+    : DEFAULT_BANK_DIRECTORY.map((b) => ({ code: b.code, name: b.name, aliases: [...b.aliases] }));
+}
+
+function resolveBankGroupName(
+  accountName: string,
+  directory: Array<{ name: string; aliases?: string[] }>,
+) {
+  const clean = String(accountName || "").trim();
+  const lower = clean.toLowerCase();
+  for (const entry of directory) {
+    if (entry.name.toLowerCase() === lower) return entry.name;
+    if ((entry.aliases || []).some((a) => lower.includes(a.toLowerCase()))) return entry.name;
+  }
+  return clean;
+}
+
+export function toPaymentAccountView(
+  account: AccountDoc,
+  directory: Array<{ name: string; aliases?: string[] }> = [],
+): PaymentAccountView {
   const isCash = account.type === "cash" || Boolean(account.isSystem);
   const name = isCash ? "Cash in Hand" : String(account.name || "Account");
   const accountNo = accountNumberOf(account);
   return {
     id: String(account._id),
     name,
+    bankGroup: !isCash && account.type === "bank" ? resolveBankGroupName(name, directory) : name,
     label: isCash ? "Cash in Hand" : paymentAccountLabel(name, accountNo, account.nickname),
     accountNoMasked: isCash ? "CASH" : accountNo ? maskAccountNo(accountNo) : "",
     balance: roundMoney(account.balance || 0),
@@ -217,7 +287,11 @@ export function toPaymentAccountView(account: AccountDoc): PaymentAccountView {
   };
 }
 
-export function toManagedAccountView(account: AccountDoc, computedBalance?: number): ManagedAccountView {
+export function toManagedAccountView(
+  account: AccountDoc,
+  computedBalance?: number,
+  ledgerMeta?: { id: string; code: string; name: string } | null,
+): ManagedAccountView {
   const isSystem = account.type === "cash" || Boolean(account.isSystem);
   const name = isSystem ? "Cash in Hand" : String(account.name || "Bank Account");
   const accountNo = accountNumberOf(account);
@@ -236,6 +310,9 @@ export function toManagedAccountView(account: AccountDoc, computedBalance?: numb
     openingBalance: roundMoney(account.openingBalance ?? 0),
     openingBalanceDate: effectiveDate,
     type: String(account.type || (isSystem ? "cash" : "bank")),
+    mappedLedgerAccountId: ledgerMeta?.id || "",
+    mappedLedgerCode: ledgerMeta?.code || "",
+    mappedLedgerName: ledgerMeta?.name || "",
   };
 }
 
@@ -447,7 +524,10 @@ async function computeLedgerTotalsByAccountIds(accountIds: unknown[]): Promise<M
 }
 
 export async function listPaymentAccounts() {
-  const cashAccount = await ensureCashInHandAccount();
+  const [cashAccount, bankDir] = await Promise.all([
+    ensureCashInHandAccount(),
+    ensureDefaultBankDirectory(),
+  ]);
   const bankRows = (await Account.find({
     type: { $in: ["bank", "bkash", "nagad", "rocket"] },
     isActive: { $ne: false },
@@ -464,21 +544,48 @@ export async function listPaymentAccounts() {
   const ledgerTotals = await computeLedgerTotalsByAccountIds(allIds);
 
   const banks = bankRows.map((row) => {
-    const view = toPaymentAccountView(row);
+    const view = toPaymentAccountView(row, bankDir);
     const ledgerBal = ledgerTotals.get(view.id);
     return ledgerBal !== undefined ? { ...view, balance: ledgerBal } : view;
   });
 
-  const cashView = toPaymentAccountView(cashAccount);
+  const bankNamesMap = new Map<string, number>();
+  for (const b of bankDir) bankNamesMap.set(b.name, 0);
+  for (const acc of banks) {
+    if (acc.type === "bank") {
+      bankNamesMap.set(acc.bankGroup, (bankNamesMap.get(acc.bankGroup) || 0) + 1);
+    }
+  }
+  const bankNames = Array.from(bankNamesMap.entries()).map(([name, accountsCount]) => ({
+    name,
+    accountsCount,
+  }));
+
+  const cashView = toPaymentAccountView(cashAccount, bankDir);
   const cashBal = ledgerTotals.get(cashView.id);
   return {
     banks,
+    bankNames,
     cash: cashBal !== undefined ? { ...cashView, balance: cashBal } : cashView,
   };
 }
 
 export async function listBankCashAccounts() {
-  const cashAccount = await ensureCashInHandAccount();
+  const [cashAccount, bankDir, config, assetLedgers] = await Promise.all([
+    ensureCashInHandAccount(),
+    ensureDefaultBankDirectory(),
+    TravelAccountingConfig.findOne({ key: "default" }).select("wallets").lean() as Promise<{
+      wallets?: Array<{ walletId: unknown; ledgerAccountId: unknown }>;
+    } | null>,
+    LedgerAccount.find({
+      type: "asset",
+      isActive: { $ne: false },
+      allowPosting: { $ne: false },
+    })
+      .sort({ code: 1 })
+      .select("_id code name")
+      .lean() as Promise<Array<{ _id: unknown; code: string; name: string }>>,
+  ]);
   const bankRows = (await Account.find({
     type: { $in: ["bank", "bkash", "nagad", "rocket"] },
     businessKey: SCOPE_FILTER,
@@ -493,10 +600,74 @@ export async function listBankCashAccounts() {
   const allIds = [cashAccount._id, ...bankRows.map((b) => b._id)];
   const ledgerTotals = await computeLedgerTotalsByAccountIds(allIds);
 
-  const cashView = toManagedAccountView(cashAccount, ledgerTotals.get(String(cashAccount._id)));
-  const banks = bankRows.map((row) => toManagedAccountView(row, ledgerTotals.get(String(row._id))));
+  const ledgerById = new Map(
+    assetLedgers.map((l) => [String(l._id), { id: String(l._id), code: l.code, name: l.name }]),
+  );
+  const walletMap = new Map<string, { id: string; code: string; name: string }>();
+  for (const w of config?.wallets || []) {
+    const meta = ledgerById.get(String(w.ledgerAccountId));
+    if (meta) walletMap.set(String(w.walletId), meta);
+  }
 
-  return { cash: cashView, banks };
+  const cashView = toManagedAccountView(
+    cashAccount,
+    ledgerTotals.get(String(cashAccount._id)),
+    walletMap.get(String(cashAccount._id)) || null,
+  );
+  const banks = bankRows.map((row) =>
+    toManagedAccountView(
+      row,
+      ledgerTotals.get(String(row._id)),
+      walletMap.get(String(row._id)) || null,
+    ),
+  );
+
+  const customBankNames = banks
+    .filter((b) => b.type === "bank")
+    .map((b) => b.name)
+    .filter((n) => !bankDir.some((d) => d.name.toLowerCase() === n.toLowerCase()));
+  const bankNames = Array.from(new Set([...bankDir.map((d) => d.name), ...customBankNames]));
+
+  return {
+    cash: cashView,
+    banks,
+    bankNames,
+    assetLedgerAccounts: assetLedgers.map((l) => ({ id: String(l._id), code: l.code, name: l.name })),
+  };
+}
+
+async function applyWalletLedgerMapping(
+  walletId: unknown,
+  ledgerAccountId: string,
+  session?: ClientSession,
+) {
+  if (!mongoose.isValidObjectId(ledgerAccountId)) throw new Error("invalid_ledger_mapping");
+  const ledger = (await LedgerAccount.findOne({
+    _id: ledgerAccountId,
+    type: "asset",
+    isActive: { $ne: false },
+    allowPosting: { $ne: false },
+  })
+    .session(session || null)
+    .select("_id")
+    .lean()) as { _id: unknown } | null;
+  if (!ledger?._id) throw new Error("invalid_ledger_mapping");
+
+  const existingCfg = await TravelAccountingConfig.findOne({ key: "default" })
+    .session(session || null)
+    .lean();
+  if (!existingCfg) return;
+
+  await TravelAccountingConfig.updateOne(
+    { key: "default" },
+    { $pull: { wallets: { walletId } } },
+    session ? { session } : undefined,
+  );
+  await TravelAccountingConfig.updateOne(
+    { key: "default" },
+    { $push: { wallets: { walletId, ledgerAccountId: ledger._id } } },
+    session ? { session } : undefined,
+  );
 }
 
 export async function createBankAccount(input: {
@@ -506,6 +677,7 @@ export async function createBankAccount(input: {
   accountNo: string;
   openingBalance: number;
   openingBalanceDate: string;
+  ledgerAccountId?: string;
   actorId: string;
   actorName: string;
 }) {
@@ -584,7 +756,11 @@ export async function createBankAccount(input: {
     );
 
     const { calculatedBalance } = await recomputeAccountLedgerAndVerify(created._id, session);
-    await autoMapWalletIfConfigEnabled(created._id, accountType, session);
+    if (input.ledgerAccountId && String(input.ledgerAccountId).trim()) {
+      await applyWalletLedgerMapping(created._id, String(input.ledgerAccountId).trim(), session);
+    } else {
+      await autoMapWalletIfConfigEnabled(created._id, accountType, session);
+    }
 
     await recordTravelAudit({
       module: "bank_accounts",
@@ -715,11 +891,94 @@ export async function deactivateBankAccount(input: {
   });
 }
 
+export async function updatePaymentAccount(input: {
+  accountId: string;
+  name?: string;
+  nickname?: string;
+  accountNo?: string;
+  isActive?: boolean;
+  ledgerAccountId?: string;
+  actorId: string;
+  actorName: string;
+}) {
+  if (!mongoose.isValidObjectId(input.accountId)) throw new Error("account_not_found");
+
+  return runInTransaction(async (session?: ClientSession) => {
+    const account = await Account.findOne({
+      _id: input.accountId,
+      businessKey: SCOPE_FILTER,
+    }).session(session || null);
+    if (!account) throw new Error("account_not_found");
+    if (account.type === "cash" || account.isSystem) throw new Error("cannot_edit_system_cash");
+
+    const prevName = String(account.name || "");
+    const nextName =
+      input.name !== undefined ? String(input.name).trim().slice(0, 120) : prevName;
+    if (!nextName) throw new Error("bank_name_required");
+
+    const prevAccountNo = accountNumberOf(account as AccountDoc);
+    const nextAccountNo =
+      input.accountNo !== undefined ? String(input.accountNo).trim().slice(0, 60) : prevAccountNo;
+    if (nextAccountNo.replace(/\s+/g, "").length < 4) throw new Error("account_number_required");
+
+    const nextActive = input.isActive !== undefined ? Boolean(input.isActive) : account.isActive !== false;
+    if (nextActive) {
+      const normDigits = nextAccountNo.replace(/\s+/g, "").toLowerCase();
+      const siblings = (await Account.find({
+        _id: { $ne: account._id },
+        type: account.type,
+        isActive: { $ne: false },
+        businessKey: SCOPE_FILTER,
+      })
+        .session(session || null)
+        .select("accountNo")
+        .lean()) as Array<{ accountNo?: string }>;
+      if (siblings.some((s) => String(s.accountNo || "").replace(/\s+/g, "").toLowerCase() === normDigits)) {
+        throw new Error("duplicate_account_number");
+      }
+    }
+
+    account.name = nextName;
+    if (input.nickname !== undefined) account.nickname = String(input.nickname).trim().slice(0, 80);
+    account.accountNo = nextAccountNo;
+    account.isActive = nextActive;
+    account.updatedBy = input.actorId;
+    await account.save(session ? { session } : undefined);
+
+    if (input.ledgerAccountId !== undefined && String(input.ledgerAccountId).trim()) {
+      await applyWalletLedgerMapping(account._id, String(input.ledgerAccountId).trim(), session);
+    }
+
+    const { calculatedBalance } = await recomputeAccountLedgerAndVerify(account._id, session);
+
+    await recordTravelAudit({
+      module: "bank_accounts",
+      entityType: "Account",
+      entityId: String(account._id),
+      action: "update",
+      summary: `Updated ${account.type} account ${nextName} (${maskAccountNo(nextAccountNo)}) for future postings`,
+      meta: {
+        prevName,
+        nextName,
+        nickname: account.nickname,
+        accountNoMasked: maskAccountNo(nextAccountNo),
+        isActive: nextActive,
+        ledgerAccountId: input.ledgerAccountId || null,
+      },
+      actorId: input.actorId,
+      actorName: input.actorName,
+      session,
+    });
+
+    return toManagedAccountView(account.toObject() as AccountDoc, calculatedBalance);
+  });
+}
+
 export async function accountLedger(accountId: string) {
   if (!mongoose.isValidObjectId(accountId)) throw new Error("account_not_found");
   const account = (await Account.findOne({
     _id: accountId,
-    type: { $in: ["bank", "cash"] },
+    type: { $in: ["bank", "cash", "bkash", "nagad", "rocket"] },
     businessKey: SCOPE_FILTER,
   }).lean()) as AccountDoc | null;
   if (!account) throw new Error("account_not_found");

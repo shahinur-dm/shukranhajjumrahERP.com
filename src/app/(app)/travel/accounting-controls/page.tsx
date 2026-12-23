@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Lock, RefreshCw, WalletCards } from "lucide-react";
 import { AlertBanner, Field, PageHeader } from "@/components/ui";
+import { BankCashAccountsPanel } from "@/components/travel/BankCashAccountsPanel";
 import { usePaymentAccounts } from "@/components/travel/PaymentAccountFields";
 import { fmtDate, moneyTk } from "@/components/travel/TravelUI";
 import { TRAVEL_PAYMENT_METHODS, TRAVEL_PAYMENT_METHOD_LABELS, type TravelPaymentMethod } from "@/lib/travel/payment-methods";
@@ -184,7 +185,7 @@ export default function AccountingControlsPage() {
         kicker="Shukran Hajj Umrah · Accounting Controls"
         title="Accounting Controls"
         subtitle="Financial period locking, read-only payroll/office-expense posting and paid-commission recovery."
-        actions={<div className="flex flex-wrap gap-2"><Link href="/travel/accounting-dashboard" className="gp-btn gp-btn-ghost">Dashboard</Link><Link href="/travel/opening-balances" className="gp-btn gp-btn-ghost">Opening Balances</Link><Link href="/travel/reconciliation" className="gp-btn gp-btn-ghost">Reconciliation</Link><Link href="/travel/legacy-reconciliation" className="gp-btn gp-btn-ghost">Legacy Center</Link><Link href="/travel/chart-of-accounts" className="gp-btn gp-btn-ghost">Chart of Accounts</Link><Link href="/travel/cost-estimates" className="gp-btn gp-btn-ghost">Estimated vs Actual</Link><Link href="/travel/sales-bridge" className="gp-btn gp-btn-ghost">Sales Bridge</Link><Link href="/travel/accounting-readiness" className="gp-btn gp-btn-ghost">Readiness Center</Link><Link href="/travel/accounting-settings" className="gp-btn gp-btn-ghost">Accounting Settings</Link><Link href="/travel/finance" className="gp-btn gp-btn-ghost"><ArrowLeft className="h-4 w-4" /> Finance</Link></div>}
+        actions={<div className="flex flex-wrap gap-2"><Link href="/travel/accounting-dashboard" className="gp-btn gp-btn-ghost">Dashboard</Link><a href="#payment-accounts" className="gp-btn gp-btn-ghost">Payment Accounts</a><Link href="/travel/opening-balances" className="gp-btn gp-btn-ghost">Opening Balances</Link><Link href="/travel/reconciliation" className="gp-btn gp-btn-ghost">Reconciliation</Link><Link href="/travel/legacy-reconciliation" className="gp-btn gp-btn-ghost">Legacy Center</Link><Link href="/travel/chart-of-accounts" className="gp-btn gp-btn-ghost">Chart of Accounts</Link><Link href="/travel/cost-estimates" className="gp-btn gp-btn-ghost">Estimated vs Actual</Link><Link href="/travel/sales-bridge" className="gp-btn gp-btn-ghost">Sales Bridge</Link><Link href="/travel/accounting-readiness" className="gp-btn gp-btn-ghost">Readiness Center</Link><Link href="/travel/accounting-settings" className="gp-btn gp-btn-ghost">Accounting Settings</Link><Link href="/travel/finance" className="gp-btn gp-btn-ghost"><ArrowLeft className="h-4 w-4" /> Finance</Link></div>}
       />
 
       {periodError ? <AlertBanner tone="error" message={periodError} /> : null}
@@ -342,6 +343,10 @@ export default function AccountingControlsPage() {
             </table>
           </div>
         </section>
+      </div>
+
+      <div id="payment-accounts" className="mt-4">
+        <BankCashAccountsPanel />
       </div>
     </div>
   );

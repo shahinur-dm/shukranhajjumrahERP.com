@@ -1287,6 +1287,19 @@ export const TravelAgent = models.TravelAgent || model("TravelAgent", TravelAgen
 export const AgentDocument = models.AgentDocument || model("AgentDocument", AgentDocumentSchema);
 export const Passenger = models.Passenger || model("Passenger", PassengerSchema);
 export const PassengerTask = models.PassengerTask || model("PassengerTask", PassengerTaskSchema);
+const BankDirectorySchema = new Schema(
+  {
+    code: { type: String, required: true, unique: true, uppercase: true, trim: true },
+    name: { type: String, required: true, trim: true },
+    aliases: { type: [String], default: [] },
+    sortOrder: { type: Number, default: 0 },
+    isSystem: { type: Boolean, default: true },
+    isActive: { type: Boolean, default: true },
+  },
+  { timestamps: true },
+);
+
+export const BankDirectory = models.BankDirectory || model("BankDirectory", BankDirectorySchema);
 export const MedicalCenter = models.MedicalCenter || model("MedicalCenter", MedicalCenterSchema);
 export const TicketDocument = models.TicketDocument || model("TicketDocument", TicketDocumentSchema);
 export const MedicalDocument = models.MedicalDocument || model("MedicalDocument", MedicalDocumentSchema);

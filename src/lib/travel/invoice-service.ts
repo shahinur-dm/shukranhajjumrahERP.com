@@ -15,14 +15,21 @@ import {
   type ShareLike,
 } from "@/lib/travel/passenger-shares";
 import { getTravelAccountingConfig, postTravelJournal } from "@/lib/travel/accounting";
+import { assertAccountingPeriodOpen } from "@/lib/travel/period-lock";
+import { validatePurposeDetails, type PurposeFieldDef } from "@/lib/travel/purpose-schema";
 import { resolveRecognitionModeForPurpose } from "@/lib/travel/recognition-policy";
+import { JournalEntry } from "@/models";
 import {
   AgentLedgerEntry,
   HajjRegistration,
   Passenger,
   TravelAgent,
+  TravelCompletionRecord,
+  TravelCreditNote,
   TravelInvoice,
   TravelPayment,
+  TravelReceipt,
+  TravelRefund,
   TravelVendor,
   UmrahGroup,
   UmrahGroupMember,
@@ -897,7 +904,7 @@ export async function recordTravelPaymentAtomic(input: {
         await AgentLedgerEntry.create(singlePaymentLedgerEntries, session ? { session, ordered: true } : undefined);
       }
 
-      await postTravelJournal({
+      const postedJournal = await postTravelJournal({
         postingKey: `payment:${String(payment._id)}:receipt`,
         action: "receipt",
         sourceType: "TravelPayment",
@@ -941,7 +948,12 @@ export async function recordTravelPaymentAtomic(input: {
         session,
       });
 
-      return { payment: payment.toObject(), invoice: invoice.toObject(), deduplicated: false };
+      return {
+        payment: payment.toObject(),
+        invoice: invoice.toObject(),
+        glPosted: Boolean(postedJournal?.entry),
+        deduplicated: false,
+      };
     });
   } catch (err: unknown) {
     if (input.idempotencyKey && (err as { code?: number })?.code === 11000) {
@@ -1018,8 +1030,23 @@ export async function recordTravelPaymentOperationAtomic(input: {
   actorName: string;
 }) {
   if (input.idempotencyKey) {
-    const existing = await TravelPayment.findOne({ idempotencyKey: input.idempotencyKey }).lean();
-    if (existing) return { payment: existing, invoice: null, discountApplied: 0, deduplicated: true };
+    const existing = await TravelPayment.findOne({ idempotencyKey: input.idempotencyKey }).lean() as {
+      _id: unknown;
+      invoiceId: unknown;
+    } | null;
+    if (existing) {
+      const [existingInv, existingJe] = await Promise.all([
+        TravelInvoice.findById(existing.invoiceId).lean(),
+        JournalEntry.findOne({ postingKey: `payment:${String(existing._id)}:receipt` }).select("_id").lean(),
+      ]);
+      return {
+        payment: existing,
+        invoice: existingInv || null,
+        discountApplied: 0,
+        glPosted: Boolean(existingJe),
+        deduplicated: true,
+      };
+    }
   }
 
   const lines = (input.payments || [])
@@ -1168,6 +1195,7 @@ export async function recordTravelPaymentOperationAtomic(input: {
 
       let payment: Record<string, unknown> | null = null;
       let receiptNo = "";
+      let postedJournal: { entry: Record<string, unknown> } | null = null;
 
       if (paymentsTotal > 0) {
         const resolved: Array<{
@@ -1296,7 +1324,7 @@ export async function recordTravelPaymentOperationAtomic(input: {
           await AgentLedgerEntry.create(paymentLedgerEntries, session ? { session, ordered: true } : undefined);
         }
 
-        await postTravelJournal({
+        postedJournal = await postTravelJournal({
           postingKey: `payment:${String(created._id)}:receipt`,
           action: "receipt",
           sourceType: "TravelPayment",
@@ -1379,7 +1407,7 @@ export async function recordTravelPaymentOperationAtomic(input: {
         );
 
         if (!payment) {
-          await postTravelJournal({
+          postedJournal = await postTravelJournal({
             postingKey: `invoice:${String(invoice._id)}:discount:${operationKey}`,
             action: "discount",
             sourceType: "TravelInvoice",
@@ -1431,16 +1459,232 @@ export async function recordTravelPaymentOperationAtomic(input: {
         invoice: invoiceDoc.toObject(),
         discountApplied: discountAmount,
         paymentsTotal,
+        glPosted: Boolean(postedJournal?.entry),
         deduplicated: false,
       };
     });
   } catch (err: unknown) {
     if (input.idempotencyKey && (err as { code?: number })?.code === 11000) {
-      const winner = await TravelPayment.findOne({ idempotencyKey: input.idempotencyKey }).lean();
-      if (winner) return { payment: winner, invoice: null, discountApplied: 0, deduplicated: true };
+      const winner = await TravelPayment.findOne({ idempotencyKey: input.idempotencyKey }).lean() as {
+        _id: unknown;
+        invoiceId: unknown;
+      } | null;
+      if (winner) {
+        const [winnerInv, winnerJe] = await Promise.all([
+          TravelInvoice.findById(winner.invoiceId).lean(),
+          JournalEntry.findOne({ postingKey: `payment:${String(winner._id)}:receipt` }).select("_id").lean(),
+        ]);
+        return {
+          payment: winner,
+          invoice: winnerInv || null,
+          discountApplied: 0,
+          glPosted: Boolean(winnerJe),
+          deduplicated: true,
+        };
+      }
     }
     throw err;
   }
+}
+
+export async function getInvoiceEditState(invoiceId: string) {
+  const invoice = await TravelInvoice.findById(invoiceId).lean() as {
+    _id: unknown;
+    isVoided?: boolean;
+    paidAmount?: number;
+    umrahGroupId?: unknown;
+    hajjRegistrationId?: unknown;
+    passengerShares?: unknown[];
+    invoiceDate?: Date;
+  } | null;
+  if (!invoice || invoice.isVoided) {
+    return {
+      isDraftEligible: false,
+      hasReceipts: false,
+      hasPostedJournal: false,
+      hasCreditNotes: false,
+      hasRefunds: false,
+      isGroupAgreed: false,
+      periodLocked: false,
+    };
+  }
+  const [hasPaymentRow, hasReceiptAlloc, hasCreditNote, hasRefund, hasPostedJournal, hasCompletion] = await Promise.all([
+    TravelPayment.exists({ invoiceId, isReversed: false }),
+    TravelReceipt.exists({ status: "posted", "allocations.invoiceId": invoiceId }),
+    TravelCreditNote.exists({ invoiceId, creditType: "customer", approvalStatus: "approved" }),
+    TravelRefund.exists({ invoiceId, refundType: "customer_refund" }),
+    JournalEntry.exists({ sourceType: "TravelInvoice", sourceId: invoiceId, isReversal: false, reversedBy: null }),
+    TravelCompletionRecord.exists({ invoiceId, status: "confirmed" }),
+  ]);
+
+  const hasReceipts = roundMoney(invoice.paidAmount || 0) > 0 || Boolean(hasPaymentRow) || Boolean(hasReceiptAlloc);
+  const isGroupAgreed = Boolean(
+    invoice.umrahGroupId || invoice.hajjRegistrationId || (invoice.passengerShares || []).length > 0,
+  );
+  let periodLocked = false;
+  try {
+    await assertAccountingPeriodOpen(invoice.invoiceDate || new Date());
+  } catch {
+    periodLocked = true;
+  }
+
+  return {
+    isDraftEligible:
+      !hasReceipts &&
+      !hasCreditNote &&
+      !hasRefund &&
+      !hasPostedJournal &&
+      !hasCompletion &&
+      !isGroupAgreed,
+    hasReceipts,
+    hasPostedJournal: Boolean(hasPostedJournal),
+    hasCreditNotes: Boolean(hasCreditNote),
+    hasRefunds: Boolean(hasRefund),
+    isGroupAgreed,
+    periodLocked,
+  };
+}
+
+export async function editTravelInvoiceAtomic(input: {
+  invoiceId: string;
+  subtotal?: number;
+  discount?: number;
+  tax?: number;
+  dueDate?: string | null;
+  notes?: string;
+  serviceDetails?: Record<string, unknown>;
+  actorId: string;
+  actorName: string;
+}) {
+  if (!mongoose.isValidObjectId(input.invoiceId)) throw new Error("invoice_not_found");
+
+  return runInTransaction(async (session?: ClientSession) => {
+    const invoice = await TravelInvoice.findOne({ _id: input.invoiceId, isVoided: false }).session(session || null);
+    if (!invoice) throw new Error("invoice_not_found");
+
+    await assertAccountingPeriodOpen(invoice.invoiceDate || new Date(), session);
+
+    const [hasPaymentRow, hasReceiptAlloc, hasCreditNote, hasRefund, hasPostedJournal, hasCompletion, purpose] =
+      await Promise.all([
+        TravelPayment.exists({ invoiceId: invoice._id, isReversed: false }).session(session || null),
+        TravelReceipt.exists({ status: "posted", "allocations.invoiceId": invoice._id }).session(session || null),
+        TravelCreditNote.exists({ invoiceId: invoice._id, creditType: "customer", approvalStatus: "approved" }).session(session || null),
+        TravelRefund.exists({ invoiceId: invoice._id, refundType: "customer_refund" }).session(session || null),
+        JournalEntry.exists({ sourceType: "TravelInvoice", sourceId: String(invoice._id), isReversal: false, reversedBy: null }).session(session || null),
+        TravelCompletionRecord.exists({ invoiceId: invoice._id, status: "confirmed" }).session(session || null),
+        WorkPurpose.findById(invoice.purposeId).session(session || null).lean() as Promise<{
+          code?: string;
+          formFields?: unknown[];
+        } | null>,
+      ]);
+
+    const hasReceipts = roundMoney(invoice.paidAmount || 0) > 0 || Boolean(hasPaymentRow) || Boolean(hasReceiptAlloc);
+    const isGroupAgreed = Boolean(
+      invoice.umrahGroupId || invoice.hajjRegistrationId || (invoice.passengerShares || []).length > 0,
+    );
+    const isDraftEligible =
+      !hasReceipts &&
+      !hasCreditNote &&
+      !hasRefund &&
+      !hasPostedJournal &&
+      !hasCompletion &&
+      !isGroupAgreed;
+
+    const prevSubtotal = roundMoney(invoice.subtotal || 0);
+    const prevDiscount = roundMoney(invoice.discount || 0);
+    const prevTax = roundMoney(invoice.tax || 0);
+
+    const reqSubtotal = input.subtotal !== undefined ? roundMoney(Number(input.subtotal)) : prevSubtotal;
+    const reqDiscount = input.discount !== undefined ? roundMoney(Number(input.discount)) : prevDiscount;
+    const reqTax = input.tax !== undefined ? roundMoney(Number(input.tax)) : prevTax;
+
+    const monetaryChanged =
+      Math.abs(reqSubtotal - prevSubtotal) > 0.005 ||
+      Math.abs(reqDiscount - prevDiscount) > 0.005 ||
+      Math.abs(reqTax - prevTax) > 0.005;
+
+    if (monetaryChanged && !isDraftEligible) {
+      throw new Error("posted_invoice_monetary_locked");
+    }
+
+    const changes: string[] = [];
+    if (monetaryChanged) {
+      if (!Number.isFinite(reqSubtotal) || reqSubtotal < 0 || !Number.isFinite(reqDiscount) || reqDiscount < 0 || !Number.isFinite(reqTax) || reqTax < 0) {
+        throw new Error("invalid_amount");
+      }
+      const nextCalc = calcInvoiceAmounts({
+        subtotal: reqSubtotal,
+        discount: reqDiscount,
+        tax: reqTax,
+        paidAmount: 0,
+      });
+      invoice.subtotal = nextCalc.subtotal;
+      invoice.discount = nextCalc.discount;
+      invoice.tax = nextCalc.tax;
+      invoice.totalAmount = nextCalc.totalAmount;
+      invoice.outstandingAmount = nextCalc.outstandingAmount;
+      invoice.paymentStatus = nextCalc.paymentStatus;
+      if (invoice.revenueRecognitionMode === "completion") {
+        invoice.deferredRevenueAmount = roundMoney(nextCalc.subtotal - nextCalc.discount);
+      }
+
+      await AgentLedgerEntry.updateOne(
+        { invoiceId: invoice._id, entryType: "bill", isReversed: false },
+        { $set: { debit: nextCalc.totalAmount } },
+        session ? { session } : undefined,
+      );
+      changes.push(`total ${roundMoney(prevSubtotal - prevDiscount + prevTax)} -> ${nextCalc.totalAmount}`);
+    }
+
+    if (input.dueDate !== undefined) {
+      if (!input.dueDate) {
+        invoice.dueDate = undefined;
+        changes.push("dueDate cleared");
+      } else {
+        const dt = new Date(input.dueDate);
+        if (Number.isNaN(dt.getTime())) throw new Error("invalid_payment_date");
+        invoice.dueDate = dt;
+        changes.push(`dueDate -> ${dt.toISOString().slice(0, 10)}`);
+      }
+    }
+
+    if (input.notes !== undefined) {
+      invoice.notes = String(input.notes || "").trim();
+      changes.push("notes updated");
+    }
+
+    if (input.serviceDetails !== undefined) {
+      const sanitized = sanitizeServiceDetails(String(invoice.purposeCode || ""), input.serviceDetails || {});
+      if (purpose?.formFields?.length) {
+        const errs = validatePurposeDetails(
+          purpose.formFields as unknown as PurposeFieldDef[],
+          sanitized,
+          String(invoice.purposeCode || ""),
+        );
+        if (errs.length) {
+          throw new Error(`purpose_field_validation:${errs.map((e) => e.message).join(" ")}`);
+        }
+      }
+      invoice.serviceDetails = sanitized;
+      changes.push("service details updated");
+    }
+
+    await invoice.save(session ? { session } : undefined);
+
+    await recordTravelAudit({
+      module: "invoices",
+      entityType: "TravelInvoice",
+      entityId: String(invoice._id),
+      action: "edit",
+      summary: `Edited invoice ${invoice.invoiceNo} (${changes.join(", ") || "no field changes"})`,
+      meta: { isDraftEligible, changes },
+      actorId: input.actorId,
+      actorName: input.actorName,
+      session,
+    });
+
+    return { invoice: invoice.toObject(), isDraftEligible };
+  });
 }
 
 export async function assignPassengerToUmrahGroupAtomic(input: {

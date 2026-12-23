@@ -134,28 +134,45 @@ export async function pruneEmptyCollectionsClusterWide() {
 export async function runInTransaction<T>(
   work: (session?: ClientSession) => Promise<T>,
 ): Promise<T> {
-  const session = await mongoose.startSession();
-  try {
-    session.startTransaction();
-    const result = await work(session);
-    await session.commitTransaction();
-    return result;
-  } catch (err) {
+  const maxAttempts = 3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const session = await mongoose.startSession();
     try {
-      await session.abortTransaction();
-    } catch {
-      /* ignore */
+      session.startTransaction();
+      const result = await work(session);
+      await session.commitTransaction();
+      return result;
+    } catch (err) {
+      try {
+        await session.abortTransaction();
+      } catch {
+        /* ignore */
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      const code =
+        err && typeof err === "object" && "code" in err
+          ? Number((err as { code: number }).code)
+          : 0;
+      const hasTransientLabel =
+        err &&
+        typeof err === "object" &&
+        "hasErrorLabel" in err &&
+        typeof (err as { hasErrorLabel?: (label: string) => boolean }).hasErrorLabel === "function" &&
+        (err as { hasErrorLabel: (label: string) => boolean }).hasErrorLabel("TransientTransactionError");
+      if (code === 20 || /replica set|retryable writes|IllegalOperation/i.test(msg)) {
+        return work(undefined);
+      }
+      if (
+        attempt < maxAttempts &&
+        (hasTransientLabel || code === 112 || /catalog changes|WriteConflict|please retry/i.test(msg))
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 60 * attempt));
+        continue;
+      }
+      throw err;
+    } finally {
+      session.endSession();
     }
-    const msg = err instanceof Error ? err.message : String(err);
-    const code =
-      err && typeof err === "object" && "code" in err
-        ? Number((err as { code: number }).code)
-        : 0;
-    if (code === 20 || /replica set|retryable writes|IllegalOperation/i.test(msg)) {
-      return work(undefined);
-    }
-    throw err;
-  } finally {
-    session.endSession();
   }
+  throw new Error("transaction_retry_exhausted");
 }

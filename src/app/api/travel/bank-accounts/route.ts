@@ -39,6 +39,7 @@ export async function POST(req: NextRequest) {
       accountNo: String(body.accountNo || ""),
       openingBalance: Number(body.openingBalance || 0),
       openingBalanceDate: String(body.openingBalanceDate || ""),
+      ledgerAccountId: body.ledgerAccountId ? String(body.ledgerAccountId) : undefined,
       actorId: session.id,
       actorName: session.name,
     });

@@ -13,20 +13,28 @@ import {
 export type PaymentAccountOption = {
   id: string;
   name: string;
+  bankGroup?: string;
   label: string;
   accountNoMasked: string;
   balance: number;
   type: string;
 };
 
+export type BankDirectoryOption = {
+  name: string;
+  accountsCount: number;
+};
+
 type AccountPayload = {
   banks: PaymentAccountOption[];
+  bankNames?: BankDirectoryOption[];
   cash: PaymentAccountOption | null;
   canManage?: boolean;
 };
 
 export function usePaymentAccounts(enabled: boolean) {
   const [banks, setBanks] = useState<PaymentAccountOption[]>([]);
+  const [bankNames, setBankNames] = useState<BankDirectoryOption[]>([]);
   const [cash, setCash] = useState<PaymentAccountOption | null>(null);
   const [canManage, setCanManage] = useState(false);
   const [loading, setLoading] = useState(enabled);
@@ -47,11 +55,13 @@ export function usePaymentAccounts(enabled: boolean) {
         if (!res.ok) throw new Error(json.message || "Could not load bank accounts.");
         if (cancelled) return;
         setBanks(json.banks || []);
+        setBankNames(json.bankNames || []);
         setCash(json.cash || null);
         setCanManage(Boolean(json.canManage));
       } catch (err: unknown) {
         if (cancelled) return;
         setBanks([]);
+        setBankNames([]);
         setCash(null);
         setCanManage(false);
         setError(err instanceof Error ? err.message : "Could not load bank accounts.");
@@ -67,7 +77,7 @@ export function usePaymentAccounts(enabled: boolean) {
     };
   }, [enabled]);
 
-  return { banks, cash, canManage, loading: !loaded || loading, error };
+  return { banks, bankNames, cash, canManage, loading: !loaded || loading, error };
 }
 
 export function PaymentAccountFields({
@@ -91,12 +101,34 @@ export function PaymentAccountFields({
   direction: "in" | "out";
   enabled: boolean;
 }) {
-  const { banks, cash, canManage, loading, error } = usePaymentAccounts(enabled);
-  const methodAccounts = method === "cash" ? [] : banks.filter((account) => account.type === method);
+  const { banks, bankNames, cash, canManage, loading, error } = usePaymentAccounts(enabled);
+  const [selectedBankName, setSelectedBankName] = useState("");
+  const allBankAccounts = banks.filter((account) => account.type === "bank");
+  const selectedFromId = allBankAccounts.find((account) => account.id === bankAccountId) || null;
+  const effectiveBankName = selectedBankName || selectedFromId?.bankGroup || selectedFromId?.name || "";
+  const bankChoices: BankDirectoryOption[] = [...bankNames];
+  for (const acct of allBankAccounts) {
+    const grp = acct.bankGroup || acct.name;
+    if (grp && !bankChoices.some((b) => b.name.toLowerCase() === grp.toLowerCase())) {
+      const count = allBankAccounts.filter((a) => (a.bankGroup || a.name).toLowerCase() === grp.toLowerCase()).length;
+      bankChoices.push({ name: grp, accountsCount: count });
+    }
+  }
+  const methodAccounts = method === "cash"
+    ? []
+    : method === "bank"
+      ? (effectiveBankName
+          ? allBankAccounts.filter((account) => (account.bankGroup || account.name).toLowerCase() === effectiveBankName.toLowerCase())
+          : allBankAccounts)
+      : banks.filter((account) => account.type === method);
   const selected = methodAccounts.find((account) => account.id === bankAccountId) || null;
   const target = method === "cash" ? cash?.label || cash?.name || "" : selected?.label || "";
   const verb = direction === "in" ? "added to" : "deducted from";
-  const accountsBlocked = method !== "cash" && !loading && !error && methodAccounts.length === 0;
+  const accountsBlocked =
+    method !== "cash" &&
+    !loading &&
+    !error &&
+    methodAccounts.length === 0;
   const methodLabel = TRAVEL_PAYMENT_METHOD_LABELS[method];
 
   return (
@@ -107,6 +139,7 @@ export function PaymentAccountFields({
           value={method}
           onChange={(e) => {
             const next = e.target.value as TravelPaymentMethod;
+            setSelectedBankName("");
             onMethodChange(next);
             onBankAccountId("");
           }}
@@ -117,8 +150,41 @@ export function PaymentAccountFields({
         </select>
       </Field>
 
+      {method === "bank" ? (
+        <Field label="Bank Name *">
+          <select
+            className="gp-input"
+            value={effectiveBankName}
+            disabled={loading}
+            onChange={(e) => {
+              const nextBank = e.target.value;
+              setSelectedBankName(nextBank);
+              if (!nextBank) {
+                onBankAccountId("");
+                return;
+              }
+              const matches = allBankAccounts.filter(
+                (account) => (account.bankGroup || account.name).toLowerCase() === nextBank.toLowerCase(),
+              );
+              if (matches.length === 1) {
+                onBankAccountId(matches[0].id);
+              } else {
+                onBankAccountId("");
+              }
+            }}
+          >
+            <option value="">All / Select Bank Name</option>
+            {bankChoices.map((b) => (
+              <option key={b.name} value={b.name}>
+                {b.name}{b.accountsCount === 0 ? " (No receiving account)" : ` (${b.accountsCount})`}
+              </option>
+            ))}
+          </select>
+        </Field>
+      ) : null}
+
       {method !== "cash" ? (
-        <Field label={`${methodLabel} Account *`}>
+        <Field label={`${methodLabel} Receiving Account *`}>
           <select
             className="gp-input"
             required
@@ -137,17 +203,21 @@ export function PaymentAccountFields({
           {error ? <p className="text-xs font-semibold text-rose-700">{error}</p> : null}
           {accountsBlocked ? (
             <p className="text-xs font-semibold text-rose-700">
-              No active {methodLabel} accounts configured.{" "}
+              {method === "bank" && effectiveBankName
+                ? `No active receiving account configured for ${effectiveBankName}. `
+                : `No active ${methodLabel} accounts configured. `}
               {canManage ? (
-                <Link href="/travel/finance#bank-accounts" className="underline">
-                  Manage Payment Accounts
+                <Link href="/travel/accounting-controls#payment-accounts" className="underline">
+                  Set up in Payment Accounts
                 </Link>
-              ) : null}
+              ) : (
+                "Ask an authorized administrator to configure a receiving account."
+              )}
             </p>
           ) : canManage ? (
             <p className="text-xs text-slate-500">
               Need another account?{" "}
-              <Link href="/travel/finance#bank-accounts" className="font-semibold text-[#0369A1] underline">
+              <Link href="/travel/accounting-controls#payment-accounts" className="font-semibold text-[#0369A1] underline">
                 Manage Payment Accounts
               </Link>
             </p>

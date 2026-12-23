@@ -190,6 +190,11 @@ export function AppShell({
     setMenuOpen(false);
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setUserMenuOpen(false);
+    document.body.classList.remove("gp-nav-lock");
+    if (document.querySelectorAll('[role="dialog"][aria-modal="true"]').length === 0) {
+      document.body.style.overflow = "";
+      document.documentElement.style.overflow = "";
+    }
   }, [pathname]);
 
   useEffect(() => {

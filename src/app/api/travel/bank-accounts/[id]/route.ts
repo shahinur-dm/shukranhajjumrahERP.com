@@ -5,6 +5,7 @@ import {
   deactivateBankAccount,
   paymentErrorMessage,
   setOpeningBalance,
+  updatePaymentAccount,
 } from "@/lib/travel/payment-accounts";
 import { requireSession } from "@/lib/rbac";
 import { hasTravelPermission, requireTravelPermission } from "@/lib/travel/rbac";
@@ -40,6 +41,19 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
   const { id } = await ctx.params;
   const body = await req.json();
   try {
+    if (body.action === "update_account" || body.name !== undefined || body.accountNo !== undefined || body.nickname !== undefined || body.isActive === true) {
+      const account = await updatePaymentAccount({
+        accountId: id,
+        name: body.name !== undefined ? String(body.name) : undefined,
+        nickname: body.nickname !== undefined ? String(body.nickname) : undefined,
+        accountNo: body.accountNo !== undefined ? String(body.accountNo) : undefined,
+        isActive: body.isActive !== undefined ? Boolean(body.isActive) : undefined,
+        ledgerAccountId: body.ledgerAccountId !== undefined ? String(body.ledgerAccountId) : undefined,
+        actorId: session.id,
+        actorName: session.name,
+      });
+      return NextResponse.json({ data: account });
+    }
     if (body.isActive === false) {
       const account = await deactivateBankAccount({ accountId: id, actorId: session.id, actorName: session.name });
       return NextResponse.json({ data: account });

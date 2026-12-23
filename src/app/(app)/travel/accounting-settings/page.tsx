@@ -151,6 +151,7 @@ export default function AccountingSettingsPage() {
               <ArrowLeft className="h-4 w-4" /> Finance
             </Link>
             <Link href="/travel/accounting-controls" className="gp-btn gp-btn-ghost">Accounting Controls</Link>
+            <Link href="/travel/accounting-controls#payment-accounts" className="gp-btn gp-btn-ghost">Payment Accounts</Link>
             <Link href="/travel/chart-of-accounts" className="gp-btn gp-btn-ghost">Chart of Accounts</Link>
             <Link href="/travel/reconciliation" className="gp-btn gp-btn-ghost">Reconciliation</Link>
             <Link href="/travel/opening-balances" className="gp-btn gp-btn-ghost">Opening Balances</Link>

@@ -178,6 +178,8 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
       }),
       activity,
       canManage: hasTravelPermission(session.role, "travel:umrah.manage"),
+      canRecordPayment: hasTravelPermission(session.role, "travel:payments.record"),
+      canApplyDiscount: hasTravelPermission(session.role, "travel:finance.manage"),
       isAdmin,
       canViewSms: ["admin", "manager"].includes(session.role),
       canManageSms: session.role === "admin",

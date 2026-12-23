@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectDB, runInTransaction } from "@/lib/db";
 import { recordTravelAudit } from "@/lib/travel/defaults";
-import { recordTravelPaymentAtomic, recordTravelPaymentOperationAtomic } from "@/lib/travel/invoice-service";
+import {
+  editTravelInvoiceAtomic,
+  getInvoiceEditState,
+  recordTravelPaymentAtomic,
+  recordTravelPaymentOperationAtomic,
+} from "@/lib/travel/invoice-service";
 import { syncCommissionsForInvoice } from "@/lib/travel/commission-service";
 import { reverseTravelJournal } from "@/lib/travel/accounting";
 import { paymentErrorMessage } from "@/lib/travel/payment-accounts";
@@ -24,8 +29,8 @@ import {
 type Ctx = { params: Promise<{ id: string }> };
 
 export async function GET(_req: NextRequest, ctx: Ctx) {
-  const { error } = await requireTravelPermission("travel:invoices.view");
-  if (error) return error;
+  const { session, error } = await requireTravelPermission("travel:invoices.view");
+  if (error || !session) return error!;
   await connectDB();
   const { id } = await ctx.params;
 
@@ -84,9 +89,69 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
       })),
   );
 
+  const editState = await getInvoiceEditState(id);
+  const canEdit =
+    hasTravelPermission(session.role, "travel:invoices.create") ||
+    hasTravelPermission(session.role, "travel:finance.manage");
+  const canRecordPayment = hasTravelPermission(session.role, "travel:payments.record");
+  const canApplyDiscount = hasTravelPermission(session.role, "travel:finance.manage");
+
   return NextResponse.json({
-    data: { ...invoice, isOverdue, payments, vendorBills, agentReceipts, agentReceiptAllocations, creditNotes, refunds, completionRecord },
+    data: {
+      ...invoice,
+      isOverdue,
+      payments,
+      vendorBills,
+      agentReceipts,
+      agentReceiptAllocations,
+      creditNotes,
+      refunds,
+      completionRecord,
+      editState,
+      permissions: { canEdit, canRecordPayment, canApplyDiscount },
+    },
   });
+}
+
+export async function PATCH(req: NextRequest, ctx: Ctx) {
+  const { session, error } = await requireTravelPermission("travel:invoices.create");
+  if (error || !session) return error!;
+  await connectDB();
+  const { id } = await ctx.params;
+  const body = await req.json();
+
+  try {
+    const res = await editTravelInvoiceAtomic({
+      invoiceId: id,
+      subtotal: body.subtotal !== undefined ? Number(body.subtotal) : undefined,
+      discount: body.discount !== undefined ? Number(body.discount) : undefined,
+      tax: body.tax !== undefined ? Number(body.tax) : undefined,
+      dueDate: body.dueDate !== undefined ? (body.dueDate ? String(body.dueDate) : null) : undefined,
+      notes: body.notes !== undefined ? String(body.notes) : undefined,
+      serviceDetails:
+        body.serviceDetails && typeof body.serviceDetails === "object"
+          ? (body.serviceDetails as Record<string, unknown>)
+          : undefined,
+      actorId: session.id,
+      actorName: session.name,
+    });
+    return NextResponse.json({ data: res.invoice, isDraftEligible: res.isDraftEligible });
+  } catch (err) {
+    const code = err instanceof Error ? err.message : "error";
+    if (code.startsWith("purpose_field_validation:")) {
+      return NextResponse.json(
+        { error: "purpose_field_validation", message: code.slice("purpose_field_validation:".length) },
+        { status: 400 },
+      );
+    }
+    const status =
+      code === "invoice_not_found"
+        ? 404
+        : code === "posted_invoice_monetary_locked" || code.startsWith("accounting_period_locked:")
+          ? 409
+          : 400;
+    return NextResponse.json({ error: code, message: paymentErrorMessage(code) }, { status });
+  }
 }
 
 export async function POST(req: NextRequest, ctx: Ctx) {

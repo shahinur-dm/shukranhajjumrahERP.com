@@ -10,6 +10,7 @@ import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
+  CreditCard,
   Download,
   Eye,
   FileText,
@@ -28,6 +29,7 @@ import { AlertBanner, EmptyState, Field, Modal, TableSkeleton } from "@/componen
 import { fmtDate, moneyTk } from "@/components/travel/TravelUI";
 import { BRAND } from "@/lib/brand";
 import PassengerSearchSelect, { type ActiveMembershipLite, type PassengerLite } from "@/components/travel/PassengerSearchSelect";
+import RecordPaymentModal, { type PayInvoiceLike } from "@/components/travel/RecordPaymentModal";
 import GroupFlightsTab from "@/components/travel/group/GroupFlightsTab";
 
 type GroupRow = {
@@ -111,6 +113,8 @@ type DetailData = {
   flights: Array<Record<string, unknown>>;
   activity: Array<{ _id?: string; action?: string; summary?: string; actorName?: string; createdAt?: string }>;
   canManage: boolean;
+  canRecordPayment?: boolean;
+  canApplyDiscount?: boolean;
   isAdmin: boolean;
   canViewSms?: boolean;
   canManageSms?: boolean;
@@ -230,6 +234,9 @@ export default function UmrahGroupsPage() {
 
   const [editOpen, setEditOpen] = useState(false);
   const [editForm, setEditForm] = useState<Record<string, string>>({});
+  const [payCtx, setPayCtx] = useState<{ invoice: PayInvoiceLike; passengerId?: string } | null>(null);
+  const [agents, setAgents] = useState<Array<{ _id: string; name: string; agentCode?: string }>>([]);
+  const [payLoadingId, setPayLoadingId] = useState("");
 
   const [sharedCostOpen, setSharedCostOpen] = useState(false);
   const [sharedCostBusy, setSharedCostBusy] = useState(false);
@@ -264,6 +271,44 @@ export default function UmrahGroupsPage() {
     const t = setTimeout(() => void load(), 0);
     return () => clearTimeout(t);
   }, [load]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const gid = params.get("groupId");
+    if (!gid) return;
+    const t = setTimeout(() => {
+      void openDetail(gid, "Members");
+    }, 0);
+    return () => clearTimeout(t);
+  }, []);
+
+  async function openMemberPay(member: MemberRow) {
+    const invoiceId = member.invoiceId?._id;
+    if (!invoiceId || payLoadingId) return;
+    setPayLoadingId(member._id);
+    try {
+      const [invRes, agRes] = await Promise.all([
+        fetch(`/api/travel/invoices/${invoiceId}`, { cache: "no-store" }),
+        agents.length ? Promise.resolve(null) : fetch("/api/travel/agents", { cache: "no-store" }),
+      ]);
+      const invJson = await invRes.json().catch(() => ({}));
+      if (!invRes.ok || !invJson.data) {
+        throw new Error(invJson.message || invJson.error || "Could not load linked invoice.");
+      }
+      if (agRes && agRes.ok) {
+        const agJson = await agRes.json().catch(() => ({}));
+        if (Array.isArray(agJson.data)) setAgents(agJson.data);
+      }
+      setPayCtx({
+        invoice: invJson.data as PayInvoiceLike,
+        passengerId: member.passengerId?._id,
+      });
+    } catch (err) {
+      setBanner({ tone: "error", message: err instanceof Error ? err.message : "Could not open payment modal." });
+    } finally {
+      setPayLoadingId("");
+    }
+  }
 
   const monthOptions = useMemo(() => [...new Set(groups.map((g) => g.travelMonth))].sort().reverse(), [groups]);
 
@@ -1042,7 +1087,7 @@ export default function UmrahGroupsPage() {
 
                 <div className="overflow-auto rounded-xl border border-[#E2E8F0]">
                   <table className="gp-table w-full min-w-[1180px]">
-                    <thead><tr><th>Member</th><th>Passport</th><th>Agent</th><th>Sub Package</th><th className="text-right">Package Amount</th><th className="text-right">Discount</th><th className="text-right">Net Payable</th><th className="text-right">Paid</th><th className="text-right">Due</th><th>Status</th><th>Actions</th></tr></thead>
+                    <thead><tr><th>Member</th><th>Passport</th><th>Agent</th><th>Sub Package</th><th className="text-right">Package Amount</th><th className="text-right">Discount</th><th className="text-right">Net Payable</th><th className="text-right">Paid</th><th className="text-right">Due</th><th>Status</th><th className="sticky right-0 z-10 bg-[#F8FAFC]">Actions</th></tr></thead>
                     <tbody>
                       {visibleMembers.length === 0 ? (
                         <tr><td colSpan={11} className="px-3 py-6 text-center text-xs text-[#64748B]">No members match the current search.</td></tr>
@@ -1077,11 +1122,32 @@ export default function UmrahGroupsPage() {
                             <td>
                               <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[0.62rem] font-extrabold uppercase ${due <= 0.004 && net > 0 ? "border-emerald-200 bg-emerald-50 text-emerald-700" : paid > 0 ? "border-amber-200 bg-amber-50 text-amber-800" : "border-rose-200 bg-rose-50 text-rose-700"}`}>{status}</span>
                             </td>
-                            <td>
+                            <td className="sticky right-0 z-10 bg-white">
                               <div className="flex items-center gap-1">
                                 {m.invoiceId?._id ? (
-                                  <Link href={`/travel/invoices/${m.invoiceId._id}`} className="gp-btn gp-btn-ghost" title="Open invoice"><FileText className="h-3.5 w-3.5" /></Link>
-                                ) : null}
+                                  <>
+                                    <Link
+                                      href={`/travel/invoices/${m.invoiceId._id}?returnTo=umrah&groupId=${detail.group._id}`}
+                                      onClick={() => setDetailOpen(false)}
+                                      className="gp-btn gp-btn-ghost"
+                                      title="Open invoice"
+                                    >
+                                      <FileText className="h-3.5 w-3.5" />
+                                    </Link>
+                                    {detail.canRecordPayment !== false && due > 0.004 ? (
+                                      <button
+                                        type="button"
+                                        className="gp-btn gp-btn-primary px-2 py-1 text-[11px]"
+                                        disabled={payLoadingId === m._id}
+                                        onClick={() => void openMemberPay(m)}
+                                      >
+                                        <CreditCard className="h-3.5 w-3.5" /> {payLoadingId === m._id ? "..." : "Pay"}
+                                      </button>
+                                    ) : null}
+                                  </>
+                                ) : (
+                                  <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">No invoice</span>
+                                )}
                                 {detail.canManage ? (
                                   <button type="button" className="gp-btn gp-btn-ghost" title="Remove from group" onClick={() => void removeMember(m._id)}><X className="h-3.5 w-3.5" /></button>
                                 ) : null}
@@ -1120,7 +1186,13 @@ export default function UmrahGroupsPage() {
                             <td className="text-xs font-bold">{m.passengerId?.fullName || "—"}</td>
                             <td className="text-xs">
                               {m.invoiceId?._id ? (
-                                <Link href={`/travel/invoices/${m.invoiceId._id}`} className="font-mono font-bold text-[#0284C7] hover:underline">{m.invoiceId.invoiceNo}</Link>
+                                <Link
+                                  href={`/travel/invoices/${m.invoiceId._id}?returnTo=umrah&groupId=${detail.group._id}`}
+                                  onClick={() => setDetailOpen(false)}
+                                  className="font-mono font-bold text-[#0284C7] hover:underline"
+                                >
+                                  {m.invoiceId.invoiceNo}
+                                </Link>
                               ) : "—"}
                             </td>
                             <td className="text-xs">{m.invoiceId?.dueDate ? fmtDate(m.invoiceId.dueDate) : "—"}</td>
@@ -1354,6 +1426,24 @@ export default function UmrahGroupsPage() {
           </div>
         </form>
       </Modal>
+
+      <RecordPaymentModal
+        open={Boolean(payCtx)}
+        invoice={payCtx?.invoice || null}
+        defaultPassengerId={payCtx?.passengerId}
+        canApplyDiscount={Boolean(detail?.canApplyDiscount)}
+        agents={agents}
+        onClose={() => setPayCtx(null)}
+        onCommitted={(message) => {
+          setBanner({ tone: "success", message });
+          if (detail?.group._id) void Promise.all([openDetail(detail.group._id, "Members"), load()]);
+        }}
+        onPaid={(message) => {
+          setPayCtx(null);
+          setBanner({ tone: "success", message });
+          if (detail?.group._id) void Promise.all([openDetail(detail.group._id, "Members"), load()]);
+        }}
+      />
     </div>
   );
 }
