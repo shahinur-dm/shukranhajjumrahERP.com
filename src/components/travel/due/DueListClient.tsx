@@ -21,15 +21,13 @@ import {
   IdCard,
   Layers,
   Landmark,
-  Plus,
   Printer,
-  Receipt,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Ticket,
   UserRound,
   Wallet,
-  X,
 } from "lucide-react";
 import { AlertBanner, EmptyState, Field, Modal, TableSkeleton } from "@/components/ui";
 import { PaymentAccountFields } from "@/components/travel/PaymentAccountFields";
@@ -179,46 +177,44 @@ function DueRowsTable({
   canRecordPayment: boolean;
 }) {
   return (
-    <div className="overflow-auto rounded-xl border border-[#E2E8F0]">
-      <table className="gp-table w-full min-w-[1280px]">
-        <thead className="sticky top-0">
+    <div className="overflow-x-auto rounded-xl border border-[#E2E8F0] bg-white shadow-sm">
+      <table className="gp-table w-full text-xs">
+        <thead className="sticky top-0 z-10">
           <tr>
-            <th>Debtor / Passenger</th>
-            <th>Type</th>
-            <th>Service</th>
-            <th>Invoice</th>
-            <th>Group / Season</th>
-            <th className="text-right">Billed</th>
-            <th className="text-right">Received</th>
-            <th className="text-right">Outstanding</th>
-            <th>Due / Aging</th>
-            <th>Next Departure</th>
-            <th>Status</th>
-            <th className="sticky right-0 z-10 bg-[#F8FAFC]"></th>
+            <th className="!px-2.5 !py-2">Debtor / Passenger</th>
+            <th className="whitespace-nowrap !px-2 !py-2">Type</th>
+            <th className="!px-2 !py-2">Service</th>
+            <th className="!px-2 !py-2">Invoice &amp; Group</th>
+            <th className="whitespace-nowrap !px-2 !py-2 text-right">Billed</th>
+            <th className="whitespace-nowrap !px-2 !py-2 text-right">Received</th>
+            <th className="whitespace-nowrap !px-2 !py-2 text-right">Outstanding</th>
+            <th className="whitespace-nowrap !px-2 !py-2">Due / Aging</th>
+            <th className="whitespace-nowrap !px-2 !py-2">Departure</th>
+            <th className="whitespace-nowrap !px-2.5 !py-2 text-right">Status &amp; Actions</th>
           </tr>
         </thead>
         <tbody>
           {data.length === 0 ? (
-            <tr><td colSpan={12} className="px-3 py-6 text-center text-xs text-[#64748B]">No dues match the current filters.</td></tr>
+            <tr><td colSpan={10} className="px-3 py-6 text-center text-xs text-[#64748B]">No dues match the current filters.</td></tr>
           ) : (
             data.map((r) => (
               <tr key={r.invoiceId} className={rowIsUrgent(r) ? "bg-[#FEF2F2] hover:bg-[#FEE2E2]" : "hover:bg-[#F8FAFC]"}>
-                <td>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button type="button" onClick={() => onDetail(r)} className="text-left font-bold text-[#0F172A] hover:text-[#0284C7]">
+                <td className="max-w-[195px] !px-2.5 !py-2">
+                  <div className="flex items-center gap-1.5">
+                    <button type="button" onClick={() => onDetail(r)} className="truncate text-left font-bold text-[#0F172A] hover:text-[#0284C7]" title={r.debtorName}>
                       {r.debtorName}
                     </button>
                     {r.debtorType === "agent" && r.agentId ? (
-                      <Link href={`/travel/agents/${r.agentId}`} className="text-[10px] font-bold text-[#6D28D9] hover:underline" title="Open agent ledger">
+                      <Link href={`/travel/agents/${r.agentId}`} className="shrink-0 text-[10px] font-bold text-[#6D28D9] hover:underline" title="Open agent ledger">
                         Ledger
                       </Link>
                     ) : (
-                      <Link href={`/travel/passengers/${r.passengerId}`} className="text-[10px] font-bold text-[#0284C7] hover:underline" title="Open passenger ledger">
+                      <Link href={`/travel/passengers/${r.passengerId}`} className="shrink-0 text-[10px] font-bold text-[#0284C7] hover:underline" title="Open passenger ledger">
                         Ledger
                       </Link>
                     )}
                   </div>
-                  <div className="text-[11px] text-[#64748B]">
+                  <div className="truncate text-[10px] text-[#64748B]">
                     {r.debtorType === "agent" ? (
                       <>
                         Agent {r.agentCode} ·{" "}
@@ -229,34 +225,34 @@ function DueRowsTable({
                     ) : (
                       `${r.passengerName}${r.paxCode ? ` · ${r.paxCode}` : ""}`
                     )}
-                    {r.agentName && r.debtorType !== "agent" ? ` · Agent: ${r.agentName}` : ""}
+                    {r.agentName && r.debtorType !== "agent" ? ` · ${r.agentName}` : ""}
                   </div>
                 </td>
-                <td>
+                <td className="whitespace-nowrap !px-2 !py-2">
                   <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[0.65rem] font-extrabold uppercase ${r.debtorType === "agent" ? "border-[#DDD6FE] bg-[#F5F3FF] text-[#6D28D9]" : "border-[#BAE6FD] bg-[#F0F9FF] text-[#0369A1]"}`}>
                     {r.debtorType === "agent" ? "Agent" : "Direct"}
                   </span>
                 </td>
-                <td>
-                  <span className="text-xs font-bold text-[#0F172A]">{r.categoryLabel}</span>
-                  <div className="text-[10px] text-[#64748B]">{r.purposeName}</div>
+                <td className="max-w-[120px] !px-2 !py-2">
+                  <span className="block truncate text-xs font-bold text-[#0F172A]">{r.categoryLabel}</span>
+                  <div className="truncate text-[10px] text-[#64748B]">{r.purposeName}</div>
                 </td>
-                <td>
+                <td className="max-w-[165px] !px-2 !py-2">
                   <Link href={`/travel/invoices/${r.invoiceId}`} className="font-mono text-xs font-bold text-[#0284C7] hover:underline" title="Open invoice">
                     {r.invoiceNo}
                   </Link>
+                  <div className="truncate text-[10px] text-[#64748B]" title={r.groupName}>{r.groupName || "—"}</div>
                 </td>
-                <td className="max-w-[160px] truncate text-xs text-[#475569]" title={r.groupName}>{r.groupName || "—"}</td>
-                <td className="gp-money text-right text-xs">{money(r.totalAmount)}</td>
-                <td className="gp-money text-right text-xs text-emerald-700">{money(r.paidAmount)}</td>
-                <td className="gp-money text-right text-xs font-extrabold text-rose-700">{money(r.outstandingAmount)}</td>
-                <td className="text-xs">
+                <td className="gp-money whitespace-nowrap !px-2 !py-2 text-right text-xs">{money(r.totalAmount)}</td>
+                <td className="gp-money whitespace-nowrap !px-2 !py-2 text-right text-xs text-emerald-700">{money(r.paidAmount)}</td>
+                <td className="gp-money whitespace-nowrap !px-2 !py-2 text-right text-xs font-extrabold text-rose-700">{money(r.outstandingAmount)}</td>
+                <td className="whitespace-nowrap !px-2 !py-2 text-xs">
                   <div>{r.dueDate ? fmtDate(r.dueDate) : "—"}</div>
                   <div className={`text-[10px] font-bold ${r.overdue ? "text-rose-700" : "text-[#64748B]"}`}>
                     {r.daysOverdue !== null && r.daysOverdue > 0 ? `${r.daysOverdue}d overdue` : r.agingLabel}
                   </div>
                 </td>
-                <td className="text-xs">
+                <td className="whitespace-nowrap !px-2 !py-2 text-xs">
                   {r.nextDepartureAt ? (
                     <>
                       <div>{fmtDate(r.nextDepartureAt)}</div>
@@ -268,22 +264,20 @@ function DueRowsTable({
                     <span className="text-[#94A3B8]">—</span>
                   )}
                 </td>
-                <td>
-                  <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[0.65rem] font-extrabold uppercase ${r.paymentStatus === "partial" ? "border-amber-200 bg-amber-50 text-amber-800" : "border-rose-200 bg-rose-50 text-rose-700"}`}>
-                    {r.paymentStatus}
-                  </span>
-                </td>
-                <td className="sticky right-0 z-10 bg-white">
-                  <div className="flex items-center gap-1">
-                    <Link href={r.debtorType === "agent" && r.agentId ? `/travel/agents/${r.agentId}` : `/travel/passengers/${r.passengerId}`} className="gp-btn gp-btn-ghost" title="Open ledger">
+                <td className="whitespace-nowrap !px-2.5 !py-2 text-right">
+                  <div className="flex items-center justify-end gap-1">
+                    <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[0.65rem] font-extrabold uppercase ${r.paymentStatus === "partial" ? "border-amber-200 bg-amber-50 text-amber-800" : "border-rose-200 bg-rose-50 text-rose-700"}`}>
+                      {r.paymentStatus}
+                    </span>
+                    <Link href={r.debtorType === "agent" && r.agentId ? `/travel/agents/${r.agentId}` : `/travel/passengers/${r.passengerId}`} className="gp-btn gp-btn-ghost px-1.5 py-1" title="Open ledger">
                       <ExternalLink className="h-3.5 w-3.5" />
                     </Link>
-                    <button type="button" className="gp-btn gp-btn-ghost" title="View due details" onClick={() => onDetail(r)}>
+                    <button type="button" className="gp-btn gp-btn-ghost px-1.5 py-1" title="View due details" onClick={() => onDetail(r)}>
                       <Eye className="h-3.5 w-3.5" />
                     </button>
                     {canRecordPayment ? (
-                      <button type="button" className="gp-btn gp-btn-ghost" title="Receive payment" onClick={() => onPayment(r)}>
-                        <Banknote className="h-3.5 w-3.5" />
+                      <button type="button" className="gp-btn gp-btn-primary px-2 py-1 text-[11px]" title="Receive payment" onClick={() => onPayment(r)}>
+                        <Banknote className="h-3.5 w-3.5" /> Pay
                       </button>
                     ) : null}
                   </div>
@@ -327,6 +321,7 @@ export default function DueListClient() {
   });
   const [appliedQ, setAppliedQ] = useState("");
   const [groupBy, setGroupBy] = useState<"individual" | "agent" | "service">("individual");
+  const [showMoreFilters, setShowMoreFilters] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
   const [detailRow, setDetailRow] = useState<DueRow | null>(null);
@@ -367,6 +362,7 @@ export default function DueListClient() {
       put("maxDue", filters.maxDue);
       put("sort", filters.sort);
       put("page", String(filters.page));
+      put("limit", "8");
       put("groupBy", groupBy);
       for (const [k, v] of Object.entries(extra)) qs.set(k, v);
       return qs.toString();
@@ -560,10 +556,9 @@ export default function DueListClient() {
     printHtml(html);
   }
 
-  const totalDebtors = kpis?.totalDebtors || 0;
-  const cards = useMemo(() => {
+  const categoryPills = useMemo(() => {
     if (!kpis) return [];
-    const catCards = kpis.byCategory.map((c) => {
+    return kpis.byCategory.map((c) => {
       const meta = DUE_CATEGORIES.find((d) => d.key === c.key) || DUE_CATEGORIES[DUE_CATEGORIES.length - 1];
       return {
         key: c.key as DueCategoryKey,
@@ -576,168 +571,226 @@ export default function DueListClient() {
         soft: meta.soft,
         border: meta.border,
         active: filters.category === c.key,
-        onClick: () => setFilter({ category: filters.category === c.key ? "" : c.key }),
       };
     });
-    return [
-      ...catCards,
-      {
-        key: "total",
-        label: "Total Due",
-        value: kpis.totalOutstanding,
-        debtors: totalDebtors,
-        percent: 100,
-        icon: Wallet,
-        color: "#0B1120",
-        soft: "#F1F5F9",
-        border: "#CBD5E1",
-        active: filters.category === "" && !activeFilterCount,
-        onClick: () => setFilter({ category: "" }),
-      },
-    ];
-  }, [kpis, totalDebtors, filters.category, activeFilterCount]);
+  }, [kpis, filters.category]);
 
   return (
     <div className="gp-desk">
-      <div className="no-print space-y-3">
+      <div className="no-print space-y-2.5">
         <section
-          className="relative overflow-hidden rounded-2xl border border-[#1E293B] px-4 py-4 text-white shadow-[0_16px_40px_rgba(11,17,32,0.28)] sm:px-5"
+          className="relative overflow-hidden rounded-2xl border border-[#1E293B] px-4 py-3 text-white shadow-[0_14px_34px_rgba(11,17,32,0.24)] sm:px-5"
           style={{ background: "linear-gradient(125deg, #0B1120 0%, #0F172A 48%, #0B2B45 100%)" }}
         >
-          <div className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full opacity-40 blur-3xl" style={{ background: "radial-gradient(circle, #0EA5E9 0%, transparent 70%)" }} />
-          <div className="relative flex flex-wrap items-start justify-between gap-3">
+          <div className="pointer-events-none absolute -right-24 -top-24 h-56 w-56 rounded-full opacity-40 blur-3xl" style={{ background: "radial-gradient(circle, #0EA5E9 0%, transparent 70%)" }} />
+          <div className="relative flex flex-wrap items-center justify-between gap-2.5">
             <div className="min-w-0">
-              <p className="text-[0.7rem] font-bold uppercase tracking-[0.18em] text-[#38BDF8]">SHUKRAN HAJJ UMRAH · FINANCE</p>
-              <h1 className="mt-1 flex items-center gap-2 text-xl font-extrabold tracking-tight text-white sm:text-2xl">
+              <p className="text-[0.65rem] font-bold uppercase tracking-[0.18em] text-[#38BDF8]">SHUKRAN HAJJ UMRAH · FINANCE</p>
+              <h1 className="mt-0.5 flex items-center gap-2 text-lg font-extrabold tracking-tight !text-white sm:text-xl">
                 <Wallet className="h-5 w-5 text-[#38BDF8]" /> Master Due List
               </h1>
-              <p className="mt-1 max-w-2xl text-xs font-medium text-[#CBD5E1] sm:text-sm">
-                Who owes how much — service-wise receivables, agent balances and passenger collections.
+              <p className="mt-0.5 text-xs font-medium text-[#CBD5E1]">
+                Service-wise receivables, agent balances &amp; passenger collections in one compact view.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button type="button" className="gp-btn gp-btn-ghost" onClick={() => void load()}><RefreshCw className="h-4 w-4" /> Refresh</button>
-              <button type="button" className="gp-btn gp-btn-ghost" onClick={printServiceSummary}><ClipboardList className="h-4 w-4" /> Service Summary</button>
-              <button type="button" className="gp-btn gp-btn-ghost" onClick={() => void printCurrent()}><Printer className="h-4 w-4" /> Print</button>
-              <button type="button" className="gp-btn gp-btn-ghost" onClick={() => void downloadPdf()}><FileText className="h-4 w-4" /> PDF</button>
-              <a className="gp-btn gp-btn-ghost" href={`/api/travel/due-list/export?format=xlsx&report=list&${queryString({ all: "1", limit: "200" })}`}><Download className="h-4 w-4" /> Excel</a>
-              <a className="gp-btn gp-btn-ghost" href={`/api/travel/due-list/export?format=csv&report=list&${queryString({ all: "1", limit: "200" })}`}><Download className="h-4 w-4" /> CSV</a>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button type="button" className="gp-btn gp-btn-ghost h-8 px-2.5 text-xs" onClick={() => void load()}><RefreshCw className="h-3.5 w-3.5" /> Refresh</button>
+              <button type="button" className="gp-btn gp-btn-ghost h-8 px-2.5 text-xs" onClick={printServiceSummary}><ClipboardList className="h-3.5 w-3.5" /> Service Summary</button>
+              <button type="button" className="gp-btn gp-btn-ghost h-8 px-2.5 text-xs" onClick={() => void printCurrent()}><Printer className="h-3.5 w-3.5" /> Print</button>
+              <button type="button" className="gp-btn gp-btn-ghost h-8 px-2.5 text-xs" onClick={() => void downloadPdf()}><FileText className="h-3.5 w-3.5" /> PDF</button>
+              <a className="gp-btn gp-btn-ghost h-8 px-2.5 text-xs" href={`/api/travel/due-list/export?format=xlsx&report=list&${queryString({ all: "1", limit: "200" })}`}><Download className="h-3.5 w-3.5" /> Excel</a>
+              <a className="gp-btn gp-btn-ghost h-8 px-2.5 text-xs" href={`/api/travel/due-list/export?format=csv&report=list&${queryString({ all: "1", limit: "200" })}`}><Download className="h-3.5 w-3.5" /> CSV</a>
             </div>
           </div>
         </section>
 
         {banner ? <AlertBanner tone={banner.tone} message={banner.message} onClose={() => setBanner(null)} /> : null}
 
-        {kpis && kpis.upcoming7Count > 0 ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3">
-            <div className="flex items-start gap-2 text-xs text-rose-800">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-              <div>
-                <p className="font-extrabold">Upcoming Departures with Outstanding Payments</p>
-                <p className="mt-0.5">
-                  {kpis.upcoming7Count} passenger(s) departing within 7 days · {money(kpis.upcoming7Amount)} outstanding
-                </p>
+        {/* 4 Unified Colorful KPI Cards (replacing 14 stacked cards without losing any metric) */}
+        {kpis ? (
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            <button
+              type="button"
+              onClick={() => setFilter({ category: "", debtorType: "", overdueOnly: false, upcoming: "" })}
+              className="relative overflow-hidden rounded-xl border border-[#BAE6FD] bg-white px-3.5 py-2.5 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+            >
+              <div className="pointer-events-none absolute inset-y-0 left-0 w-1 bg-[#0EA5E9]" />
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#0369A1]">Total Invoice Due</p>
+                  <p className="gp-money mt-0.5 truncate text-lg font-extrabold text-[#0F172A]">{money(kpis.totalOutstanding)}</p>
+                  <p className="truncate text-[11px] font-medium text-[#64748B]">
+                    {kpis.totalInvoices} invoice(s) · {kpis.totalDebtors} debtor(s)
+                  </p>
+                </div>
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#BAE6FD] bg-[#F0F9FF]">
+                  <Wallet className="h-4 w-4 text-[#0284C7]" />
+                </span>
+              </div>
+            </button>
+
+            <div className="relative overflow-hidden rounded-xl border border-[#DDD6FE] bg-white px-3.5 py-2.5 shadow-sm">
+              <div className="pointer-events-none absolute inset-y-0 left-0 w-1 bg-[#7C3AED]" />
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#6D28D9]">Agent vs Direct Split</p>
+                  <p className="gp-money mt-0.5 truncate text-lg font-extrabold text-[#0F172A]">
+                    {money(kpis.agentOutstanding)} <span className="text-xs font-semibold text-[#64748B]">Agent</span>
+                  </p>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setFilter({ debtorType: filters.debtorType === "agent" ? "" : "agent" })}
+                      className={`rounded-full px-1.5 py-0.5 ${filters.debtorType === "agent" ? "bg-[#6D28D9] text-white" : "bg-[#F5F3FF] text-[#6D28D9] hover:bg-[#EDE9FE]"}`}
+                    >
+                      Agents ({kpis.agentCount})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFilter({ debtorType: filters.debtorType === "direct" ? "" : "direct" })}
+                      className={`rounded-full px-1.5 py-0.5 ${filters.debtorType === "direct" ? "bg-[#0F766E] text-white" : "bg-[#F0FDFA] text-[#0F766E] hover:bg-[#CCFBF1]"}`}
+                    >
+                      Direct: {money(kpis.directOutstanding)} ({kpis.directCount})
+                    </button>
+                  </div>
+                </div>
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#DDD6FE] bg-[#F5F3FF]">
+                  <Building2 className="h-4 w-4 text-[#6D28D9]" />
+                </span>
               </div>
             </div>
-            <button type="button" className="gp-btn gp-btn-primary" onClick={() => setFilter({ upcoming: "7", category: "" })}>
-              <CalendarClock className="h-4 w-4" /> View Urgent Departures
-            </button>
-          </div>
-        ) : null}
 
-        {/* 8 KPI cards */}
-        <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-          {cards.map((c) => {
-            const Icon = c.icon;
-            return (
-              <button
-                key={c.key}
-                type="button"
-                onClick={c.onClick}
-                aria-pressed={c.active}
-                className="relative overflow-hidden rounded-xl border bg-white p-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0EA5E9]/50"
-                style={{ borderColor: c.active ? c.color : c.border, boxShadow: c.active ? `0 0 0 2px ${c.color}33` : undefined }}
-              >
-                <div className="pointer-events-none absolute inset-y-0 left-0 w-1" style={{ backgroundColor: c.color }} />
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-[0.64rem] font-extrabold uppercase tracking-wider" style={{ color: c.color }}>{c.label}</p>
-                    <p className="gp-money mt-0.5 truncate text-base font-extrabold text-[#0F172A]">{money(c.value)}</p>
-                    <p className="mt-0.5 truncate text-[11px] text-[#64748B]">{c.debtors} debtor(s) · {c.percent}%</p>
+            <div className="relative overflow-hidden rounded-xl border border-[#FECDD3] bg-white px-3.5 py-2.5 shadow-sm">
+              <div className="pointer-events-none absolute inset-y-0 left-0 w-1 bg-[#E11D48]" />
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#BE123C]">Overdue &amp; Urgent (≤7d)</p>
+                  <p className="gp-money mt-0.5 truncate text-lg font-extrabold text-[#E11D48]">{money(kpis.overdueAmount)}</p>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setFilter({ overdueOnly: !filters.overdueOnly })}
+                      className={`rounded-full px-1.5 py-0.5 ${filters.overdueOnly ? "bg-[#BE123C] text-white" : "bg-[#FFF1F2] text-[#BE123C] hover:bg-[#FFE4E6]"}`}
+                    >
+                      Overdue ({kpis.overdueCount})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFilter({ upcoming: filters.upcoming === "7" ? "" : "7" })}
+                      className={`rounded-full px-1.5 py-0.5 ${filters.upcoming === "7" ? "bg-[#B45309] text-white" : "bg-[#FFFBEB] text-[#B45309] hover:bg-[#FEF3C7]"}`}
+                    >
+                      ≤7d: {money(kpis.upcoming7Amount)} ({kpis.upcoming7Count})
+                    </button>
                   </div>
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border" style={{ backgroundColor: c.soft, borderColor: c.border }}>
-                    <Icon className="h-4 w-4" style={{ color: c.color }} />
-                  </span>
                 </div>
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#FECDD3] bg-[#FFF1F2]">
+                  <CalendarClock className="h-4 w-4 text-[#E11D48]" />
+                </span>
+              </div>
+            </div>
+
+            <div className="relative overflow-hidden rounded-xl border border-[#A7F3D0] bg-white px-3.5 py-2.5 shadow-sm">
+              <div className="pointer-events-none absolute inset-y-0 left-0 w-1 bg-[#059669]" />
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#047857]">Filtered &amp; Combined</p>
+                  <p className="gp-money mt-0.5 truncate text-lg font-extrabold text-[#0F172A]">{money(filteredSummary.outstanding)}</p>
+                  <p className="truncate text-[10px] font-semibold text-[#475569]">
+                    {filteredSummary.rowCount} open · {reconciliation?.standaloneTicketDueAmount ? (
+                      <Link href="/travel/air-tickets?unsettledDueOnly=1" className="text-[#0369A1] underline">
+                        + {money(reconciliation.standaloneTicketDueAmount)} Air Tickets
+                      </Link>
+                    ) : `${filteredSummary.debtorCount} debtor(s)`}
+                  </p>
+                </div>
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#A7F3D0] bg-[#ECFDF5]">
+                  <Banknote className="h-4 w-4 text-[#059669]" />
+                </span>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {/* Interactive Service Breakdown Pill Strip + Alerts */}
+        {categoryPills.length > 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 shadow-sm">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setFilter({ category: "" })}
+                className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
+                  filters.category === ""
+                    ? "border-[#0B1120] bg-[#0B1120] text-white"
+                    : "border-[#CBD5E1] bg-[#F8FAFC] text-[#334155] hover:bg-white"
+                }`}
+              >
+                All Services · {money(kpis?.totalOutstanding || 0)}
               </button>
-            );
-          })}
-        </div>
-
-        {/* Supplementary summary */}
-        {kpis ? (
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-            <button type="button" onClick={() => setFilter({ debtorType: filters.debtorType === "agent" ? "" : "agent" })} className={`rounded-xl border bg-white px-3 py-2 text-left shadow-sm transition hover:border-[#6D28D9] ${filters.debtorType === "agent" ? "border-[#6D28D9]" : "border-[#E2E8F0]"}`}>
-              <p className="text-[10px] font-extrabold uppercase tracking-wide text-[#6D28D9]">Agent Outstanding</p>
-              <p className="mt-0.5 text-sm font-extrabold text-[#0F172A]">{money(kpis.agentOutstanding)}</p>
-              <p className="text-[10px] text-[#64748B]">{kpis.agentCount} agent(s) with due</p>
-            </button>
-            <button type="button" onClick={() => setFilter({ debtorType: filters.debtorType === "direct" ? "" : "direct" })} className={`rounded-xl border bg-white px-3 py-2 text-left shadow-sm transition hover:border-[#0F766E] ${filters.debtorType === "direct" ? "border-[#0F766E]" : "border-[#E2E8F0]"}`}>
-              <p className="text-[10px] font-extrabold uppercase tracking-wide text-[#0F766E]">Direct Passenger Due</p>
-              <p className="mt-0.5 text-sm font-extrabold text-[#0F172A]">{money(kpis.directOutstanding)}</p>
-              <p className="text-[10px] text-[#64748B]">{kpis.directCount} passenger(s) with due</p>
-            </button>
-            <button type="button" onClick={() => setFilter({ overdueOnly: !filters.overdueOnly })} className={`rounded-xl border bg-white px-3 py-2 text-left shadow-sm transition hover:border-[#BE123C] ${filters.overdueOnly ? "border-[#BE123C]" : "border-[#E2E8F0]"}`}>
-              <p className="text-[10px] font-extrabold uppercase tracking-wide text-[#BE123C]">Overdue Amount</p>
-              <p className="mt-0.5 text-sm font-extrabold text-rose-700">{money(kpis.overdueAmount)}</p>
-              <p className="text-[10px] text-[#64748B]">{kpis.overdueCount} debtor(s) overdue</p>
-            </button>
-            <button type="button" onClick={() => setFilter({ upcoming: filters.upcoming === "7" ? "" : "7" })} className={`rounded-xl border bg-white px-3 py-2 text-left shadow-sm transition hover:border-[#B45309] ${filters.upcoming === "7" ? "border-[#B45309]" : "border-[#E2E8F0]"}`}>
-              <p className="text-[10px] font-extrabold uppercase tracking-wide text-[#B45309]">Departing ≤ 7 Days</p>
-              <p className="mt-0.5 text-sm font-extrabold text-[#0F172A]">{money(kpis.upcoming7Amount)}</p>
-              <p className="text-[10px] text-[#64748B]">{kpis.upcoming7Count} passenger(s)</p>
-            </button>
-            <div className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 shadow-sm">
-              <p className="text-[10px] font-extrabold uppercase tracking-wide text-[#0284C7]">Open Invoices</p>
-              <p className="mt-0.5 text-sm font-extrabold text-[#0F172A]">{kpis.totalInvoices}</p>
-              <p className="text-[10px] text-[#64748B]">{kpis.totalDebtors} debtor(s)</p>
+              {categoryPills.map((c) => {
+                const Icon = c.icon;
+                return (
+                  <button
+                    key={c.key}
+                    type="button"
+                    onClick={() => setFilter({ category: c.active ? "" : c.key })}
+                    className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-bold transition"
+                    style={{
+                      borderColor: c.active ? c.color : c.border,
+                      backgroundColor: c.active ? c.color : c.soft,
+                      color: c.active ? "#FFFFFF" : "#0F172A",
+                    }}
+                    title={`${c.label}: ${c.debtors} debtor(s) · ${c.percent}%`}
+                  >
+                    <Icon className="h-3 w-3" style={{ color: c.active ? "#FFFFFF" : c.color }} />
+                    <span>{c.label}:</span>
+                    <span className="gp-money font-extrabold">{money(c.value)}</span>
+                  </button>
+                );
+              })}
             </div>
-            <div className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 shadow-sm">
-              <p className="text-[10px] font-extrabold uppercase tracking-wide text-[#64748B]">Filtered Outstanding</p>
-              <p className="mt-0.5 text-sm font-extrabold text-[#0F172A]">{money(filteredSummary.outstanding)}</p>
-              <p className="text-[10px] text-[#64748B]">{filteredSummary.rowCount} invoice(s) · {filteredSummary.debtorCount} debtor(s)</p>
+
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+              {reconciliation && (reconciliation.standaloneTicketDueAmount || 0) > 0 ? (
+                <Link
+                  href="/travel/air-tickets?unsettledDueOnly=1"
+                  className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-sky-800 hover:bg-sky-100"
+                  title="Standalone air tickets due (not yet invoiced)"
+                >
+                  <Ticket className="h-3 w-3" />
+                  Air Tickets: {money(reconciliation.standaloneTicketDueAmount)} ({reconciliation.standaloneTicketDueCount || 0})
+                </Link>
+              ) : null}
+              {reconciliation && (reconciliation.hajjUnbilledCount > 0 || reconciliation.hajjUnbilledAmount > 0) ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-amber-800">
+                  <AlertTriangle className="h-3 w-3" />
+                  {reconciliation.hajjUnbilledCount} unbilled Hajj ({money(reconciliation.hajjUnbilledAmount)})
+                </span>
+              ) : null}
             </div>
           </div>
         ) : null}
 
-        {reconciliation && (reconciliation.hajjUnbilledCount > 0 || reconciliation.hajjUnbilledAmount > 0) ? (
-          <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-800">
-            <AlertTriangle className="mr-1 inline h-3.5 w-3.5" />
-            Review: {reconciliation.hajjUnbilledCount} Hajj registration(s) worth {money(reconciliation.hajjUnbilledAmount)} have no open linked invoice and are <b>not</b> included in the dues above.
-          </div>
-        ) : null}
+        {/* Sleek Single-Row Search & View Switcher + Collapsible Filters */}
+        <div className="rounded-xl border border-[#E2E8F0] bg-white p-2.5 shadow-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[210px] flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]" />
+              <input
+                className="gp-input gp-input-icon-left h-8 text-xs"
+                value={filters.q}
+                onChange={(e) => setFilter({ q: e.target.value })}
+                placeholder="Search passenger, passport, PAX, agent, invoice, PNR..."
+                aria-label="Search dues"
+              />
+            </div>
 
-        {reconciliation && (reconciliation.standaloneTicketDueAmount || 0) > 0 ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] font-semibold text-sky-900">
-            <span>
-              <Ticket className="mr-1 inline h-3.5 w-3.5" />
-              Standalone Air Tickets Due: {reconciliation.standaloneTicketDueCount || 0} ticket(s) worth <b>{money(reconciliation.standaloneTicketDueAmount)}</b>{" "}
-              · Combined Customer Receivable (Invoices + Standalone Tickets):{" "}
-              <b>{money((reconciliation.openInvoiceOutstanding || 0) + (reconciliation.standaloneTicketDueAmount || 0))}</b>
-            </span>
-            <Link href="/travel/air-tickets?unsettledDueOnly=1" className="font-bold text-[#0369A1] underline">
-              Open Air Tickets Due
-            </Link>
-          </div>
-        ) : null}
+            <select className="gp-input h-8 w-auto min-w-[145px] text-xs" value={filters.sort} onChange={(e) => setFilter({ sort: e.target.value })} aria-label="Sort">
+              <option value="due">Sort: Highest Due</option>
+              <option value="oldest">Sort: Oldest Overdue</option>
+              <option value="departure">Sort: Upcoming Departure</option>
+              <option value="name">Sort: Debtor Name</option>
+            </select>
 
-        {/* Filters */}
-        <div className="rounded-xl border border-[#E2E8F0] bg-white p-3 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1 text-[0.68rem] font-extrabold uppercase tracking-wider text-[#64748B]">
-              <Search className="h-3.5 w-3.5 text-[#0EA5E9]" /> Search &amp; Filters
-              {activeFilterCount > 0 ? <span className="ml-1 rounded-full bg-[#0EA5E9] px-1.5 py-0.5 text-[10px] text-white">{activeFilterCount}</span> : null}
-            </span>
             <div className="flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-0.5 text-[11px] font-bold">
               {(["individual", "agent", "service"] as const).map((v) => (
                 <button
@@ -746,69 +799,76 @@ export default function DueListClient() {
                   onClick={() => setGroupBy(v)}
                   className={`rounded-md px-2.5 py-1 transition ${groupBy === v ? "bg-[#0B1120] text-white" : "text-[#475569] hover:bg-white"}`}
                 >
-                  {v === "individual" ? "Individual Debtors" : v === "agent" ? "Group by Agent" : "Group by Service"}
+                  {v === "individual" ? "Individual Debtors" : v === "agent" ? "By Agent" : "By Service"}
                 </button>
               ))}
             </div>
+
+            <button
+              type="button"
+              onClick={() => setShowMoreFilters((s) => !s)}
+              className={`gp-btn h-8 px-2.5 text-xs ${showMoreFilters ? "gp-btn-primary" : "gp-btn-ghost"}`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              Filters
+              {activeFilterCount > 0 ? (
+                <span className="rounded-full bg-[#0EA5E9] px-1.5 py-0.2 text-[10px] font-extrabold text-white">{activeFilterCount}</span>
+              ) : null}
+            </button>
+
+            {activeFilterCount > 0 ? (
+              <button type="button" className="gp-btn gp-btn-ghost h-8 px-2.5 text-xs" onClick={clearFilters}>
+                <RefreshCw className="h-3.5 w-3.5" /> Reset
+              </button>
+            ) : null}
           </div>
 
-          <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="relative lg:col-span-2">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]" />
-              <input className="gp-input gp-input-icon-left" value={filters.q} onChange={(e) => setFilter({ q: e.target.value })} placeholder="Search passenger, passport, PAX, agent, invoice, PNR..." aria-label="Search dues" />
+          {showMoreFilters ? (
+            <div className="mt-2.5 grid grid-cols-1 gap-2 border-t border-[#F1F5F9] pt-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              <select className="gp-input h-8 text-xs" value={filters.category} onChange={(e) => setFilter({ category: e.target.value })} aria-label="Service category">
+                <option value="">All Service Categories</option>
+                {options.categories.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+              </select>
+              <select className="gp-input h-8 text-xs" value={filters.debtorType} onChange={(e) => setFilter({ debtorType: e.target.value })} aria-label="Debtor type">
+                <option value="">All Debtor Types</option>
+                <option value="agent">Agent</option>
+                <option value="direct">Direct Passenger</option>
+              </select>
+              <select className="gp-input h-8 text-xs" value={filters.agentId} onChange={(e) => setFilter({ agentId: e.target.value })} aria-label="Agent">
+                <option value="">All Agents</option>
+                {options.agents.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.code})</option>)}
+              </select>
+              <select className="gp-input h-8 text-xs" value={filters.seasonId} onChange={(e) => setFilter({ seasonId: e.target.value })} aria-label="Hajj season">
+                <option value="">All Hajj Seasons</option>
+                {options.seasons.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+              </select>
+              <select className="gp-input h-8 text-xs" value={filters.groupId} onChange={(e) => setFilter({ groupId: e.target.value })} aria-label="Umrah group">
+                <option value="">All Umrah Groups</option>
+                {options.groups.map((g) => <option key={g.id} value={g.id}>{g.label}</option>)}
+              </select>
+              <select className="gp-input h-8 text-xs" value={filters.paymentStatus} onChange={(e) => setFilter({ paymentStatus: e.target.value })} aria-label="Payment status">
+                <option value="">All Payment Statuses</option>
+                <option value="unpaid">Unpaid</option>
+                <option value="partial">Partial</option>
+              </select>
+              <select className="gp-input h-8 text-xs" value={filters.aging} onChange={(e) => setFilter({ aging: e.target.value })} aria-label="Due aging">
+                <option value="">All Aging</option>
+                {options.aging.map((a) => <option key={a.key} value={a.key}>{a.label}</option>)}
+              </select>
+              <select className="gp-input h-8 text-xs" value={filters.upcoming} onChange={(e) => setFilter({ upcoming: e.target.value })} aria-label="Upcoming departure">
+                <option value="">Any Departure Date</option>
+                <option value="today">Departing Today</option>
+                <option value="3">Next 3 Days</option>
+                <option value="7">Next 7 Days</option>
+                <option value="30">Next 30 Days</option>
+              </select>
+              <input type="number" min={0} className="gp-input h-8 text-xs" value={filters.minDue} onChange={(e) => setFilter({ minDue: e.target.value })} placeholder="Min outstanding (BDT)" aria-label="Minimum outstanding" />
+              <input type="number" min={0} className="gp-input h-8 text-xs" value={filters.maxDue} onChange={(e) => setFilter({ maxDue: e.target.value })} placeholder="Max outstanding (BDT)" aria-label="Maximum outstanding" />
+              <label className="inline-flex h-8 items-center gap-2 rounded-lg border border-[#E2E8F0] px-3 text-xs font-bold text-[#475569]">
+                <input type="checkbox" checked={filters.overdueOnly} onChange={(e) => setFilter({ overdueOnly: e.target.checked })} /> Overdue only
+              </label>
             </div>
-            <select className="gp-input" value={filters.category} onChange={(e) => setFilter({ category: e.target.value })} aria-label="Service category">
-              <option value="">All Service Categories</option>
-              {options.categories.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
-            </select>
-            <select className="gp-input" value={filters.debtorType} onChange={(e) => setFilter({ debtorType: e.target.value })} aria-label="Debtor type">
-              <option value="">All Debtor Types</option>
-              <option value="agent">Agent</option>
-              <option value="direct">Direct Passenger</option>
-            </select>
-            <select className="gp-input" value={filters.agentId} onChange={(e) => setFilter({ agentId: e.target.value })} aria-label="Agent">
-              <option value="">All Agents</option>
-              {options.agents.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.code})</option>)}
-            </select>
-            <select className="gp-input" value={filters.seasonId} onChange={(e) => setFilter({ seasonId: e.target.value })} aria-label="Hajj season">
-              <option value="">All Hajj Seasons</option>
-              {options.seasons.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-            </select>
-            <select className="gp-input" value={filters.groupId} onChange={(e) => setFilter({ groupId: e.target.value })} aria-label="Umrah group">
-              <option value="">All Umrah Groups</option>
-              {options.groups.map((g) => <option key={g.id} value={g.id}>{g.label}</option>)}
-            </select>
-            <select className="gp-input" value={filters.paymentStatus} onChange={(e) => setFilter({ paymentStatus: e.target.value })} aria-label="Payment status">
-              <option value="">All Payment Statuses</option>
-              <option value="unpaid">Unpaid</option>
-              <option value="partial">Partial</option>
-            </select>
-            <select className="gp-input" value={filters.aging} onChange={(e) => setFilter({ aging: e.target.value })} aria-label="Due aging">
-              <option value="">All Aging</option>
-              {options.aging.map((a) => <option key={a.key} value={a.key}>{a.label}</option>)}
-            </select>
-            <select className="gp-input" value={filters.upcoming} onChange={(e) => setFilter({ upcoming: e.target.value })} aria-label="Upcoming departure">
-              <option value="">Any Departure Date</option>
-              <option value="today">Departing Today</option>
-              <option value="3">Next 3 Days</option>
-              <option value="7">Next 7 Days</option>
-              <option value="30">Next 30 Days</option>
-            </select>
-            <input type="number" min={0} className="gp-input" value={filters.minDue} onChange={(e) => setFilter({ minDue: e.target.value })} placeholder="Min outstanding (BDT)" aria-label="Minimum outstanding" />
-            <input type="number" min={0} className="gp-input" value={filters.maxDue} onChange={(e) => setFilter({ maxDue: e.target.value })} placeholder="Max outstanding (BDT)" aria-label="Maximum outstanding" />
-            <select className="gp-input" value={filters.sort} onChange={(e) => setFilter({ sort: e.target.value })} aria-label="Sort">
-              <option value="due">Sort: Highest Due</option>
-              <option value="oldest">Sort: Oldest Overdue</option>
-              <option value="departure">Sort: Upcoming Departure</option>
-              <option value="name">Sort: Debtor Name</option>
-            </select>
-            <label className="inline-flex items-center gap-2 rounded-lg border border-[#E2E8F0] px-3 py-2 text-xs font-bold text-[#475569]">
-              <input type="checkbox" checked={filters.overdueOnly} onChange={(e) => setFilter({ overdueOnly: e.target.checked })} /> Overdue only
-            </label>
-            <button type="button" className="gp-btn gp-btn-ghost" onClick={clearFilters} disabled={activeFilterCount === 0}>
-              <RefreshCw className="h-3.5 w-3.5" /> Clear Filters
-            </button>
-          </div>
+          ) : null}
         </div>
 
         {/* Content */}
