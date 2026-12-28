@@ -9,18 +9,24 @@ import {
   CalendarCheck2,
   CheckCircle2,
   Clock,
+  Cpu,
   CreditCard,
   Crown,
   Fingerprint,
+  Lock,
   LogIn,
   LogOut,
   MessageCircle,
+  Play,
+  Settings2,
   Sparkles,
+  Square,
   Trash2,
   UserCheck,
+  Wifi,
   Zap,
 } from "lucide-react";
-import { EmptyState, Field } from "@/components/ui";
+import { EmptyState, Field, Modal } from "@/components/ui";
 import { ClientAvatar } from "@/components/crm/ClientAvatar";
 import { HrNavRibbon } from "@/components/hr/HrNavRibbon";
 import { buildWhatsAppUrl } from "@/lib/crm-contact-links";
@@ -151,6 +157,23 @@ export default function HrAttendancePage() {
   const [unlinkedEmployees, setUnlinkedEmployees] = useState<Employee[]>([]);
   const [linkEmpId, setLinkEmpId] = useState("");
   const [canManageHr, setCanManageHr] = useState(true);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [machineOpen, setMachineOpen] = useState(false);
+  const [machineBusy, setMachineBusy] = useState(false);
+  const [machineForm, setMachineForm] = useState({
+    host: "",
+    port: "4370",
+    deviceId: "",
+    commKey: "",
+    enabled: true,
+  });
+  const [machineStatus, setMachineStatus] = useState<{
+    configured?: boolean;
+    enabled?: boolean;
+    lastStatus?: string;
+    probeMessage?: string;
+    probeOk?: boolean;
+  }>({});
   const [leaderboard, setLeaderboard] = useState<{
     periodKey: string;
     winner: LeaderboardEntry | null;
@@ -184,12 +207,33 @@ export default function HrAttendancePage() {
       if (attRes.rules) setRulesInfo(attRes.rules);
       if (attRes.employees) setEmployees(attRes.employees);
       setCanManageHr(attRes.canManageHr !== undefined ? Boolean(attRes.canManageHr) : true);
+      setIsAdmin(Boolean(attRes.isAdmin));
       setMeEmployee(punchRes.meEmployee || attRes.meEmployee || null);
       setMyTodayRow(punchRes.todayRow || null);
       setUnlinkedEmployees(punchRes.unlinkedEmployees || []);
       setMonthlyRows(monthRes.monthly || []);
       const activeBoard = tab === "monthly" ? monthRes.leaderboard : attRes.leaderboard || monthRes.leaderboard;
       if (activeBoard) setLeaderboard(activeBoard);
+      if (attRes.isAdmin) {
+        fetch("/api/travel/zkteco")
+          .then((r) => (r.ok ? r.json() : null))
+          .then((j) => {
+            if (!j?.data) return;
+            setMachineStatus({
+              configured: j.data.configured,
+              enabled: j.data.enabled,
+              lastStatus: j.data.lastStatus,
+            });
+            setMachineForm({
+              host: j.data.host || "",
+              port: String(j.data.port || 4370),
+              deviceId: j.data.deviceId || "",
+              commKey: "",
+              enabled: Boolean(j.data.enabled),
+            });
+          })
+          .catch(() => undefined);
+      }
     } catch {
       setErr("Could not load attendance data.");
     } finally {
@@ -342,6 +386,85 @@ export default function HrAttendancePage() {
     }
   }
 
+  async function saveMachineConfig(testAfter = false) {
+    setMachineBusy(true);
+    setErr("");
+    try {
+      const saveRes = await fetch("/api/travel/zkteco", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "save",
+          host: machineForm.host,
+          port: Number(machineForm.port || 4370),
+          deviceId: machineForm.deviceId,
+          commKey: machineForm.commKey,
+          enabled: machineForm.enabled,
+        }),
+      });
+      const saveJson = await saveRes.json();
+      if (!saveRes.ok) throw new Error(saveJson.error || "Could not save machine settings");
+      if (testAfter) {
+        const probeRes = await fetch("/api/travel/zkteco", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "probe",
+            host: machineForm.host,
+            port: Number(machineForm.port || 4370),
+          }),
+        });
+        const probeJson = await probeRes.json();
+        setMachineStatus({
+          configured: probeJson?.data?.configured,
+          enabled: probeJson?.data?.enabled,
+          lastStatus: probeJson?.data?.lastStatus,
+          probeMessage: probeJson?.data?.probe?.message || "",
+          probeOk: Boolean(probeJson?.data?.probe?.reachable),
+        });
+      } else {
+        setMachineStatus({
+          configured: saveJson?.data?.configured,
+          enabled: saveJson?.data?.enabled,
+          lastStatus: saveJson?.data?.lastStatus,
+        });
+        setMsg("Card Punch / ZKTeco machine settings saved.");
+        setMachineOpen(false);
+      }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not update punch machine settings.");
+    } finally {
+      setMachineBusy(false);
+    }
+  }
+
+  const dailyRoster = useMemo(() => {
+    const byEmp = new Map(rows.map((r) => [String(r.employeeId), r]));
+    const list = employees.map((emp) => ({
+      emp,
+      att: byEmp.get(String(emp._id)) || null,
+    }));
+    // Include any historical attendance rows whose employee was deactivated
+    for (const r of rows) {
+      if (!employees.some((e) => e._id === String(r.employeeId))) {
+        list.push({
+          emp: {
+            _id: String(r.employeeId),
+            name: r.employeeName || "Staff",
+            designation: r.designation,
+            department: r.department,
+            mobile: r.mobile,
+            whatsapp: r.whatsapp,
+            avatarUrl: r.avatarUrl,
+            cardNumber: r.cardNumber,
+          },
+          att: r,
+        });
+      }
+    }
+    return list;
+  }, [employees, rows]);
+
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     await saveRow({
@@ -419,6 +542,18 @@ export default function HrAttendancePage() {
                 onChange={(e) => setMonthKey(e.target.value)}
               />
             )}
+            {isAdmin ? (
+              <button
+                type="button"
+                onClick={() => setMachineOpen(true)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-500/20 px-3 text-xs font-extrabold text-cyan-100 hover:bg-cyan-500/30 cursor-pointer"
+              >
+                <Settings2 className="h-3.5 w-3.5" /> Punch Machine Setup
+                {machineStatus.configured ? (
+                  <span className="h-2 w-2 rounded-full bg-emerald-400" title="Configured" />
+                ) : null}
+              </button>
+            ) : null}
           </div>
         </div>
       </section>
@@ -555,10 +690,19 @@ export default function HrAttendancePage() {
                   title={`Tap to Punch In/Out ${emp.name}`}
                 >
                   <CreditCard className="h-3 w-3 text-indigo-500" />
-                  {emp.cardNumber || emp.name.split(" ")[0]}
-                  <span className="text-[10px] text-slate-400">· {emp.name.split(" ")[0]}</span>
+                  <span className="font-mono text-indigo-700">{emp.cardNumber || "NO-CARD"}</span>
+                  <span>· {emp.name.split(" ")[0]}</span>
                 </button>
               ))}
+              {isAdmin ? (
+                <button
+                  type="button"
+                  onClick={() => setMachineOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-full border border-cyan-300 bg-cyan-50 px-2.5 py-0.5 text-[11px] font-extrabold text-cyan-800 hover:bg-cyan-100 cursor-pointer"
+                >
+                  <Cpu className="h-3 w-3" /> Machine Setup
+                </button>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -778,21 +922,39 @@ export default function HrAttendancePage() {
             </>
           ) : null}
 
-          {/* Daily Attendance Table */}
+          {/* Daily Roster & Start/End Timing Table */}
           {loading ? (
             <EmptyState message="Loading attendance log..." />
-          ) : rows.length === 0 ? (
+          ) : dailyRoster.length === 0 ? (
             <EmptyState
-              title="No attendance logged"
-              message={canManageHr ? "Use Card Punch, Quick Roll-Call above, or Mark All Present for this date." : "Click '1-Click Check In' above to log your attendance today."}
+              title="No active employees found"
+              message={canManageHr ? "Add employees or load HR demo data above." : "No active staff roster available."}
             />
           ) : (
             <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-4 py-2.5">
+                <div>
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                    Daily Work Timing Roster ({dateKey})
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    {canManageHr
+                      ? "Click Start / End beside any employee to record shift timing live."
+                      : "Click Start when you begin work and End when finishing — other employees' buttons remain locked."}
+                  </p>
+                </div>
+                {meEmployee ? (
+                  <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-[11px] font-bold text-emerald-800">
+                    Signed in as: {meEmployee.name}
+                  </span>
+                ) : null}
+              </div>
               <div className="overflow-x-auto">
                 <table className="gp-table gp-table-compact w-full">
                   <thead>
                     <tr>
                       <th>Employee &amp; Card</th>
+                      <th>Work Timer (Start / End)</th>
                       <th>Punch In</th>
                       <th>Punch Out</th>
                       <th>Worked</th>
@@ -803,23 +965,36 @@ export default function HrAttendancePage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {rows.map((row) => {
-                      const waHref = buildWhatsAppUrl(
-                        row.whatsapp || row.mobile,
-                        `Assalamu Alaikum ${row.employeeName || ""}, checking in regarding attendance on ${dateKey}.`,
-                      );
-                      const methodKey = row.punchMethod || "manual";
+                    {dailyRoster.map(({ emp, att }) => {
+                      const isMine = Boolean(meEmployee && emp._id === meEmployee._id);
+                      const canOperateRow = canManageHr || isMine;
+                      const started = Boolean(att?.punchIn && att.status !== "absent" && att.status !== "leave");
+                      const ended = Boolean(att?.punchOut && att.status !== "absent" && att.status !== "leave");
+                      const waHref = canManageHr
+                        ? buildWhatsAppUrl(
+                            att?.whatsapp || emp.whatsapp || att?.mobile || emp.mobile,
+                            `Assalamu Alaikum ${emp.name || ""}, checking in regarding attendance on ${dateKey}.`,
+                          )
+                        : "";
+                      const methodKey = att?.punchMethod || "manual";
+                      const statusKey = att?.status || "unmarked";
+
                       return (
-                        <tr key={row._id}>
+                        <tr key={emp._id} className={isMine ? "bg-sky-50/45" : ""}>
                           <td>
                             <div className="flex items-center gap-2.5">
-                              <ClientAvatar name={row.employeeName || "Staff"} avatarUrl={row.avatarUrl} size="sm" />
+                              <ClientAvatar name={emp.name || "Staff"} avatarUrl={emp.avatarUrl} size="sm" />
                               <div>
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <Link href={`/contacts/employees/${row.employeeId}`} className="font-bold text-slate-900 hover:text-sky-600">
-                                    {row.employeeName || "—"}
+                                  <Link href={`/contacts/employees/${emp._id}`} className="font-bold text-slate-900 hover:text-sky-600">
+                                    {emp.name || "—"}
                                   </Link>
-                                  {cardEditingId === row.employeeId && canManageHr ? (
+                                  {isMine ? (
+                                    <span className="rounded-full bg-sky-600 px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+                                      YOU
+                                    </span>
+                                  ) : null}
+                                  {cardEditingId === emp._id && canManageHr ? (
                                     <span className="inline-flex items-center gap-1">
                                       <input
                                         className="h-6 w-24 rounded border border-slate-300 px-1.5 text-[10px] font-mono uppercase"
@@ -829,7 +1004,7 @@ export default function HrAttendancePage() {
                                       />
                                       <button
                                         type="button"
-                                        onClick={() => void saveCardNumber(row.employeeId)}
+                                        onClick={() => void saveCardNumber(emp._id)}
                                         className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-white cursor-pointer"
                                       >
                                         Save
@@ -847,56 +1022,128 @@ export default function HrAttendancePage() {
                                       type="button"
                                       onClick={() => {
                                         if (!canManageHr) return;
-                                        setCardEditingId(row.employeeId);
-                                        setCardDraft(row.cardNumber || "");
+                                        setCardEditingId(emp._id);
+                                        setCardDraft(att?.cardNumber || emp.cardNumber || "");
                                       }}
                                       className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-600 hover:bg-indigo-50 hover:text-indigo-700"
                                       title={canManageHr ? "Click to assign / edit Card ID" : "Employee Card ID"}
                                     >
-                                      {row.cardNumber || (canManageHr ? "+Card ID" : "Staff")}
+                                      {att?.cardNumber || emp.cardNumber || (canManageHr ? "+Card ID" : "Staff")}
                                     </button>
                                   )}
                                 </div>
                                 <p className="text-[11px] text-slate-500">
-                                  {row.designation || row.source || "office"}
-                                  {row.isLeaveSynced ? " · Auto-Leave Sync" : ""}
+                                  {emp.designation || emp.department || "office"}
+                                  {att?.isLeaveSynced ? " · Auto-Leave Sync" : ""}
                                 </p>
                               </div>
                             </div>
                           </td>
-                          <td className="font-mono text-xs font-bold">{timeValue(row.punchIn) || "—"}</td>
-                          <td className="font-mono text-xs font-bold">{timeValue(row.punchOut) || "—"}</td>
-                          <td className="text-xs font-semibold text-slate-700">{formatHm(Number(row.minutes || 0))}</td>
+
+                          {/* Start & End Work Timing Buttons beside every Employee Name */}
+                          <td>
+                            <div className="flex items-center gap-1.5 whitespace-nowrap">
+                              <button
+                                type="button"
+                                disabled={!canOperateRow || busy === "punch"}
+                                onClick={() =>
+                                  void runPunch({
+                                    mode: isMine ? "self" : "card",
+                                    employeeId: emp._id,
+                                    direction: "in",
+                                  })
+                                }
+                                title={
+                                  !canOperateRow
+                                    ? "Locked: Only this employee or HR can start timing"
+                                    : started
+                                      ? `Started at ${timeValue(att?.punchIn)}`
+                                      : "Click to Start Work Timer"
+                                }
+                                className={cn(
+                                  "inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-extrabold transition",
+                                  !canOperateRow
+                                    ? "border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed opacity-60"
+                                    : started
+                                      ? "border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                                      : "bg-emerald-600 text-white shadow-xs hover:bg-emerald-700 cursor-pointer",
+                                )}
+                              >
+                                {!canOperateRow ? <Lock className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                                {started ? `Start (${timeValue(att?.punchIn)})` : "Start"}
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={!canOperateRow || busy === "punch"}
+                                onClick={() =>
+                                  void runPunch({
+                                    mode: isMine ? "self" : "card",
+                                    employeeId: emp._id,
+                                    direction: "out",
+                                  })
+                                }
+                                title={
+                                  !canOperateRow
+                                    ? "Locked: Only this employee or HR can end timing"
+                                    : ended
+                                      ? `Ended at ${timeValue(att?.punchOut)} (click to update)`
+                                      : "Click to End Work Timer"
+                                }
+                                className={cn(
+                                  "inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-extrabold transition",
+                                  !canOperateRow
+                                    ? "border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed opacity-60"
+                                    : ended
+                                      ? "border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 cursor-pointer"
+                                      : started
+                                        ? "bg-rose-600 text-white shadow-xs hover:bg-rose-700 cursor-pointer"
+                                        : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 cursor-pointer",
+                                )}
+                              >
+                                {!canOperateRow ? <Lock className="h-3 w-3" /> : <Square className="h-3 w-3" />}
+                                {ended ? `End (${timeValue(att?.punchOut)})` : "End"}
+                              </button>
+                            </div>
+                          </td>
+
+                          <td className="font-mono text-xs font-bold">{timeValue(att?.punchIn) || "—"}</td>
+                          <td className="font-mono text-xs font-bold">{timeValue(att?.punchOut) || "—"}</td>
+                          <td className="text-xs font-semibold text-slate-700">{formatHm(Number(att?.minutes || 0))}</td>
                           <td>
                             <div className="flex flex-wrap gap-1">
-                              {Number(row.lateMinutes || 0) > 0 ? (
+                              {Number(att?.lateMinutes || 0) > 0 ? (
                                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">
-                                  <AlertTriangle className="h-2.5 w-2.5" /> +{row.lateMinutes}m late
+                                  <AlertTriangle className="h-2.5 w-2.5" /> +{att?.lateMinutes}m late
                                 </span>
                               ) : null}
-                              {Number(row.overtimeMinutes || 0) > 0 ? (
+                              {Number(att?.overtimeMinutes || 0) > 0 ? (
                                 <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-bold text-violet-700">
-                                  +{formatHm(Number(row.overtimeMinutes || 0))} OT
+                                  +{formatHm(Number(att?.overtimeMinutes || 0))} OT
                                 </span>
                               ) : null}
-                              {!row.lateMinutes && !row.overtimeMinutes ? (
-                                <span className="text-xs text-slate-400">On time</span>
+                              {!att?.lateMinutes && !att?.overtimeMinutes ? (
+                                <span className="text-xs text-slate-400">{att ? "On time" : "Pending"}</span>
                               ) : null}
                             </div>
                           </td>
                           <td>
-                            <span className={cn("inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase", METHOD_BADGE[methodKey] || METHOD_BADGE.manual)}>
-                              {methodKey === "web_click" ? "1-Click" : methodKey}
-                            </span>
+                            {att ? (
+                              <span className={cn("inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase", METHOD_BADGE[methodKey] || METHOD_BADGE.manual)}>
+                                {methodKey === "web_click" ? "1-Click" : methodKey}
+                              </span>
+                            ) : (
+                              <span className="text-xs text-slate-400">—</span>
+                            )}
                           </td>
                           <td>
                             <span
                               className={cn(
                                 "inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold capitalize",
-                                STATUS_STYLE[row.status] || "bg-slate-100 text-slate-700 border-slate-200",
+                                STATUS_STYLE[statusKey] || "bg-slate-100 text-slate-600 border-slate-200",
                               )}
                             >
-                              {row.status.replace("_", " ")}
+                              {statusKey.replace("_", " ")}
                             </span>
                           </td>
                           {canManageHr ? (
@@ -912,15 +1159,17 @@ export default function HrAttendancePage() {
                                     <MessageCircle className="h-3 w-3" /> WhatsApp
                                   </a>
                                 ) : null}
-                                <button
-                                  type="button"
-                                  disabled={busy === row._id}
-                                  onClick={() => void removeEntry(row._id)}
-                                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
-                                  title="Delete Attendance Entry"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
+                                {att ? (
+                                  <button
+                                    type="button"
+                                    disabled={busy === att._id}
+                                    onClick={() => void removeEntry(att._id)}
+                                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                    title="Delete Attendance Entry"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                ) : null}
                               </div>
                             </td>
                           ) : null}
@@ -1021,6 +1270,98 @@ export default function HrAttendancePage() {
           )}
         </div>
       )}
+      <Modal open={machineOpen} title="Card Punch & ZKTeco Machine Setup" onClose={() => setMachineOpen(false)}>
+        <div className="space-y-3 text-xs">
+          <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3 text-slate-700">
+            <p className="font-extrabold text-sky-900">1. USB RFID Card Reader (Plug &amp; Play)</p>
+            <p className="mt-0.5 text-[11px]">
+              Plug any USB 125kHz/Mifare RFID card scanner into this PC, assign Card IDs (e.g. <code>EMP-101</code>) in the table, click inside the Card Punch box, and tap the badge — attendance logs instantaneously.
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5">
+            <p className="font-extrabold text-slate-900">2. ZKTeco Biometric / Network Terminal (TCP/IP)</p>
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              <Field label="Device IP / Host">
+                <input
+                  className="gp-input"
+                  value={machineForm.host}
+                  onChange={(e) => setMachineForm({ ...machineForm, host: e.target.value })}
+                  placeholder="192.168.1.201"
+                />
+              </Field>
+              <Field label="TCP Port">
+                <input
+                  type="number"
+                  className="gp-input"
+                  value={machineForm.port}
+                  onChange={(e) => setMachineForm({ ...machineForm, port: e.target.value })}
+                  placeholder="4370"
+                />
+              </Field>
+              <Field label="Device ID / Serial">
+                <input
+                  className="gp-input"
+                  value={machineForm.deviceId}
+                  onChange={(e) => setMachineForm({ ...machineForm, deviceId: e.target.value })}
+                  placeholder="ZK-MAIN-01"
+                />
+              </Field>
+              <Field label="Comm Key (optional)">
+                <input
+                  type="password"
+                  className="gp-input"
+                  value={machineForm.commKey}
+                  onChange={(e) => setMachineForm({ ...machineForm, commKey: e.target.value })}
+                  placeholder="0"
+                />
+              </Field>
+            </div>
+            <label className="flex items-center gap-2 font-bold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={machineForm.enabled}
+                onChange={(e) => setMachineForm({ ...machineForm, enabled: e.target.checked })}
+              />
+              Enable Card / ZKTeco Device Sync
+            </label>
+            {machineStatus.probeMessage ? (
+              <p
+                className={cn(
+                  "rounded-lg border px-2.5 py-2 text-[11px] font-bold",
+                  machineStatus.probeOk
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                    : "border-amber-200 bg-amber-50 text-amber-800",
+                )}
+              >
+                <Wifi className="mr-1 inline h-3.5 w-3.5" /> {machineStatus.probeMessage}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap justify-end gap-2 pt-1">
+            <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setMachineOpen(false)}>
+              Close
+            </button>
+            <button
+              type="button"
+              disabled={machineBusy || !machineForm.host}
+              onClick={() => void saveMachineConfig(true)}
+              className="gp-btn gp-btn-ghost"
+            >
+              <Wifi className="h-3.5 w-3.5" /> Test Connection
+            </button>
+            <button
+              type="button"
+              disabled={machineBusy}
+              onClick={() => void saveMachineConfig(false)}
+              className="gp-btn gp-btn-primary"
+            >
+              {machineBusy ? "Saving..." : "Save Device Settings"}
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

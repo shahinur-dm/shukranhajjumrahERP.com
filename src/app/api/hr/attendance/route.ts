@@ -52,17 +52,17 @@ export async function GET(req: NextRequest) {
   }
 
   const filter: Record<string, unknown> = {};
-  if (!canManageHr && session.role !== "accountant") {
-    filter.employeeId = meEmployee?._id || "__none__";
-  } else if (employeeId) {
-    filter.employeeId = employeeId;
-  }
+  if (employeeId) filter.employeeId = employeeId;
   if (dateKey) filter.dateKey = dateKey;
+
+  const empSelect = canManageHr || session.role === "accountant"
+    ? "_id name nameBn mobile whatsapp designation department avatarUrl workType cardNumber userId isHrDemo"
+    : "_id name nameBn designation department avatarUrl workType cardNumber userId isHrDemo";
 
   const [data, empMeta, leaderboard] = await Promise.all([
     Attendance.find(filter).sort({ dateKey: -1, employeeName: 1 }).limit(400).lean(),
     Contact.find({ type: "employee", isActive: true })
-      .select("_id name nameBn mobile whatsapp designation department avatarUrl workType cardNumber userId isHrDemo")
+      .select(empSelect)
       .sort({ name: 1 })
       .lean(),
     getEmployeeLeaderboard(leaderboardPeriod),
@@ -74,25 +74,21 @@ export async function GET(req: NextRequest) {
       ...row,
       designation: emp?.designation || "",
       department: emp?.department || "",
-      mobile: emp?.mobile || "",
-      whatsapp: emp?.whatsapp || emp?.mobile || "",
+      mobile: canManageHr || session.role === "accountant" ? emp?.mobile || "" : "",
+      whatsapp: canManageHr || session.role === "accountant" ? emp?.whatsapp || emp?.mobile || "" : "",
       avatarUrl: emp?.avatarUrl || "",
       cardNumber: row.cardNumber || (emp as { cardNumber?: string } | undefined)?.cardNumber || "",
     };
   });
-
-  const visibleEmployees =
-    canManageHr || session.role === "accountant"
-      ? empMeta
-      : empMeta.filter((e) => !meEmployee || String(e._id) === String(meEmployee._id) || !e.userId);
 
   return NextResponse.json({
     data: enriched,
     rules,
     leaderboard,
     canManageHr,
+    isAdmin: session.role === "admin",
     meEmployee,
-    employees: visibleEmployees,
+    employees: empMeta,
   });
 }
 

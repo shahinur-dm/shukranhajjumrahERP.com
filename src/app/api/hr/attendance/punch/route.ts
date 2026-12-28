@@ -113,20 +113,31 @@ export async function POST(req: NextRequest) {
       const own = await findLinkedEmployeeForUser(session);
       if (!own || String(own._id) !== String(employee._id)) {
         return NextResponse.json(
-          { error: "forbidden", message: "You can only punch your own attendance card." },
+          { error: "forbidden", message: "You can only start/end your own attendance timing." },
           { status: 403 },
         );
       }
     }
   } else {
-    if (canManageHr && explicitEmpId) {
-      employee = await Contact.findOne({ _id: explicitEmpId, type: "employee", isActive: true }).lean();
+    if (explicitEmpId) {
+      if (!canManageHr) {
+        const own = await findLinkedEmployeeForUser(session);
+        if (!own || String(own._id) !== explicitEmpId) {
+          return NextResponse.json(
+            { error: "forbidden", message: "You can only start/end your own attendance timing." },
+            { status: 403 },
+          );
+        }
+        employee = own;
+      } else {
+        employee = await Contact.findOne({ _id: explicitEmpId, type: "employee", isActive: true }).lean();
+      }
     } else {
       employee = await findLinkedEmployeeForUser(session);
     }
     if (!employee) {
       return NextResponse.json(
-        { error: "no_linked_employee", message: "Please link your staff profile once before using 1-click attendance." },
+        { error: "no_linked_employee", message: "Please link your staff profile once before using Start / End attendance." },
         { status: 400 },
       );
     }
