@@ -614,7 +614,7 @@ function TicketProcessingModalInner({
                     <input
                       id="ticket-flight-date"
                       type="date"
-                      className="gp-input pl-9"
+                      className="gp-input gp-input-icon-left"
                       value={flightDate}
                       onChange={(e) => setFlightDate(e.target.value)}
                     />
@@ -640,7 +640,7 @@ function TicketProcessingModalInner({
                     <input
                       id="ticket-delivered-at"
                       type="date"
-                      className="gp-input pl-9"
+                      className="gp-input gp-input-icon-left"
                       value={ticketDeliveredAt}
                       onChange={(e) => setTicketDeliveredAt(e.target.value)}
                     />
