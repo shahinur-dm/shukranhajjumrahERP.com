@@ -5,7 +5,7 @@ import {
   type DocumentMime,
 } from "@/lib/travel/document-files";
 
-export const AGENT_DOC_TYPES = ["PHOTO", "ID_CARD", "PASSPORT"] as const;
+export const AGENT_DOC_TYPES = ["PHOTO", "ID_CARD", "PASSPORT", "PREVIOUS_LEDGER"] as const;
 export type AgentDocumentType = (typeof AGENT_DOC_TYPES)[number];
 
 export const AGENT_DOC_SIDES = ["FRONT", "BACK", "COMBINED"] as const;

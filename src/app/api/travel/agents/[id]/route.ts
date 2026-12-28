@@ -49,7 +49,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       .sort({ entryDate: 1, createdAt: 1 })
       .lean(),
     AgentDocument.find({ agentId: id })
-      .select("_id documentType documentSide originalFileName mimeType fileSize uploadedByName createdAt updatedAt")
+      .select("_id documentType documentSide originalFileName mimeType fileSize amount balanceDirection referenceNo documentDate notes uploadedByName createdAt updatedAt")
       .sort({ documentType: 1, createdAt: 1 })
       .lean(),
     TravelReceipt.find({ agentId: id })
@@ -105,7 +105,10 @@ export async function GET(req: NextRequest, ctx: Ctx) {
         totalBilling,
         totalCollected,
         invoiceReceivable,
+        airTicketTotal: snap?.airTicketTotal || 0,
+        airTicketPaid: snap?.airTicketPaid || 0,
         airTicketDue: snap?.airTicketDue || 0,
+        previousDocsCount: documents.filter((d) => (d as { documentType?: string }).documentType === "PREVIOUS_LEDGER").length,
         outstandingBalance: snap?.outstandingBalance ?? 0,
         advanceBalance: snap?.advanceBalance ?? 0,
         unallocatedAdvance,

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { recordTravelAudit } from "@/lib/travel/defaults";
 import { validateAgentDocumentInput } from "@/lib/travel/agent-documents";
+import { applyAgentOpeningBalanceDelta } from "@/lib/travel/agent-opening-balance";
+import { roundMoney } from "@/lib/travel/money";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { AgentDocument, TravelAgent } from "@/models/travel";
 
@@ -52,7 +54,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   }
 
   const list = await AgentDocument.find({ agentId: id })
-    .select("_id documentType documentSide originalFileName mimeType fileSize uploadedByName createdAt updatedAt")
+    .select("_id documentType documentSide originalFileName mimeType fileSize amount balanceDirection referenceNo documentDate notes uploadedByName createdAt updatedAt")
     .sort({ documentType: 1, createdAt: 1 })
     .lean();
 
@@ -134,8 +136,21 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       if (!saved) {
         return NextResponse.json({ error: "document_not_found" }, { status: 404 });
       }
+    } else if (validated.documentType === "PREVIOUS_LEDGER") {
+      saved = await AgentDocument.create({
+        agentId: id,
+        documentType: validated.documentType,
+        documentSide: validated.documentSide,
+        originalFileName: validated.originalFileName,
+        privateStorageKey: `agent-docs/${id}/previous-ledger-${Date.now()}`,
+        mimeType: validated.mimeType,
+        fileSize: validated.fileSize,
+        dataUrl: validated.dataUrl,
+        uploadedBy: session.id,
+        uploadedByName: session.name,
+      });
     } else {
-      // Replace existing same-slot document (e.g., PHOTO or ID_CARD FRONT) cleanly without duplicate clutter
+      // Replace existing same-slot KYC document (e.g., PHOTO or ID_CARD FRONT) cleanly without duplicate clutter
       saved = await AgentDocument.findOneAndUpdate(
         {
           agentId: id,
@@ -206,6 +221,7 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
   const { id } = await ctx.params;
 
   const docId = req.nextUrl.searchParams.get("docId");
+  const recalculate = req.nextUrl.searchParams.get("recalculate") === "1";
   if (!docId) {
     return NextResponse.json({ error: "docId_required" }, { status: 400 });
   }
@@ -214,9 +230,32 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
     _id: unknown;
     documentType: string;
     documentSide: string;
+    amount?: number | null;
+    balanceDirection?: string | null;
+    originalFileName?: string;
   } | null;
   if (!deleted) {
     return NextResponse.json({ error: "document_not_found" }, { status: 404 });
+  }
+
+  if (recalculate && deleted.documentType === "PREVIOUS_LEDGER" && Number(deleted.amount || 0) > 0) {
+    const agentRow = (await TravelAgent.findOne({ _id: id, isDeleted: false })
+      .select("openingBalance")
+      .lean()) as { openingBalance?: number } | null;
+    if (agentRow) {
+      const docSigned =
+        deleted.balanceDirection === "advance_held"
+          ? -roundMoney(Number(deleted.amount || 0))
+          : roundMoney(Number(deleted.amount || 0));
+      const nextSigned = roundMoney(roundMoney(agentRow.openingBalance || 0) - docSigned);
+      await applyAgentOpeningBalanceDelta({
+        agentId: id,
+        targetSignedBalance: nextSigned,
+        actorId: session.id,
+        actorName: session.name,
+        reasonMemo: `Reversed opening balance contribution from removed previous document ${deleted.originalFileName || docId}`,
+      });
+    }
   }
 
   await recordTravelAudit({

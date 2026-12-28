@@ -978,7 +978,7 @@ const AgentDocumentSchema = new Schema(
     agentId: { type: Schema.Types.ObjectId, ref: "TravelAgent", required: true, index: true },
     documentType: {
       type: String,
-      enum: ["PHOTO", "ID_CARD", "PASSPORT"],
+      enum: ["PHOTO", "ID_CARD", "PASSPORT", "PREVIOUS_LEDGER"],
       required: true,
     },
     documentSide: {
@@ -991,6 +991,11 @@ const AgentDocumentSchema = new Schema(
     dataUrl: { type: String, required: true },
     mimeType: { type: String, required: true },
     fileSize: { type: Number, required: true, min: 1 },
+    amount: { type: Number, default: null },
+    balanceDirection: { type: String, enum: ["agent_owes", "advance_held"], default: null },
+    referenceNo: { type: String, default: "", trim: true, maxlength: 120 },
+    documentDate: { type: Date, default: null },
+    notes: { type: String, default: "", trim: true, maxlength: 500 },
     uploadedBy: { type: Schema.Types.ObjectId, ref: "User" },
     uploadedByName: { type: String, default: "" },
   },
