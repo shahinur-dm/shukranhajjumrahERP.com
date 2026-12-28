@@ -10,17 +10,15 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
-  FileText,
-  Filter,
   Plane,
-  PlaneLanding,
-  PlaneTakeoff,
   Plus,
   Printer,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   UserPlus,
-  Users,} from "lucide-react";
+  Users,
+} from "lucide-react";
 import { AlertBanner, EmptyState, TableSkeleton } from "@/components/ui";
 import {
   FlightStatusBadge,
@@ -144,6 +142,8 @@ export default function FlightListPage() {
   const [appliedQ, setAppliedQ] = useState("");
   const [banner, setBanner] = useState<{ tone: "success" | "error"; message: string } | null>(null);
   const [view, setView] = useState<"sheet" | "table" | "cards" | "calendar">("sheet");
+  const [showMoreFilters, setShowMoreFilters] = useState(false);
+  const [sheetSummary, setSheetSummary] = useState<{ totalRows: number; distinctPassengers: number } | null>(null);
   const [version, setVersion] = useState(0);
 
   const [vendors, setVendors] = useState<VendorLite[]>([]);
@@ -321,99 +321,63 @@ export default function FlightListPage() {
   const kpiCards = [
     {
       key: "total",
-      label: "Total Flights",
+      label: "Total & Today",
       value: String(kpis.totalFlights),
-      hint: "All flight segments",
+      hint: `Today: ${kpis.todaysDepartures} · Arrived: ${kpis.arrivedFlights}`,
       icon: Plane,
       accent: "#0EA5E9",
       soft: "#F0F9FF",
       border: "#BAE6FD",
       active: !filters.scope && !filters.segmentType && !filters.payment && !filters.docs,
       onClick: () => setFilter({ scope: "", segmentType: "", payment: "", docs: "" }),
-    },
-    {
-      key: "today",
-      label: "Today's Departures",
-      value: String(kpis.todaysDepartures),
-      hint: "Departure schedule today (Dhaka)",
-      icon: PlaneTakeoff,
-      accent: "#1D4ED8",
-      soft: "#EFF6FF",
-      border: "#BFDBFE",
-      active: filters.scope === "today",
-      onClick: () => applyScope(filters.scope === "today" ? "" : "today"),
+      chipLabel: "Today",
+      chipActive: filters.scope === "today",
+      onChipClick: () => applyScope(filters.scope === "today" ? "" : "today"),
     },
     {
       key: "upcoming",
-      label: "Upcoming Flights",
+      label: "Upcoming & Return",
       value: String(kpis.upcomingFlights),
-      hint: "Scheduled in the future",
+      hint: `Return segments: ${kpis.returnFlights}`,
       icon: CalendarRange,
       accent: "#6D28D9",
       soft: "#F5F3FF",
       border: "#DDD6FE",
       active: filters.scope === "upcoming",
       onClick: () => applyScope(filters.scope === "upcoming" ? "" : "upcoming"),
-    },
-    {
-      key: "return",
-      label: "Return Flights",
-      value: String(kpis.returnFlights),
-      hint: "Return segments",
-      icon: PlaneLanding,
-      accent: "#0F766E",
-      soft: "#F0FDFA",
-      border: "#99F6E4",
-      active: filters.segmentType === "return",
-      onClick: () => setFilter({ segmentType: filters.segmentType === "return" ? "" : "return" }),
+      chipLabel: `Return (${kpis.returnFlights})`,
+      chipActive: filters.segmentType === "return",
+      onChipClick: () => setFilter({ segmentType: filters.segmentType === "return" ? "" : "return" }),
     },
     {
       key: "assigned",
-      label: "Assigned Passengers",
+      label: "Assigned & Docs",
       value: String(kpis.assignedPassengers),
-      hint: "Distinct passengers on active flights",
+      hint: `Docs pending: ${kpis.documentPending} · Arrived: ${kpis.arrivedFlights}`,
       icon: Users,
-      accent: "#C2410C",
-      soft: "#FFF7ED",
-      border: "#FED7AA",
+      accent: "#047857",
+      soft: "#ECFDF5",
+      border: "#A7F3D0",
       active: filters.scope === "assigned",
       onClick: () => applyScope(filters.scope === "assigned" ? "" : "assigned"),
+      chipLabel: `Docs Pending (${kpis.documentPending})`,
+      chipActive: filters.scope === "documents" || filters.docs === "pending",
+      onChipClick: () => applyScope(filters.scope === "documents" ? "" : "documents"),
     },
     {
       key: "outstanding",
       label: "Customer Outstanding",
       value: moneyTk(kpis.customerOutstanding),
-      hint: "Deduplicated by passenger",
+      hint: "Deduplicated by passenger across flights",
       icon: Banknote,
       accent: "#BE123C",
       soft: "#FFF1F2",
       border: "#FECDD3",
       active: filters.scope === "outstanding" || filters.payment === "outstanding",
       onClick: () => applyScope(filters.scope === "outstanding" ? "" : "outstanding"),
-    },
-    {
-      key: "docs",
-      label: "Document Pending",
-      value: String(kpis.documentPending),
-      hint: "Passengers missing documents",
-      icon: FileText,
-      accent: "#B45309",
-      soft: "#FFFBEB",
-      border: "#FDE68A",
-      active: filters.scope === "documents" || filters.docs === "pending",
-      onClick: () => applyScope(filters.scope === "documents" ? "" : "documents"),
-    },
-    {
-      key: "arrived",
-      label: "Arrived Flights",
-      value: String(kpis.arrivedFlights),
-      hint: "Marked as arrived",
-      icon: CheckCircle2,
-      accent: "#047857",
-      soft: "#ECFDF5",
-      border: "#A7F3D0",
-      active: filters.scope === "arrived",
-      onClick: () => applyScope(filters.scope === "arrived" ? "" : "arrived"),
+      chipLabel: "Arrived Only",
+      chipActive: filters.scope === "arrived",
+      onChipClick: () => applyScope(filters.scope === "arrived" ? "" : "arrived"),
     },
   ];
 
@@ -522,19 +486,21 @@ export default function FlightListPage() {
               <p className="text-[0.7rem] font-bold uppercase tracking-[0.18em] text-[#38BDF8]">
                 SHUKRAN HAJJ UMRAH · FLIGHT OPERATIONS
               </p>
-              <h1 className="mt-1 flex items-center gap-2 text-xl font-extrabold tracking-tight text-white sm:text-2xl">
+              <h1 className="mt-1 flex items-center gap-2 text-xl font-extrabold tracking-tight !text-white sm:text-2xl">
                 <Plane className="h-5 w-5 text-[#38BDF8]" /> Flight Operations
               </h1>
               <p className="mt-1 max-w-2xl text-xs font-medium text-[#CBD5E1] sm:text-sm">
-                Manage departures, arrivals, passenger manifests, tickets, and travel schedules in one place.
+                Automated passenger flight sheets, scheduled departures, manifests, and live due ledgers in one smart workspace.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs font-bold text-[#E2E8F0]">
-                <Plane className="h-3.5 w-3.5 text-[#38BDF8]" /> {kpis.totalFlights} Flights
+                <Plane className="h-3.5 w-3.5 text-[#38BDF8]" />{" "}
+                {view === "sheet" && sheetSummary ? `${sheetSummary.totalRows} Sheet Rows` : `${kpis.totalFlights} Flights`}
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs font-bold text-[#E2E8F0]">
-                <Users className="h-3.5 w-3.5 text-[#34D399]" /> {kpis.assignedPassengers} Assigned
+                <Users className="h-3.5 w-3.5 text-[#34D399]" />{" "}
+                {view === "sheet" && sheetSummary ? `${sheetSummary.distinctPassengers} Pax` : `${kpis.assignedPassengers} Assigned`}
               </span>
               {canManage ? (
                 <button
@@ -567,183 +533,232 @@ export default function FlightListPage() {
 
         {banner ? <AlertBanner tone={banner.tone} message={banner.message} onClose={() => setBanner(null)} /> : null}
 
-        {/* KPI cards */}
-        <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-          {kpiCards.map((k) => {
-            const Icon = k.icon;
-            return (
-              <button
-                key={k.key}
-                type="button"
-                onClick={k.onClick}
-                aria-pressed={k.active}
-                className="relative overflow-hidden rounded-xl border bg-white p-3.5 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0EA5E9]/50"
-                style={{
-                  borderColor: k.active ? k.accent : k.border,
-                  boxShadow: k.active ? `0 0 0 2px ${k.accent}33` : undefined,
-                }}
-              >
-                <div className="pointer-events-none absolute inset-y-0 left-0 w-1" style={{ backgroundColor: k.accent }} />
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-[0.66rem] font-extrabold uppercase tracking-wider" style={{ color: k.accent }}>
-                      {k.label}
-                    </p>
-                    <p className="gp-money mt-1 truncate text-lg font-extrabold text-[#0F172A]">{k.value}</p>
-                    <p className="mt-0.5 truncate text-[11px] font-medium text-[#64748B]">{k.hint}</p>
-                  </div>
-                  <span
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border"
-                    style={{ backgroundColor: k.soft, borderColor: k.border }}
+        {/* KPI cards (4 compact cards for manual views; sheet view renders its own 4 live sheet KPI cards) */}
+        {view !== "sheet" ? (
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            {kpiCards.map((k) => {
+              const Icon = k.icon;
+              return (
+                <div
+                  key={k.key}
+                  className="relative overflow-hidden rounded-xl border bg-white p-3.5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+                  style={{
+                    borderColor: k.active ? k.accent : k.border,
+                    boxShadow: k.active ? `0 0 0 2px ${k.accent}33` : undefined,
+                  }}
+                >
+                  <div className="pointer-events-none absolute inset-y-0 left-0 w-1" style={{ backgroundColor: k.accent }} />
+                  <button
+                    type="button"
+                    onClick={k.onClick}
+                    aria-pressed={k.active}
+                    className="flex w-full items-start justify-between gap-2 text-left focus-visible:outline-none"
                   >
-                    <Icon className="h-4 w-4" style={{ color: k.accent }} />
-                  </span>
+                    <div className="min-w-0">
+                      <p className="text-[0.66rem] font-extrabold uppercase tracking-wider" style={{ color: k.accent }}>
+                        {k.label}
+                      </p>
+                      <p className="gp-money mt-1 truncate text-lg font-extrabold text-[#0F172A]">{k.value}</p>
+                      <p className="mt-0.5 truncate text-[11px] font-medium text-[#64748B]">{k.hint}</p>
+                    </div>
+                    <span
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border"
+                      style={{ backgroundColor: k.soft, borderColor: k.border }}
+                    >
+                      <Icon className="h-4 w-4" style={{ color: k.accent }} />
+                    </span>
+                  </button>
+                  <div className="mt-2 flex items-center gap-1.5 border-t border-[#F1F5F9] pt-2">
+                    <button
+                      type="button"
+                      onClick={k.onChipClick}
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
+                        k.chipActive ? "bg-[#0F172A] text-white" : "bg-[#F8FAFC] text-[#475569] hover:bg-[#E2E8F0]"
+                      }`}
+                    >
+                      {k.chipLabel}
+                    </button>
+                  </div>
                 </div>
-              </button>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        ) : null}
 
-        {/* Filters */}
+        {/* Smart Compact Control & View Bar */}
         <div className="rounded-xl border border-[#E2E8F0] bg-white p-3 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1 text-[0.68rem] font-extrabold uppercase tracking-wider text-[#64748B]">
-              <Filter className="h-3.5 w-3.5 text-[#0EA5E9]" /> Search &amp; Filters
-              {activeFilterCount > 0 ? (
-                <span className="ml-1 rounded-full bg-[#0EA5E9] px-1.5 py-0.5 text-[10px] text-white">{activeFilterCount}</span>
-              ) : null}
-            </span>
             <div className="flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-0.5 text-[11px] font-bold">
               {(["sheet", "table", "cards", "calendar"] as const).map((v) => (
                 <button
                   key={v}
                   type="button"
                   onClick={() => setView(v)}
-                  className={`rounded-md px-2.5 py-1 transition ${
-                    view === v ? "bg-[#0B1120] text-white" : "text-[#475569] hover:bg-white"
+                  className={`rounded-md px-3 py-1.5 transition ${
+                    view === v ? "bg-[#0B1120] text-white shadow-sm" : "text-[#475569] hover:bg-white"
                   }`}
                 >
                   {v === "sheet" ? "Flight Sheet (Auto)" : v === "table" ? "Flights Table" : v === "cards" ? "Cards" : "Calendar"}
                 </button>
               ))}
             </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {view !== "sheet" ? (
+                <button
+                  type="button"
+                  onClick={() => setShowMoreFilters((s) => !s)}
+                  className={`gp-btn h-8 px-2.5 text-xs ${showMoreFilters ? "gp-btn-primary" : "gp-btn-ghost"}`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  More Filters
+                  {activeFilterCount > 0 ? (
+                    <span className="rounded-full bg-[#0EA5E9] px-1.5 py-0.2 text-[10px] font-extrabold text-white">
+                      {activeFilterCount}
+                    </span>
+                  ) : null}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="gp-btn gp-btn-ghost h-8 px-2.5 text-xs"
+                onClick={() => setFilter({ sortDir: filters.sortDir === "asc" ? "desc" : "asc" })}
+              >
+                {filters.sortDir === "asc" ? "↑ Oldest" : "↓ Latest"}
+              </button>
+              {activeFilterCount > 0 ? (
+                <button type="button" className="gp-btn gp-btn-ghost h-8 px-2.5 text-xs" onClick={clearFilters}>
+                  <RotateCcw className="h-3.5 w-3.5" /> Reset
+                </button>
+              ) : null}
+            </div>
           </div>
 
-          <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="relative lg:col-span-2">
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[230px] flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]" />
               <input
-                className="gp-input gp-input-icon-left"
+                className="gp-input gp-input-icon-left h-9 text-xs"
                 value={filters.q}
                 onChange={(e) => setFilter({ q: e.target.value })}
-                placeholder="Search flight no, reference, airline, PNR, ticket, passenger, passport, PAX, group, airport..."
+                placeholder="Search flight no, airline, PNR, ticket, passenger, passport, PAX, airport..."
                 aria-label="Search flights"
               />
             </div>
-            <select className="gp-input" value={filters.scope} onChange={(e) => setFilter({ scope: e.target.value })} aria-label="Date scope">
-              <option value="">All Flights</option>
-              <option value="today">Today&apos;s Flights</option>
-              <option value="tomorrow">Tomorrow&apos;s Flights</option>
-              <option value="upcoming">Upcoming Flights</option>
-              <option value="next7">Next 7 Days</option>
-              <option value="next30">Next 30 Days</option>
-              <option value="assigned">With Assigned Passengers</option>
-            </select>
-            <select className="gp-input" value={filters.segmentType} onChange={(e) => setFilter({ segmentType: e.target.value })} aria-label="Segment type">
-              <option value="">Departure + Return</option>
-              <option value="outbound">Departure Flights</option>
-              <option value="return">Return Flights</option>
-            </select>
-
-            <input type="date" className="gp-input" value={filters.from} onChange={(e) => setFilter({ from: e.target.value })} aria-label="From date" />
-            <input type="date" className="gp-input" value={filters.to} onChange={(e) => setFilter({ to: e.target.value })} aria-label="To date" />
-
-            <select className="gp-input" value={filters.airlineVendorId} onChange={(e) => setFilter({ airlineVendorId: e.target.value })} aria-label="Airline">
-              <option value="">All Airlines</option>
-              {airlineOptions.map((v) => (
-                <option key={v._id} value={v._id}>{v.name}</option>
-              ))}
-            </select>
-            <select className="gp-input" value={filters.destinationCountry} onChange={(e) => setFilter({ destinationCountry: e.target.value })} aria-label="Destination country">
-              <option value="">All Destination Countries</option>
-              {FLIGHT_AIRPORT_COUNTRIES.map((c) => (
-                <option key={c} value={c}>{c}</option>
-              ))}
-            </select>
-
-            <select className="gp-input" value={filters.departureAirport} onChange={(e) => setFilter({ departureAirport: e.target.value })} aria-label="Departure airport">
-              <option value="">All Departure Airports</option>
-              {FLIGHT_AIRPORTS.map((a) => (
-                <option key={a.code} value={a.code}>{a.code} — {a.city}</option>
-              ))}
-            </select>
-            <select className="gp-input" value={filters.arrivalAirport} onChange={(e) => setFilter({ arrivalAirport: e.target.value })} aria-label="Arrival airport">
-              <option value="">All Arrival Airports</option>
-              {FLIGHT_AIRPORTS.map((a) => (
-                <option key={a.code} value={a.code}>{a.code} — {a.city}</option>
-              ))}
-            </select>
-
-            <select className="gp-input" value={filters.serviceType} onChange={(e) => setFilter({ serviceType: e.target.value })} aria-label="Service type">
-              <option value="">All Service Types</option>
-              {FLIGHT_SERVICE_TYPES.map((s) => (
-                <option key={s.value} value={s.value}>{s.label}</option>
-              ))}
-            </select>
-            <select className="gp-input" value={filters.group} onChange={(e) => setFilter({ group: e.target.value })} aria-label="Group">
-              <option value="">All Umrah / Hajj Groups</option>
-              {umrahGroups.map((g) => (
-                <option key={`umrah:${g.id}`} value={`umrah:${g.id}`}>Umrah · {g.label}</option>
-              ))}
-              {hajjSeasons.map((g) => (
-                <option key={`hajj:${g.id}`} value={`hajj:${g.id}`}>Hajj · {g.label}</option>
-              ))}
-            </select>
-
-            <select className="gp-input" value={filters.ticketVendorId} onChange={(e) => setFilter({ ticketVendorId: e.target.value })} aria-label="Ticket vendor">
-              <option value="">All Ticket Vendors</option>
-              {vendors.map((v) => (
-                <option key={v._id} value={v._id}>{v.name}</option>
-              ))}
-            </select>
-            <select className="gp-input" value={filters.status} onChange={(e) => setFilter({ status: e.target.value })} aria-label="Flight status">
-              <option value="">All Flight Statuses</option>
-              {FLIGHT_STATUSES.map((s) => (
-                <option key={s.value} value={s.value}>{s.label}</option>
-              ))}
-            </select>
-
-            <select className="gp-input" value={filters.payment} onChange={(e) => setFilter({ payment: e.target.value })} aria-label="Payment status">
-              <option value="">All Payment Statuses</option>
-              <option value="paid">Fully Paid</option>
-              <option value="partial">Partial Payment</option>
-              <option value="unpaid">Unpaid</option>
-              <option value="outstanding">Payment Outstanding</option>
-              <option value="none">No Linked Invoice</option>
-            </select>
-            <select className="gp-input" value={filters.docs} onChange={(e) => setFilter({ docs: e.target.value })} aria-label="Document readiness">
-              <option value="">All Document States</option>
-              <option value="pending">Documents Pending</option>
-              <option value="ready">Documents Ready</option>
-            </select>
-            <select className="gp-input" value={filters.sortBy} onChange={(e) => setFilter({ sortBy: e.target.value })} aria-label="Sort by">
-              <option value="departure">Sort: Departure</option>
-              <option value="pax">Sort: Passenger Count</option>
-              <option value="outstanding">Sort: Outstanding</option>
-              <option value="updated">Sort: Last Updated</option>
-              <option value="flight">Sort: Flight Number</option>
-            </select>
-            <button
-              type="button"
-              className="gp-btn gp-btn-ghost"
-              onClick={() => setFilter({ sortDir: filters.sortDir === "asc" ? "desc" : "asc" })}
-            >
-              {filters.sortDir === "asc" ? "↑ Ascending" : "↓ Descending"}
-            </button>
-            <button type="button" className="gp-btn gp-btn-ghost" onClick={clearFilters} disabled={activeFilterCount === 0}>
-              <RotateCcw className="h-3.5 w-3.5" /> Clear Filters
-            </button>
+            <input
+              type="date"
+              className="gp-input h-9 w-[142px] text-xs"
+              value={filters.from}
+              onChange={(e) => setFilter({ from: e.target.value })}
+              aria-label="From date"
+              title="From date"
+            />
+            <input
+              type="date"
+              className="gp-input h-9 w-[142px] text-xs"
+              value={filters.to}
+              onChange={(e) => setFilter({ to: e.target.value })}
+              aria-label="To date"
+              title="To date"
+            />
+            {view !== "sheet" ? (
+              <select
+                className="gp-input h-9 w-[160px] text-xs"
+                value={filters.scope}
+                onChange={(e) => setFilter({ scope: e.target.value })}
+                aria-label="Date scope"
+              >
+                <option value="">All Flights</option>
+                <option value="today">Today&apos;s Flights</option>
+                <option value="tomorrow">Tomorrow&apos;s Flights</option>
+                <option value="upcoming">Upcoming Flights</option>
+                <option value="next7">Next 7 Days</option>
+                <option value="next30">Next 30 Days</option>
+                <option value="assigned">Assigned Passengers</option>
+              </select>
+            ) : null}
           </div>
+
+          {view !== "sheet" && showMoreFilters ? (
+            <div className="mt-2.5 grid grid-cols-1 gap-2 border-t border-[#F1F5F9] pt-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              <select className="gp-input h-9 text-xs" value={filters.segmentType} onChange={(e) => setFilter({ segmentType: e.target.value })} aria-label="Segment type">
+                <option value="">Departure + Return</option>
+                <option value="outbound">Departure Flights</option>
+                <option value="return">Return Flights</option>
+              </select>
+              <select className="gp-input h-9 text-xs" value={filters.airlineVendorId} onChange={(e) => setFilter({ airlineVendorId: e.target.value })} aria-label="Airline">
+                <option value="">All Airlines</option>
+                {airlineOptions.map((v) => (
+                  <option key={v._id} value={v._id}>{v.name}</option>
+                ))}
+              </select>
+              <select className="gp-input h-9 text-xs" value={filters.destinationCountry} onChange={(e) => setFilter({ destinationCountry: e.target.value })} aria-label="Destination country">
+                <option value="">All Destination Countries</option>
+                {FLIGHT_AIRPORT_COUNTRIES.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+              <select className="gp-input h-9 text-xs" value={filters.departureAirport} onChange={(e) => setFilter({ departureAirport: e.target.value })} aria-label="Departure airport">
+                <option value="">All Departure Airports</option>
+                {FLIGHT_AIRPORTS.map((a) => (
+                  <option key={a.code} value={a.code}>{a.code} — {a.city}</option>
+                ))}
+              </select>
+              <select className="gp-input h-9 text-xs" value={filters.arrivalAirport} onChange={(e) => setFilter({ arrivalAirport: e.target.value })} aria-label="Arrival airport">
+                <option value="">All Arrival Airports</option>
+                {FLIGHT_AIRPORTS.map((a) => (
+                  <option key={a.code} value={a.code}>{a.code} — {a.city}</option>
+                ))}
+              </select>
+              <select className="gp-input h-9 text-xs" value={filters.serviceType} onChange={(e) => setFilter({ serviceType: e.target.value })} aria-label="Service type">
+                <option value="">All Service Types</option>
+                {FLIGHT_SERVICE_TYPES.map((s) => (
+                  <option key={s.value} value={s.value}>{s.label}</option>
+                ))}
+              </select>
+              <select className="gp-input h-9 text-xs" value={filters.group} onChange={(e) => setFilter({ group: e.target.value })} aria-label="Group">
+                <option value="">All Umrah / Hajj Groups</option>
+                {umrahGroups.map((g) => (
+                  <option key={`umrah:${g.id}`} value={`umrah:${g.id}`}>Umrah · {g.label}</option>
+                ))}
+                {hajjSeasons.map((g) => (
+                  <option key={`hajj:${g.id}`} value={`hajj:${g.id}`}>Hajj · {g.label}</option>
+                ))}
+              </select>
+              <select className="gp-input h-9 text-xs" value={filters.ticketVendorId} onChange={(e) => setFilter({ ticketVendorId: e.target.value })} aria-label="Ticket vendor">
+                <option value="">All Ticket Vendors</option>
+                {vendors.map((v) => (
+                  <option key={v._id} value={v._id}>{v.name}</option>
+                ))}
+              </select>
+              <select className="gp-input h-9 text-xs" value={filters.status} onChange={(e) => setFilter({ status: e.target.value })} aria-label="Flight status">
+                <option value="">All Flight Statuses</option>
+                {FLIGHT_STATUSES.map((s) => (
+                  <option key={s.value} value={s.value}>{s.label}</option>
+                ))}
+              </select>
+              <select className="gp-input h-9 text-xs" value={filters.payment} onChange={(e) => setFilter({ payment: e.target.value })} aria-label="Payment status">
+                <option value="">All Payment Statuses</option>
+                <option value="paid">Fully Paid</option>
+                <option value="partial">Partial Payment</option>
+                <option value="unpaid">Unpaid</option>
+                <option value="outstanding">Payment Outstanding</option>
+                <option value="none">No Linked Invoice</option>
+              </select>
+              <select className="gp-input h-9 text-xs" value={filters.docs} onChange={(e) => setFilter({ docs: e.target.value })} aria-label="Document readiness">
+                <option value="">All Document States</option>
+                <option value="pending">Documents Pending</option>
+                <option value="ready">Documents Ready</option>
+              </select>
+              <select className="gp-input h-9 text-xs" value={filters.sortBy} onChange={(e) => setFilter({ sortBy: e.target.value })} aria-label="Sort by">
+                <option value="departure">Sort: Departure</option>
+                <option value="pax">Sort: Passenger Count</option>
+                <option value="outstanding">Sort: Outstanding</option>
+                <option value="updated">Sort: Last Updated</option>
+                <option value="flight">Sort: Flight Number</option>
+              </select>
+            </div>
+          ) : null}
         </div>
 
         {/* Content */}
@@ -754,6 +769,7 @@ export default function FlightListPage() {
             to={filters.to}
             sortDir={filters.sortDir}
             version={version}
+            onSummaryChange={setSheetSummary}
             onPaidRefresh={(msg) => {
               setBanner({ tone: "success", message: msg });
               setVersion((v) => v + 1);
