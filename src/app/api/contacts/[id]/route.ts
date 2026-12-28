@@ -4,6 +4,7 @@ import { readSession } from "@/lib/auth";
 import { requireDelete, requireWrite } from "@/lib/rbac";
 import { parseCoord } from "@/lib/service-field";
 import { Contact } from "@/models";
+import { sanitizeClientAvatarUrl } from "@/lib/crm-images";
 import { isEmployeeDocUrl, sanitizeCertificates } from "@/lib/employee-docs";
 import {
   isGenericSupplierLabel,
@@ -83,6 +84,15 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
     }
     if (body.nidBackUrl !== undefined) {
       $set.nidBackUrl = isEmployeeDocUrl(String(body.nidBackUrl || "")) ? String(body.nidBackUrl) : "";
+    }
+    if (body.avatarUrl !== undefined) {
+      $set.avatarUrl = sanitizeClientAvatarUrl(body.avatarUrl);
+    }
+    if (body.mcpPriority !== undefined && ["urgent", "high", "normal"].includes(String(body.mcpPriority))) {
+      $set.mcpPriority = String(body.mcpPriority);
+    }
+    if (Array.isArray(body.tags)) {
+      $set.tags = body.tags.map((t: unknown) => String(t).trim()).filter(Boolean).slice(0, 8);
     }
     if (body.certificates !== undefined) $set.certificates = sanitizeCertificates(body.certificates);
     if (body.type === "employee" && !String($set.nid || body.nid || "").trim()) {

@@ -204,6 +204,11 @@ const ContactSchema = new Schema(
     bankRouting: String,
     nidFrontUrl: String,
     nidBackUrl: String,
+    avatarUrl: String,
+    mcpPriority: { type: String, enum: ["urgent", "high", "normal"], default: "normal" },
+    nextFollowUpAt: Date,
+    tags: [String],
+    isCrmDemo: { type: Boolean, default: false },
     certificates: [
       {
         title: { type: String, default: "Certificate" },
@@ -754,6 +759,7 @@ const LeadSchema = new Schema(
   {
     name: { type: String, required: true },
     mobile: String,
+    whatsapp: String,
     email: String,
     source: String,
     lifeStage: { type: String, default: "new" },
@@ -765,6 +771,11 @@ const LeadSchema = new Schema(
     product: String,
     ownerName: String,
     rating: { type: String, default: "warm" },
+    avatarUrl: String,
+    estimatedBudget: { type: Number, default: 0 },
+    mcpScore: { type: Number, default: 60 },
+    urgencyLevel: { type: String, enum: ["critical", "high", "normal"], default: "normal" },
+    isCrmDemo: { type: Boolean, default: false },
     customerId: { type: Schema.Types.ObjectId, ref: "Contact" },
   },
   { timestamps: true },
@@ -786,6 +797,9 @@ const CrmFollowUpSchema = new Schema(
       enum: ["scheduled", "ongoing", "on_hold", "unreachable", "completed", "missed"],
       default: "scheduled",
     },
+    priority: { type: String, enum: ["urgent", "high", "normal"], default: "normal" },
+    channel: { type: String, enum: ["call", "whatsapp", "visit", "email", "meeting"], default: "call" },
+    isCrmDemo: { type: Boolean, default: false },
     notes: String,
     conversations: [
       {
@@ -809,10 +823,12 @@ const CrmClientSchema = new Schema(
     mobile: String,
     email: String,
     company: String,
+    avatarUrl: String,
     leadId: { type: Schema.Types.ObjectId, ref: "Lead" },
     contactId: { type: Schema.Types.ObjectId, ref: "Contact" },
     notes: String,
     status: { type: String, default: "active" },
+    isCrmDemo: { type: Boolean, default: false },
   },
   { timestamps: true },
 );
@@ -829,6 +845,7 @@ const CrmDealSchema = new Schema(
     leadId: { type: Schema.Types.ObjectId, ref: "Lead" },
     leadName: String,
     notes: String,
+    isCrmDemo: { type: Boolean, default: false },
   },
   { timestamps: true },
 );

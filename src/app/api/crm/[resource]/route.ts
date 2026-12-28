@@ -3,7 +3,9 @@ import { connectDB } from "@/lib/db";
 import { readSession } from "@/lib/auth";
 import { canWrite } from "@/lib/rbac";
 import { CRM_RESOURCES, isCrmResource } from "@/lib/crm-resources";
-import { Lead, CrmClient, Contact } from "@/models";
+import { sanitizeClientAvatarUrl } from "@/lib/crm-images";
+import { computeLeadMcpScore } from "@/lib/mcp-crm";
+import { Lead, CrmClient, CrmFollowUp, Contact } from "@/models";
 import { resolveFollowUpParty, stampLeadNextFollowUp } from "@/lib/crm-follow";
 
 function startOfDay(d: Date) {
@@ -113,9 +115,9 @@ export async function GET(
     .limit(limit);
   if (resource === "followups") {
     query
-      .populate("houseId", "name mobile location address")
-      .populate("clientId", "name mobile company contactId")
-      .populate("leadId", "name mobile status");
+      .populate("houseId", "name mobile location address avatarUrl mcpPriority balance")
+      .populate("clientId", "name mobile company contactId avatarUrl")
+      .populate("leadId", "name mobile status rating avatarUrl mcpScore urgencyLevel");
   }
   const data = await query.lean();
   const total = await handler.model.countDocuments(filter);
@@ -143,6 +145,16 @@ export async function POST(
   }
 
   await connectDB();
+  if (resource === "leads") {
+    if (body.avatarUrl !== undefined) body.avatarUrl = sanitizeClientAvatarUrl(body.avatarUrl);
+    body.mcpScore = computeLeadMcpScore(body);
+    if (!body.urgencyLevel) {
+      body.urgencyLevel = body.rating === "hot" ? "high" : "normal";
+    }
+  }
+  const autoFollowHours = Number(body.autoFollowUpHours || 0);
+  delete body.autoFollowUpHours;
+
   if (resource === "followups") {
     if (!body.leadId && !body.clientId && !body.houseId) {
       return NextResponse.json({ error: "party_required" }, { status: 400 });
@@ -152,6 +164,20 @@ export async function POST(
   }
 
   const created = await CRM_RESOURCES[resource].model.create(body);
+  if (resource === "leads" && autoFollowHours > 0) {
+    const nextAt = new Date(Date.now() + autoFollowHours * 3_600_000);
+    await CrmFollowUp.create({
+      leadId: created._id,
+      leadName: created.name,
+      kind: "lead",
+      scheduledAt: nextAt,
+      status: "scheduled",
+      priority: created.rating === "hot" ? "urgent" : "normal",
+      channel: created.whatsapp ? "whatsapp" : "call",
+      notes: `[MCP Auto] Scheduled follow-up for ${created.product || "inquiry"}`,
+    });
+    await stampLeadNextFollowUp(String(created._id), nextAt);
+  }
   if (resource === "followups" && created.scheduledAt) {
     await stampLeadNextFollowUp(created.leadId ? String(created.leadId) : undefined, created.scheduledAt);
   }

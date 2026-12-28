@@ -4,13 +4,32 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { EmptyState, Field, Modal, PageHeader } from "@/components/ui";
-import { formatDateBD } from "@/lib/utils";
+import {
+  AlertTriangle,
+  Columns3,
+  Download,
+  Flame,
+  List,
+  MessageCircle,
+  Pencil,
+  Phone,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+  UserCheck,
+  Zap,
+} from "lucide-react";
+import { EmptyState, Field, Modal } from "@/components/ui";
+import { ClientAvatar, ClientPhotoPicker } from "@/components/crm/ClientAvatar";
+import { McpAlertBar } from "@/components/crm/McpAlertBar";
+import { formatBDT, formatDateBD } from "@/lib/utils";
 
 type Lead = {
   _id: string;
   name: string;
   mobile?: string;
+  whatsapp?: string;
   email?: string;
   source?: string;
   company?: string;
@@ -20,20 +39,34 @@ type Lead = {
   status?: string;
   notes?: string;
   nextFollowUp?: string;
+  avatarUrl?: string;
+  estimatedBudget?: number;
+  mcpScore?: number;
+  urgencyLevel?: string;
 };
 
 const emptyForm = {
   name: "",
   mobile: "",
+  whatsapp: "",
   email: "",
-  source: "",
+  source: "WhatsApp",
   company: "",
-  product: "",
-  ownerName: "",
+  product: "Umrah Package",
+  ownerName: "Shukran Admin",
   rating: "warm",
   status: "open",
+  estimatedBudget: "",
+  autoFollowUpHours: "2",
+  avatarUrl: "",
   notes: "",
 };
+
+const BOARD_GROUPS = [
+  { key: "hot", label: "Hot / Urgent", grad: "from-rose-500 to-orange-500", bg: "bg-rose-50/60 border-rose-200" },
+  { key: "warm", label: "Warm Pipeline", grad: "from-amber-500 to-yellow-500", bg: "bg-amber-50/60 border-amber-200" },
+  { key: "cold", label: "Cold / Nurturing", grad: "from-sky-500 to-indigo-500", bg: "bg-sky-50/60 border-sky-200" },
+];
 
 export default function CrmLeadsPage() {
   const t = useTranslations();
@@ -46,6 +79,7 @@ export default function CrmLeadsPage() {
   const [rating, setRating] = useState("all");
   const [source, setSource] = useState("all");
   const [product, setProduct] = useState("all");
+  const [viewMode, setViewMode] = useState<"table" | "board">("table");
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<Lead | null>(null);
   const [viewFollows, setViewFollows] = useState<{ _id: string; scheduledAt: string; status: string; notes?: string; clientName?: string }[]>([]);
@@ -75,7 +109,10 @@ export default function CrmLeadsPage() {
   }, [q, status, rating, source, product, t]);
 
   useEffect(() => {
-    void load();
+    const timer = setTimeout(() => {
+      void load();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [load]);
 
   const sources = useMemo(
@@ -88,14 +125,22 @@ export default function CrmLeadsPage() {
   );
 
   const counts = useMemo(() => {
-    const all = rows;
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
     return {
-      total: all.length,
-      hot: all.filter((r) => r.rating === "hot").length,
-      warm: all.filter((r) => r.rating === "warm").length,
-      cold: all.filter((r) => r.rating === "cold").length,
-      won: all.filter((r) => r.status === "won").length,
-      lost: all.filter((r) => r.status === "lost").length,
+      total: rows.length,
+      open: rows.filter((r) => r.status === "open").length,
+      hot: rows.filter((r) => r.rating === "hot").length,
+      warm: rows.filter((r) => r.rating === "warm").length,
+      cold: rows.filter((r) => r.rating === "cold").length,
+      won: rows.filter((r) => r.status === "won").length,
+      overdue: rows.filter(
+        (r) =>
+          r.status === "open" &&
+          r.nextFollowUp &&
+          new Date(r.nextFollowUp).getTime() < todayStart.getTime(),
+      ).length,
+      budgetTotal: rows.reduce((s, r) => s + Number(r.estimatedBudget || 0), 0),
     };
   }, [rows]);
 
@@ -110,6 +155,7 @@ export default function CrmLeadsPage() {
     setForm({
       name: row.name || "",
       mobile: row.mobile || "",
+      whatsapp: row.whatsapp || "",
       email: row.email || "",
       source: row.source || "",
       company: row.company || "",
@@ -117,6 +163,9 @@ export default function CrmLeadsPage() {
       ownerName: row.ownerName || "",
       rating: row.rating || "warm",
       status: row.status || "open",
+      estimatedBudget: row.estimatedBudget ? String(row.estimatedBudget) : "",
+      autoFollowUpHours: "0",
+      avatarUrl: row.avatarUrl || "",
       notes: row.notes || "",
     });
     setOpen(true);
@@ -132,10 +181,15 @@ export default function CrmLeadsPage() {
     setBusy(true);
     setMsg("");
     try {
+      const payload = {
+        ...form,
+        estimatedBudget: Number(form.estimatedBudget || 0),
+        autoFollowUpHours: editing ? 0 : Number(form.autoFollowUpHours || 0),
+      };
       const res = await fetch(editing ? `/api/crm/leads/${editing._id}` : "/api/crm/leads", {
         method: editing ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify(payload),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "error");
@@ -199,9 +253,9 @@ export default function CrmLeadsPage() {
   }
 
   function exportCsv() {
-    const header = ["Name", "Mobile", "Email", "Company", "Product", "Source", "Owner", "Rating", "Status"];
+    const header = ["Name", "Mobile", "WhatsApp", "Email", "Address/Company", "Package", "Source", "Owner", "Rating", "Status", "Budget", "MCP Score"];
     const lines = rows.map((r) =>
-      [r.name, r.mobile, r.email, r.company, r.product, r.source, r.ownerName, r.rating, r.status]
+      [r.name, r.mobile, r.whatsapp, r.email, r.company, r.product, r.source, r.ownerName, r.rating, r.status, r.estimatedBudget || 0, r.mcpScore || 60]
         .map((v) => `"${String(v || "").replace(/"/g, '""')}"`)
         .join(","),
     );
@@ -209,36 +263,99 @@ export default function CrmLeadsPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "leads.csv";
+    a.download = "mcp-crm-leads.csv";
     a.click();
     URL.revokeObjectURL(url);
   }
 
+  function isLeadOverdue(row: Lead) {
+    if (row.status !== "open" || !row.nextFollowUp) return false;
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    return new Date(row.nextFollowUp).getTime() < todayStart.getTime();
+  }
+
   return (
-    <div className="gp-desk">
-      <PageHeader
-        kicker="CRM"
-        title={t("crm.leads")}
-        subtitle="Capture customer / lift inquiries, follow up, then convert to a client."
-        stats={[
-          { value: rows.length, label: "leads" },
-          { value: rows.filter((r) => String(r.status || "").toLowerCase() === "open").length, label: "open" },
-          { value: rows.filter((r) => String(r.status || "").toLowerCase() === "won").length, label: "won" },
-        ]}
-        actions={
-          <>
-            <button type="button" className="gp-btn gp-btn-ghost" onClick={exportCsv}>
-              Export CSV
+    <div className="gp-desk space-y-4">
+      {/* Dynamic Colorful Hero */}
+      <section
+        className="relative overflow-hidden rounded-2xl border border-[#1E293B] px-5 py-4 text-white shadow-[0_18px_42px_rgba(11,17,32,0.28)]"
+        style={{ background: "linear-gradient(125deg, #0B1120 0%, #162040 50%, #24194A 100%)" }}
+      >
+        <div
+          className="pointer-events-none absolute -right-20 -top-20 h-60 w-60 rounded-full opacity-35 blur-3xl"
+          style={{ background: "radial-gradient(circle, #EC4899 0%, transparent 70%)" }}
+        />
+        <div className="relative flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.18em] text-[#38BDF8]">
+              <Zap className="h-3.5 w-3.5" /> MCP CRM · LEAD PIPELINE
+            </p>
+            <h1 className="mt-0.5 text-2xl font-extrabold tracking-tight text-white">{t("crm.leads")}</h1>
+            <p className="mt-0.5 text-xs text-[#CBD5E1]">
+              Capture Hajj, Umrah, visa &amp; ticket inquiries, auto-score priority, trigger urgent follow-ups, and convert to clients.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={exportCsv}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-bold text-white hover:bg-white/15 cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5" /> Export CSV
             </button>
-            <button type="button" className="gp-btn gp-btn-primary" onClick={openAdd}>
-              + Add Lead
+            <button
+              type="button"
+              onClick={openAdd}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#0EA5E9] to-[#EC4899] px-4 py-2 text-xs font-extrabold text-white shadow-md hover:opacity-95 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" /> Add Lead
             </button>
-          </>
-        }
-      />
-      {msg ? <p className="mb-3 text-sm text-red-600">{msg}</p> : null}
-      <div className="dash-panel grid gap-2 p-2.5 sm:grid-cols-2 xl:grid-cols-5">
-        <input className="gp-input max-w-xs" placeholder="Search name, email, phone, company..." value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+        </div>
+      </section>
+
+      <McpAlertBar onActionComplete={() => void load()} />
+
+      {/* 4 Colorful KPI Cards */}
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="rounded-2xl border border-sky-200 bg-gradient-to-br from-white to-[#F0F9FF] p-3.5 shadow-sm">
+          <span className="text-[11px] font-extrabold uppercase text-[#0284C7]">Total / Open Leads</span>
+          <p className="gp-money mt-1 text-2xl font-extrabold text-[#0F172A]">
+            {counts.total} <span className="text-sm font-bold text-[#0284C7]">({counts.open} open)</span>
+          </p>
+          <p className="text-[11px] text-[#64748B]">Pipeline value: {formatBDT(counts.budgetTotal)}</p>
+        </div>
+        <div className="rounded-2xl border border-rose-200 bg-gradient-to-br from-white to-[#FFF1F2] p-3.5 shadow-sm">
+          <span className="text-[11px] font-extrabold uppercase text-rose-700">Hot Leads</span>
+          <p className="gp-money mt-1 text-2xl font-extrabold text-rose-700">{counts.hot}</p>
+          <p className="text-[11px] text-[#64748B]">High conversion urgency</p>
+        </div>
+        <div className="rounded-2xl border border-amber-200 bg-gradient-to-br from-white to-[#FFFBEB] p-3.5 shadow-sm">
+          <span className="text-[11px] font-extrabold uppercase text-amber-800">Overdue Follow-ups</span>
+          <p className="gp-money mt-1 text-2xl font-extrabold text-amber-800">{counts.overdue}</p>
+          <p className="text-[11px] text-[#64748B]">Need immediate callback</p>
+        </div>
+        <div className="rounded-2xl border border-emerald-200 bg-gradient-to-br from-white to-[#ECFDF5] p-3.5 shadow-sm">
+          <span className="text-[11px] font-extrabold uppercase text-emerald-700">Converted Won</span>
+          <p className="gp-money mt-1 text-2xl font-extrabold text-emerald-700">{counts.won}</p>
+          <p className="text-[11px] text-[#64748B]">Warm {counts.warm} · Cold {counts.cold}</p>
+        </div>
+      </div>
+
+      {msg ? <p className="text-sm font-semibold text-rose-600">{msg}</p> : null}
+
+      {/* Filter & View Switch */}
+      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#E2E8F0] bg-white p-3 shadow-sm">
+        <div className="relative min-w-[200px] flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]" />
+          <input
+            className="gp-input gp-input-icon-left"
+            placeholder="Search name, mobile, email, location..."
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+        </div>
         <select className="gp-input w-auto" value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="all">All statuses</option>
           <option value="open">Open</option>
@@ -254,175 +371,348 @@ export default function CrmLeadsPage() {
         <select className="gp-input w-auto" value={source} onChange={(e) => setSource(e.target.value)}>
           <option value="all">All sources</option>
           {sources.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
+            <option key={s} value={s}>{s}</option>
           ))}
         </select>
         <select className="gp-input w-auto" value={product} onChange={(e) => setProduct(e.target.value)}>
-          <option value="all">All products</option>
+          <option value="all">All packages</option>
           {products.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
+            <option key={s} value={s}>{s}</option>
           ))}
         </select>
+        <div className="flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-1">
+          <button
+            type="button"
+            onClick={() => setViewMode("table")}
+            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-bold cursor-pointer ${
+              viewMode === "table" ? "bg-white text-[#0F172A] shadow-sm" : "text-[#64748B]"
+            }`}
+          >
+            <List className="h-3.5 w-3.5" /> Table
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode("board")}
+            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-bold cursor-pointer ${
+              viewMode === "board" ? "bg-white text-[#0F172A] shadow-sm" : "text-[#64748B]"
+            }`}
+          >
+            <Columns3 className="h-3.5 w-3.5" /> Board
+          </button>
+        </div>
       </div>
-      <div className="mb-4 flex flex-wrap gap-3 text-sm">
-        <span>Total <b>{counts.total}</b></span>
-        <span>Hot <b>{counts.hot}</b></span>
-        <span>Warm <b>{counts.warm}</b></span>
-        <span>Cold <b>{counts.cold}</b></span>
-        <span>Won <b>{counts.won}</b></span>
-        <span>Lost <b>{counts.lost}</b></span>
-      </div>
-      {loading ? <p className="text-muted">{t("common.loading")}</p> : null}
+
+      {loading ? <p className="text-sm text-[#64748B]">{t("common.loading")}</p> : null}
       {!loading && rows.length === 0 ? <EmptyState message={t("common.noData")} /> : null}
-      {!loading && rows.length > 0 ? (
-        <div className="gp-card overflow-x-auto">
+
+      {!loading && rows.length > 0 && viewMode === "board" ? (
+        <div className="grid gap-4 lg:grid-cols-3">
+          {BOARD_GROUPS.map((grp) => {
+            const list = rows.filter((r) => (r.rating || "warm") === grp.key);
+            return (
+              <div key={grp.key} className={`rounded-2xl border p-3 space-y-2.5 ${grp.bg}`}>
+                <div className="flex items-center justify-between">
+                  <span className={`inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r ${grp.grad} px-3 py-1 text-xs font-extrabold text-white shadow-sm`}>
+                    <Flame className="h-3 w-3" /> {grp.label}
+                  </span>
+                  <span className="text-xs font-extrabold text-[#475569]">{list.length}</span>
+                </div>
+                {list.length === 0 ? (
+                  <p className="rounded-xl bg-white/70 p-4 text-center text-xs text-[#64748B]">No leads here</p>
+                ) : (
+                  list.map((row) => {
+                    const overdue = isLeadOverdue(row);
+                    return (
+                      <div key={row._id} className="rounded-xl border border-white bg-white p-3 shadow-sm space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <ClientAvatar name={row.name} avatarUrl={row.avatarUrl} size="sm" />
+                            <div className="min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => void openView(row)}
+                                className="block truncate text-left text-xs font-extrabold text-[#0F172A] hover:text-[#0284C7] cursor-pointer"
+                              >
+                                {row.name}
+                              </button>
+                              <p className="truncate text-[11px] text-[#64748B]">{row.product || row.company || "Inquiry"}</p>
+                            </div>
+                          </div>
+                          <span className="shrink-0 rounded-full bg-[#F0F9FF] border border-[#BAE6FD] px-2 py-0.5 text-[10px] font-extrabold text-[#0284C7]">
+                            {row.mcpScore ?? 65} pts
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                          <span className="font-semibold text-[#475569]">{row.mobile || "—"}</span>
+                          {Number(row.estimatedBudget || 0) > 0 ? (
+                            <span className="gp-money font-bold text-emerald-700">{formatBDT(row.estimatedBudget || 0)}</span>
+                          ) : null}
+                        </div>
+                        {overdue ? (
+                          <div className="flex items-center gap-1 rounded-lg bg-rose-50 px-2 py-1 text-[10px] font-extrabold text-rose-700">
+                            <AlertTriangle className="h-3 w-3" /> Follow-up Overdue ({formatDateBD(row.nextFollowUp!)})
+                          </div>
+                        ) : null}
+                        <div className="flex flex-wrap gap-1 pt-1 border-t border-[#F1F5F9]">
+                          <Link href={`/crm/followups?leadId=${row._id}&add=1`} className="gp-btn gp-btn-ghost px-2 py-0.5 text-[11px]">
+                            Follow up
+                          </Link>
+                          {row.status !== "won" ? (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void convertToClient(row)}
+                              className="gp-btn gp-btn-primary px-2 py-0.5 text-[11px]"
+                            >
+                              Convert
+                            </button>
+                          ) : null}
+                          <button type="button" onClick={() => openEdit(row)} className="gp-btn gp-btn-ghost px-2 py-0.5 text-[11px]">
+                            Edit
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+
+      {!loading && rows.length > 0 && viewMode === "table" ? (
+        <div className="gp-table-wrap">
           <table className="gp-table">
             <thead>
               <tr>
                 <th>Lead</th>
                 <th>Contact</th>
-                <th>Product</th>
-                <th>Source</th>
-                <th>Owner</th>
+                <th>Package &amp; Budget</th>
+                <th>MCP Score</th>
                 <th>Rating</th>
                 <th>Status</th>
-                <th>Next follow-up</th>
-                <th />
+                <th>Next Follow-up</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => (
-                <tr key={row._id}>
-                  <td>
-                    <button type="button" className="font-medium text-[var(--gp-primary)]" onClick={() => void openView(row)}>
-                      {row.name}
-                    </button>
-                    <div className="text-xs text-muted">{row.company}</div>
-                  </td>
-                  <td>
-                    {row.mobile}
-                    <div className="text-xs text-muted">{row.email}</div>
-                  </td>
-                  <td>{row.product}</td>
-                  <td>{row.source}</td>
-                  <td>{row.ownerName}</td>
-                  <td>
-                    <select className="gp-input w-auto py-1" value={row.rating || "warm"} onChange={(e) => void patchRating(row, e.target.value)}>
-                      <option value="hot">Hot</option>
-                      <option value="warm">Warm</option>
-                      <option value="cold">Cold</option>
-                    </select>
-                  </td>
-                  <td>
-                    <select className="gp-input w-auto py-1" value={row.status || "open"} onChange={(e) => void patchStatus(row, e.target.value)}>
-                      <option value="open">Open</option>
-                      <option value="won">Won</option>
-                      <option value="lost">Lost</option>
-                    </select>
-                  </td>
-                  <td className="whitespace-nowrap text-sm">{row.nextFollowUp ? formatDateBD(row.nextFollowUp) : "—"}</td>
-                  <td className="whitespace-nowrap">
-                    <Link href={`/crm/followups?leadId=${row._id}&add=1`} className="gp-btn gp-btn-ghost px-2 py-1 text-xs">
-                      Follow up
-                    </Link>
-                    {row.status !== "won" ? (
-                      <button type="button" className="gp-btn gp-btn-ghost px-2 py-1 text-xs" disabled={busy} onClick={() => void convertToClient(row)}>
-                        To client
-                      </button>
-                    ) : (
-                      <Link href={`/crm/followups?leadId=${row._id}`} className="gp-btn gp-btn-ghost px-2 py-1 text-xs">
-                        History
-                      </Link>
-                    )}
-                    <button type="button" className="gp-btn gp-btn-ghost px-2 py-1 text-xs" onClick={() => openEdit(row)}>
-                      Edit
-                    </button>
-                    <button type="button" className="gp-btn gp-btn-ghost px-2 py-1 text-xs" onClick={() => void onDelete(row._id)}>
-                      Delete
-                    </button>
-                  </td>
-                </tr>
-              ))}
+              {rows.map((row) => {
+                const overdue = isLeadOverdue(row);
+                const unscheduledHot = row.status === "open" && row.rating === "hot" && !row.nextFollowUp;
+                return (
+                  <tr key={row._id}>
+                    <td>
+                      <div className="flex items-center gap-2.5">
+                        <ClientAvatar name={row.name} avatarUrl={row.avatarUrl} size="sm" />
+                        <div className="min-w-0">
+                          <button type="button" className="font-bold text-[#0284C7] hover:underline cursor-pointer" onClick={() => void openView(row)}>
+                            {row.name}
+                          </button>
+                          <div className="text-[11px] text-[#64748B]">
+                            {[row.company, row.source].filter(Boolean).join(" · ") || "Direct"}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td>
+                      <div className="flex items-center gap-1.5 font-semibold text-[#0F172A]">
+                        <span>{row.mobile || "—"}</span>
+                        {row.mobile ? (
+                          <a href={`tel:${row.mobile}`} className="text-[#0284C7]" title="Call">
+                            <Phone className="h-3 w-3" />
+                          </a>
+                        ) : null}
+                        {row.whatsapp ? (
+                          <a
+                            href={`https://wa.me/${row.whatsapp.replace(/\D/g, "")}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-emerald-600"
+                            title="WhatsApp"
+                          >
+                            <MessageCircle className="h-3 w-3" />
+                          </a>
+                        ) : null}
+                      </div>
+                      {row.email ? <div className="text-[11px] text-[#64748B]">{row.email}</div> : null}
+                    </td>
+                    <td>
+                      <div className="font-semibold text-[#0F172A]">{row.product || "—"}</div>
+                      {Number(row.estimatedBudget || 0) > 0 ? (
+                        <div className="gp-money text-[11px] font-bold text-emerald-700">
+                          {formatBDT(row.estimatedBudget || 0)}
+                        </div>
+                      ) : null}
+                    </td>
+                    <td>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[#BAE6FD] bg-[#F0F9FF] px-2 py-0.5 text-[11px] font-extrabold text-[#0284C7]">
+                          <Sparkles className="h-2.5 w-2.5" /> {row.mcpScore ?? 60}
+                        </span>
+                        {overdue ? (
+                          <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] font-extrabold text-rose-700">
+                            OVERDUE
+                          </span>
+                        ) : unscheduledHot ? (
+                          <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-800">
+                            NO TASK
+                          </span>
+                        ) : null}
+                      </div>
+                    </td>
+                    <td>
+                      <select className="gp-input w-auto py-1 text-xs font-bold" value={row.rating || "warm"} onChange={(e) => void patchRating(row, e.target.value)}>
+                        <option value="hot">Hot</option>
+                        <option value="warm">Warm</option>
+                        <option value="cold">Cold</option>
+                      </select>
+                    </td>
+                    <td>
+                      <select className="gp-input w-auto py-1 text-xs font-bold" value={row.status || "open"} onChange={(e) => void patchStatus(row, e.target.value)}>
+                        <option value="open">Open</option>
+                        <option value="won">Won</option>
+                        <option value="lost">Lost</option>
+                      </select>
+                    </td>
+                    <td className="whitespace-nowrap text-xs">
+                      <span className={overdue ? "font-bold text-rose-700" : "text-[#475569]"}>
+                        {row.nextFollowUp ? formatDateBD(row.nextFollowUp) : "—"}
+                      </span>
+                    </td>
+                    <td className="whitespace-nowrap">
+                      <div className="flex items-center gap-1">
+                        <Link href={`/crm/followups?leadId=${row._id}&add=1`} className="gp-btn gp-btn-ghost px-2 py-1 text-xs">
+                          Follow up
+                        </Link>
+                        {row.status !== "won" ? (
+                          <button type="button" className="gp-btn gp-btn-primary px-2 py-1 text-xs" disabled={busy} onClick={() => void convertToClient(row)}>
+                            <UserCheck className="h-3 w-3" /> To client
+                          </button>
+                        ) : (
+                          <Link href={`/crm/followups?leadId=${row._id}`} className="gp-btn gp-btn-ghost px-2 py-1 text-xs">
+                            History
+                          </Link>
+                        )}
+                        <button type="button" className="gp-btn gp-btn-ghost px-2 py-1 text-xs" onClick={() => openEdit(row)}>
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                        <button type="button" className="gp-btn gp-btn-ghost px-2 py-1 text-xs text-rose-600" onClick={() => void onDelete(row._id)}>
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
       ) : null}
 
-      <Modal open={open} title={editing ? "Edit Lead" : "Add Lead"} onClose={() => setOpen(false)}>
-        <form className="grid gap-3 sm:grid-cols-2" onSubmit={onSubmit}>
-          <Field label="Name">
-            <input className="gp-input" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-          </Field>
-          <Field label="Mobile">
-            <input className="gp-input" value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} />
-          </Field>
-          <Field label="Email">
-            <input className="gp-input" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-          </Field>
-          <Field label="Company">
-            <input className="gp-input" value={form.company} onChange={(e) => setForm({ ...form, company: e.target.value })} />
-          </Field>
-          <Field label="Product">
-            <input className="gp-input" value={form.product} onChange={(e) => setForm({ ...form, product: e.target.value })} />
-          </Field>
-          <Field label="Source">
-            <input className="gp-input" value={form.source} onChange={(e) => setForm({ ...form, source: e.target.value })} />
-          </Field>
-          <Field label="Owner">
-            <input className="gp-input" value={form.ownerName} onChange={(e) => setForm({ ...form, ownerName: e.target.value })} />
-          </Field>
-          <Field label="Rating">
-            <select className="gp-input" value={form.rating} onChange={(e) => setForm({ ...form, rating: e.target.value })}>
-              <option value="hot">Hot</option>
-              <option value="warm">Warm</option>
-              <option value="cold">Cold</option>
-            </select>
-          </Field>
-          <Field label="Status">
-            <select className="gp-input" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-              <option value="open">Open</option>
-              <option value="won">Won</option>
-              <option value="lost">Lost</option>
-            </select>
-          </Field>
-          <Field label="Notes" className="sm:col-span-2">
-            <textarea className="gp-input min-h-20" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
-          </Field>
-          <div className="sm:col-span-2 flex justify-end gap-2">
+      {/* Add / Edit Lead Modal */}
+      <Modal open={open} title={editing ? "Edit Lead" : "Add New Lead"} onClose={() => setOpen(false)} wide>
+        <form className="space-y-4" onSubmit={onSubmit}>
+          <ClientPhotoPicker
+            value={form.avatarUrl}
+            onChange={(url) => setForm({ ...form, avatarUrl: url })}
+            nameForPreview={form.name || "Lead"}
+          />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Lead Name *">
+              <input className="gp-input" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            </Field>
+            <Field label="Mobile">
+              <input className="gp-input" value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} />
+            </Field>
+            <Field label="WhatsApp">
+              <input className="gp-input" value={form.whatsapp} onChange={(e) => setForm({ ...form, whatsapp: e.target.value })} />
+            </Field>
+            <Field label="Email">
+              <input className="gp-input" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+            </Field>
+            <Field label="Package / Service Interest">
+              <input className="gp-input" value={form.product} onChange={(e) => setForm({ ...form, product: e.target.value })} placeholder="Umrah VIP, Hajj 2027, Air Ticket..." />
+            </Field>
+            <Field label="Estimated Budget (BDT)">
+              <input type="number" min="0" className="gp-input" value={form.estimatedBudget} onChange={(e) => setForm({ ...form, estimatedBudget: e.target.value })} placeholder="160000" />
+            </Field>
+            <Field label="Location / Company">
+              <input className="gp-input" value={form.company} onChange={(e) => setForm({ ...form, company: e.target.value })} />
+            </Field>
+            <Field label="Source">
+              <input className="gp-input" value={form.source} onChange={(e) => setForm({ ...form, source: e.target.value })} placeholder="Facebook Ads, WhatsApp, Referral..." />
+            </Field>
+            <Field label="Owner">
+              <input className="gp-input" value={form.ownerName} onChange={(e) => setForm({ ...form, ownerName: e.target.value })} />
+            </Field>
+            <Field label="Rating">
+              <select className="gp-input" value={form.rating} onChange={(e) => setForm({ ...form, rating: e.target.value })}>
+                <option value="hot">Hot (Urgent)</option>
+                <option value="warm">Warm</option>
+                <option value="cold">Cold</option>
+              </select>
+            </Field>
+            <Field label="Status">
+              <select className="gp-input" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+                <option value="open">Open</option>
+                <option value="won">Won</option>
+                <option value="lost">Lost</option>
+              </select>
+            </Field>
+            {!editing ? (
+              <Field label="MCP Auto Follow-up">
+                <select className="gp-input" value={form.autoFollowUpHours} onChange={(e) => setForm({ ...form, autoFollowUpHours: e.target.value })}>
+                  <option value="2">Auto-schedule in 2 hours</option>
+                  <option value="24">Auto-schedule tomorrow</option>
+                  <option value="72">Auto-schedule in 3 days</option>
+                  <option value="0">Manual later</option>
+                </select>
+              </Field>
+            ) : null}
+            <Field label="Notes" className="sm:col-span-2">
+              <textarea className="gp-input min-h-20" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+            </Field>
+          </div>
+          <div className="flex justify-end gap-2">
             <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setOpen(false)}>
               Cancel
             </button>
             <button type="submit" className="gp-btn gp-btn-primary" disabled={busy}>
-              {busy ? t("common.loading") : "Save"}
+              {busy ? t("common.loading") : "Save Lead"}
             </button>
           </div>
         </form>
       </Modal>
 
-      <Modal open={!!view} title="Lead details" onClose={() => setView(null)}>
+      {/* Lead Details Modal */}
+      <Modal open={!!view} title="Lead Profile & Follow-ups" onClose={() => setView(null)}>
         {view ? (
-          <div className="space-y-2 text-sm">
-            <p><b>{view.name}</b></p>
-            <p>Mobile: {view.mobile || "—"}</p>
-            <p>Email: {view.email || "—"}</p>
-            <p>Company: {view.company || "—"}</p>
-            <p>Product: {view.product || "—"}</p>
-            <p>Source: {view.source || "—"}</p>
-            <p>Owner: {view.ownerName || "—"}</p>
-            <p>Rating: {view.rating || "—"}</p>
-            <p>Status: {view.status || "—"}</p>
-            <p>Next follow-up: {view.nextFollowUp ? formatDateBD(view.nextFollowUp) : "—"}</p>
-            <p>{view.notes}</p>
+          <div className="space-y-3 text-sm">
+            <div className="flex items-center gap-3">
+              <ClientAvatar name={view.name} avatarUrl={view.avatarUrl} size="lg" />
+              <div>
+                <p className="text-base font-extrabold text-[#0F172A]">{view.name}</p>
+                <p className="text-xs text-[#64748B]">
+                  {view.product || "Package Inquiry"} · Score {view.mcpScore ?? 60} pts
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-xs">
+              <p><b>Mobile:</b> {view.mobile || "—"}</p>
+              <p><b>WhatsApp:</b> {view.whatsapp || "—"}</p>
+              <p><b>Email:</b> {view.email || "—"}</p>
+              <p><b>Location:</b> {view.company || "—"}</p>
+              <p><b>Budget:</b> {view.estimatedBudget ? formatBDT(view.estimatedBudget) : "—"}</p>
+              <p><b>Next Follow-up:</b> {view.nextFollowUp ? formatDateBD(view.nextFollowUp) : "—"}</p>
+            </div>
+            {view.notes ? <p className="text-xs text-[#475569]">{view.notes}</p> : null}
             <div className="flex flex-wrap gap-2">
               <Link href={`/crm/followups?leadId=${view._id}&add=1`} className="gp-btn gp-btn-primary">
                 Follow up
               </Link>
               {view.status !== "won" ? (
-                <button type="button" className="gp-btn" disabled={busy} onClick={() => void convertToClient(view)}>
+                <button type="button" className="gp-btn gp-btn-ghost" disabled={busy} onClick={() => void convertToClient(view)}>
                   Convert to client
                 </button>
               ) : null}
@@ -430,15 +720,15 @@ export default function CrmLeadsPage() {
                 Edit
               </button>
             </div>
-            <div className="border-t border-line pt-2">
-              <p className="font-semibold">Follow-ups</p>
+            <div className="border-t border-[#E2E8F0] pt-2">
+              <p className="text-xs font-extrabold uppercase text-[#475569]">Follow-ups</p>
               {viewFollows.length === 0 ? (
-                <p className="text-muted">No follow-ups yet.</p>
+                <p className="text-xs text-[#64748B]">No follow-ups yet.</p>
               ) : (
-                <ul className="mt-1 space-y-1">
+                <ul className="mt-1 space-y-1 text-xs">
                   {viewFollows.map((f) => (
                     <li key={f._id}>
-                      {formatDateBD(f.scheduledAt)} · {f.status}
+                      {formatDateBD(f.scheduledAt)} · <b>{f.status}</b>
                       {f.notes ? ` — ${f.notes}` : ""}
                     </li>
                   ))}

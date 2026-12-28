@@ -3,6 +3,8 @@ import { connectDB } from "@/lib/db";
 import { readSession } from "@/lib/auth";
 import { canDelete, canWrite } from "@/lib/rbac";
 import { CRM_RESOURCES, isCrmResource } from "@/lib/crm-resources";
+import { sanitizeClientAvatarUrl } from "@/lib/crm-images";
+import { computeLeadMcpScore } from "@/lib/mcp-crm";
 import { resolveFollowUpParty, stampLeadNextFollowUp } from "@/lib/crm-follow";
 
 type Ctx = { params: Promise<{ resource: string; id: string }> };
@@ -28,6 +30,13 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
   await connectDB();
   const update: Record<string, unknown> = { ...body };
   delete update._id;
+  if (resource === "leads") {
+    if (body.avatarUrl !== undefined) update.avatarUrl = sanitizeClientAvatarUrl(body.avatarUrl);
+    const existing = (await CRM_RESOURCES.leads.model.findById(id).lean()) as Record<string, unknown> | null;
+    if (existing) {
+      update.mcpScore = computeLeadMcpScore({ ...existing, ...update } as Parameters<typeof computeLeadMcpScore>[0]);
+    }
+  }
   if (resource === "followups" && (body.leadId || body.clientId || body.houseId)) {
     const party = await resolveFollowUpParty(body);
     Object.assign(update, party);

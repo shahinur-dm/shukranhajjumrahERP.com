@@ -64,6 +64,7 @@ export const NAV_TREE: NavItem[] = [
     icon: ShoppingCart,
     defaultOpen: true,
     children: [
+      { href: "/crm", labelKey: "nav.crmDashboard", icon: TrendingUp, moduleId: "crm-leads" },
       { href: "/contacts/customers", labelKey: "nav.customers", icon: Building2, moduleId: "customers" },
       { href: "/crm/leads", labelKey: "nav.allLeads", moduleId: "crm-leads" },
       { href: "/crm/followups", labelKey: "crm.followups", moduleId: "crm-followups" },

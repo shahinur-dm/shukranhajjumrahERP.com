@@ -37,12 +37,19 @@ export async function POST(_req: NextRequest, ctx: Ctx) {
       type: "customer",
       name: lead.name,
       mobile,
+      whatsapp: lead.whatsapp || mobile,
       email: lead.email,
       address: lead.company,
+      group: lead.product || "Umrah",
+      avatarUrl: lead.avatarUrl || undefined,
+      mcpPriority: lead.rating === "hot" ? "urgent" : "normal",
       notes: lead.notes,
       supplierName: lead.name,
       supplierContact: mobile,
     });
+  } else if (!contact.avatarUrl && lead.avatarUrl) {
+    contact.avatarUrl = lead.avatarUrl;
+    await contact.save();
   }
 
   lead.status = "won";
@@ -57,6 +64,7 @@ export async function POST(_req: NextRequest, ctx: Ctx) {
       mobile: lead.mobile || mobile,
       email: lead.email,
       company: lead.company,
+      avatarUrl: lead.avatarUrl || contact.avatarUrl || undefined,
       leadId: lead._id,
       contactId: contact._id,
       notes: lead.notes,
@@ -64,6 +72,9 @@ export async function POST(_req: NextRequest, ctx: Ctx) {
     });
   } else {
     client.set("contactId", contact._id);
+    if (!client.avatarUrl && (lead.avatarUrl || contact.avatarUrl)) {
+      client.set("avatarUrl", lead.avatarUrl || contact.avatarUrl);
+    }
     await client.save();
   }
 

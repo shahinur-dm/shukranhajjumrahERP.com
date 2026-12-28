@@ -4,20 +4,24 @@ import { FormEvent, Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useLocale } from "next-intl";
-import { Pencil, Phone } from "lucide-react";
-import { AlertBanner, EmptyState, Field, Modal, PageHeader } from "@/components/ui";
+import { AlertTriangle, CheckCircle2, MessageCircle, Pencil, Phone, Plus, Search, Users } from "lucide-react";
+import { AlertBanner, EmptyState, Field, Modal } from "@/components/ui";
+import { ClientAvatar } from "@/components/crm/ClientAvatar";
+import { McpAlertBar } from "@/components/crm/McpAlertBar";
 import { calendarDateTimeDhaka } from "@/lib/utils";
 
 type FollowUp = {
   _id: string;
   leadId?: string;
   leadName?: string;
-  clientId?: string | { _id: string; name?: string; mobile?: string; contactId?: string };
+  clientId?: string | { _id: string; name?: string; mobile?: string; contactId?: string; avatarUrl?: string };
   clientName?: string;
-  houseId?: string | { _id: string; name?: string; mobile?: string; location?: string };
+  houseId?: string | { _id: string; name?: string; mobile?: string; location?: string; avatarUrl?: string };
   kind?: string;
   scheduledAt: string;
   status: string;
+  priority?: "urgent" | "high" | "normal";
+  channel?: "call" | "whatsapp" | "visit" | "email" | "meeting";
   notes?: string;
   conversations?: { at: string; text: string; userName?: string }[];
 };
@@ -65,9 +69,10 @@ function houseMobile(row: FollowUp) {
   return "";
 }
 
-function initials(name: string) {
-  const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
-  return ((parts[0]?.[0] || "") + (parts[1]?.[0] || "")).toUpperCase() || "C";
+function houseAvatar(row: FollowUp) {
+  if (row.houseId && typeof row.houseId === "object" && row.houseId.avatarUrl) return row.houseId.avatarUrl;
+  if (row.clientId && typeof row.clientId === "object" && row.clientId.avatarUrl) return row.clientId.avatarUrl;
+  return "";
 }
 
 function whenLabel(value: string, bn: boolean) {
@@ -80,15 +85,6 @@ function whenLabel(value: string, bn: boolean) {
     hour: "2-digit",
     minute: "2-digit",
   }).format(d);
-}
-
-function statusTone(status?: string) {
-  const key = String(status || "").toLowerCase();
-  if (key === "overdue" || key === "missed") return "danger";
-  if (key === "today" || key === "ongoing") return "info";
-  if (key === "on_hold" || key === "unreachable") return "warn";
-  if (key === "completed") return "ok";
-  return "";
 }
 
 function statusLabel(id: string, bn: boolean) {
@@ -114,6 +110,8 @@ function FollowupsInner() {
     houseId: presetHouse,
     scheduledAt: calendarDateTimeDhaka(),
     status: "scheduled",
+    priority: "high" as "urgent" | "high" | "normal",
+    channel: "call" as "call" | "whatsapp" | "visit" | "email" | "meeting",
     notes: "",
   });
 
@@ -153,13 +151,16 @@ function FollowupsInner() {
   }, [view, q, presetHouse, bn, loadCounts]);
 
   useEffect(() => {
-    void load();
+    const timer = setTimeout(() => {
+      void load();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [load]);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     if (!form.houseId) {
-      setMsg(bn ? "কাস্টমার বেছে নিন" : "Select a customer");
+      setMsg("Select a client");
       return;
     }
     setBusy(true);
@@ -172,6 +173,8 @@ function FollowupsInner() {
           kind: "client",
           scheduledAt: new Date(form.scheduledAt).toISOString(),
           status: form.status,
+          priority: form.priority,
+          channel: form.channel,
           notes: form.notes,
         }),
       });
@@ -180,185 +183,251 @@ function FollowupsInner() {
       setOpen(false);
       await load();
     } catch {
-      setMsg(bn ? "সেভ হয়নি" : "Could not save");
+      setMsg("Could not save follow-up");
     } finally {
       setBusy(false);
     }
   }
 
-  async function setStatus(row: FollowUp, status: string) {
-    const res = await fetch(`/api/crm/followups/${row._id}`, {
+  async function patchStatus(id: string, status: string) {
+    await fetch(`/api/crm/followups/${id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status }),
     });
-    if (res.ok) await load();
+    await load();
   }
 
-  const presetName = presetHouse ? houses.find((h) => h._id === presetHouse)?.name : "";
+  async function completeNext(id: string) {
+    setBusy(true);
+    try {
+      await fetch("/api/crm/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "complete_followup", followupId: id, scheduleNextDays: 3 }),
+      });
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
-    <div className="gp-desk fu-desk">
-      <PageHeader
-        kicker="CRM"
-        title={bn ? "ক্লায়েন্ট ফলো-আপ" : "Client follow-ups"}
-        subtitle={bn ? "নামে ক্লিক করলে সেই ক্লায়েন্টের সব ফলো-আপ খুলবে।" : "Click a name to open that client's full follow-up history."}
-        stats={[
-          { value: counts.all ?? rows.length, label: bn ? "সব" : "all" },
-          { value: counts.overdue ?? 0, label: bn ? "ওভারডিউ" : "overdue" },
-          { value: counts.today ?? 0, label: bn ? "আজ" : "today" },
-          { value: counts.upcoming ?? 0, label: bn ? "আসন্ন" : "upcoming" },
-        ]}
-        actions={
-          <>
-            <Link href="/crm/followups" className="gp-btn gp-btn-ghost">
-              {bn ? "লিড ফলো-আপ" : "Lead follow-ups"}
-            </Link>
-            <button type="button" className="gp-btn gp-btn-primary" onClick={() => setOpen(true)}>
-              {bn ? "+ ফলো-আপ" : "+ Follow-up"}
-            </button>
-          </>
-        }
-      />
-
-      {msg ? <AlertBanner tone="error" message={msg} onClose={() => setMsg("")} /> : null}
-      {presetName ? (
-        <p className="fu-filter-note">
-          {bn ? "ফিল্টার:" : "Showing:"} <b>{presetName}</b>
-          <Link href="/crm/client-followups">{bn ? "মুছুন" : "Clear"}</Link>
-        </p>
-      ) : null}
-
-      <div className="dash-panel fu-toolbar">
-        <div className="fu-pills">
-          {VIEWS.map((v) => (
-            <button key={v.id} type="button" className={view === v.id ? "on" : ""} onClick={() => setView(v.id)}>
-              {bn ? v.bn : v.en} <em>({counts[v.id] ?? 0})</em>
-            </button>
-          ))}
-        </div>
-        <input
-          className="gp-input fu-search"
-          placeholder={bn ? "কাস্টমার / নোট খুঁজুন" : "Search customer or notes"}
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-        />
-      </div>
-
-      <div className="fu-board">
-      {loading ? <p className="text-muted">{bn ? "লোড হচ্ছে..." : "Loading..."}</p> : null}
-      {!loading && rows.length === 0 ? <EmptyState message={bn ? "ফলো-আপ নেই" : "No follow-ups"} /> : null}
-
-      <div className="fu-list">
-        {rows.map((row) => {
-          const house = typeof row.houseId === "object" ? row.houseId : null;
-          const name = houseName(row);
-          const hid = houseIdOf(row);
-          const mobile = house?.mobile || houseMobile(row);
-          const tone = statusTone(row.status);
-          const lastTalk = (row.conversations || []).slice(-1)[0];
-          return (
-            <article key={row._id} className={`fu-card ${tone ? `is-${tone}` : ""}`}>
-              <div className="fu-card-top">
-                <span className="fu-avatar">{initials(name)}</span>
-                <div className="min-w-0 flex-1">
-                  <strong>
-                    {hid ? <Link href={`/crm/client-followups/${hid}`}>{name}</Link> : name}
-                  </strong>
-                  <p>{whenLabel(row.scheduledAt, bn)}</p>
-                </div>
-                <span className={`fu-chip ${tone ? `is-${tone}` : ""}`}>{statusLabel(row.status, bn)}</span>
-              </div>
-              {house?.location ? <p className="fu-meta">{house.location}</p> : null}
-              {row.notes ? <p className="fu-note">{row.notes}</p> : null}
-              {lastTalk ? (
-                <p className="fu-talk">
-                  {lastTalk.userName ? `${lastTalk.userName}: ` : ""}
-                  {lastTalk.text}
-                </p>
-              ) : null}
-              <div className="fu-card-foot">
-                <select
-                  className="gp-input"
-                  value={STATUSES.some((s) => s.id === row.status) ? row.status : "scheduled"}
-                  onChange={(e) => void setStatus(row, e.target.value)}
-                >
-                  {STATUSES.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {bn ? s.bn : s.en}
-                    </option>
-                  ))}
-                </select>
-                {mobile ? (
-                  <a className="fld-act" href={`tel:${mobile}`}>
-                    <Phone className="h-3.5 w-3.5" />
-                    {bn ? "কল" : "Call"}
-                  </a>
-                ) : (
-                  <span />
-                )}
-                {hid ? (
-                  <Link className="fld-act" href={`/crm/client-followups/${hid}`}>
-                    <Pencil className="h-3.5 w-3.5" />
-                    {bn ? "হিস্ট্রি" : "History"}
-                  </Link>
-                ) : (
-                  <span />
-                )}
-              </div>
-            </article>
-          );
-        })}
-      </div>
-      </div>
-
-      <Modal open={open} title={bn ? "কাস্টমার ফলো-আপ" : "Customer follow-up"} onClose={() => setOpen(false)}>
-        <form className="grid gap-3" onSubmit={onSubmit}>
-          <Field label={bn ? "কাস্টমার / ক্লায়েন্ট" : "Customer / client"}>
-            <select
-              className="gp-input"
-              required
-              value={form.houseId}
-              onChange={(e) => setForm({ ...form, houseId: e.target.value })}
+    <div className="gp-desk fu-desk space-y-4">
+      <section
+        className="relative overflow-hidden rounded-2xl border border-[#1E293B] px-5 py-4 text-white shadow-[0_18px_42px_rgba(11,17,32,0.28)]"
+        style={{ background: "linear-gradient(125deg, #0B1120 0%, #162447 50%, #0D3B4C 100%)" }}
+      >
+        <div className="relative flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-[#38BDF8]">
+              MCP CRM · CLIENT RETENTION
+            </p>
+            <h1 className="mt-0.5 text-2xl font-extrabold tracking-tight text-white">Client follow-ups</h1>
+            <p className="mt-0.5 text-xs text-[#CBD5E1]">
+              Click a client name to open their full conversation timeline, or resolve urgent callbacks in one click.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/crm/followups"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-bold text-white hover:bg-white/15"
             >
-              <option value="">{bn ? "বেছে নিন" : "Select"}</option>
+              <Users className="h-3.5 w-3.5" /> Lead follow-ups
+            </Link>
+            <button
+              type="button"
+              onClick={() => setOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#0EA5E9] to-[#10B981] px-4 py-2 text-xs font-extrabold text-white shadow-md hover:opacity-95 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" /> + Follow-up
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <McpAlertBar onActionComplete={() => void load()} />
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-1.5">
+          {VIEWS.map((v) => {
+            const isOverdueChip = v.id === "overdue" && (counts[v.id] ?? 0) > 0;
+            return (
+              <button
+                key={v.id}
+                type="button"
+                onClick={() => setView(v.id)}
+                className={`rounded-full border px-3 py-1 text-xs font-bold transition cursor-pointer ${
+                  view === v.id
+                    ? "border-[#0EA5E9] bg-[#0EA5E9] text-white shadow-sm"
+                    : isOverdueChip
+                      ? "border-rose-300 bg-rose-50 text-rose-700"
+                      : "border-[#E2E8F0] bg-white text-[#475569] hover:border-[#0EA5E9]"
+                }`}
+              >
+                {statusLabel(v.id, bn)} ({counts[v.id] ?? 0})
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="relative w-full sm:w-64">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]" />
+          <input
+            className="gp-input gp-input-icon-left"
+            placeholder="Search client or mobile..."
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+        </div>
+      </div>
+
+      {msg ? <AlertBanner tone="error" message={msg} /> : null}
+
+      {loading ? (
+        <EmptyState message="Loading client follow-ups..." />
+      ) : rows.length === 0 ? (
+        <EmptyState message="No client follow-ups found." />
+      ) : (
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {rows.map((row) => {
+            const name = houseName(row);
+            const hid = houseIdOf(row);
+            const mobile = houseMobile(row);
+            const avatar = houseAvatar(row);
+            const start = new Date();
+            start.setHours(0, 0, 0, 0);
+            const overdue = row.status !== "completed" && new Date(row.scheduledAt).getTime() < start.getTime();
+            return (
+              <div
+                key={row._id}
+                className={`rounded-2xl border bg-white p-4 shadow-sm space-y-3 ${
+                  overdue ? "border-rose-300 bg-rose-50/20" : "border-[#E2E8F0]"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <ClientAvatar name={name} avatarUrl={avatar} size="md" />
+                    <div className="min-w-0">
+                      {hid ? (
+                        <Link href={`/crm/client-followups/${hid}`} className="block truncate text-sm font-extrabold text-[#0284C7] hover:underline">
+                          {name}
+                        </Link>
+                      ) : (
+                        <p className="truncate text-sm font-extrabold text-[#0F172A]">{name}</p>
+                      )}
+                      <p className="text-[11px] font-semibold text-[#64748B]">{whenLabel(row.scheduledAt, bn)}</p>
+                    </div>
+                  </div>
+                  {overdue ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 border border-rose-200 px-2 py-0.5 text-[10px] font-extrabold text-rose-700">
+                      <AlertTriangle className="h-2.5 w-2.5" /> OVERDUE
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-[#F0F9FF] border border-[#BAE6FD] px-2 py-0.5 text-[10px] font-extrabold uppercase text-[#0284C7]">
+                      {statusLabel(row.status, bn)}
+                    </span>
+                  )}
+                </div>
+
+                {row.notes ? (
+                  <p className="rounded-xl border border-[#F1F5F9] bg-[#F8FAFC] p-2.5 text-xs text-[#334155]">
+                    {row.notes}
+                  </p>
+                ) : null}
+
+                <div className="flex flex-wrap items-center gap-1.5 border-t border-[#F1F5F9] pt-2.5">
+                  <select
+                    className="gp-input w-auto py-1 text-xs font-bold"
+                    value={row.status}
+                    onChange={(e) => void patchStatus(row._id, e.target.value)}
+                  >
+                    {STATUSES.map((s) => (
+                      <option key={s.id} value={s.id}>{bn ? s.bn : s.en}</option>
+                    ))}
+                  </select>
+                  {row.status !== "completed" ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void completeNext(row._id)}
+                      className="gp-btn gp-btn-primary px-2 py-1 text-[11px]"
+                    >
+                      <CheckCircle2 className="h-3 w-3" /> Done +3d
+                    </button>
+                  ) : null}
+                  {mobile ? (
+                    <>
+                      <a href={`tel:${mobile}`} className="gp-btn gp-btn-ghost px-2 py-1 text-[11px]" title={`Call ${mobile}`}>
+                        <Phone className="h-3 w-3 text-[#0284C7]" />
+                      </a>
+                      <a
+                        href={`https://wa.me/${mobile.replace(/\D/g, "")}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="gp-btn gp-btn-ghost px-2 py-1 text-[11px]"
+                        title="WhatsApp"
+                      >
+                        <MessageCircle className="h-3 w-3 text-emerald-600" />
+                      </a>
+                    </>
+                  ) : null}
+                  {hid ? (
+                    <Link href={`/crm/client-followups/${hid}`} className="gp-btn gp-btn-ghost px-2 py-1 text-[11px]">
+                      <Pencil className="h-3 w-3" /> History
+                    </Link>
+                  ) : null}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <Modal open={open} title="Schedule Client Follow-up" onClose={() => setOpen(false)}>
+        <form className="grid gap-3 sm:grid-cols-2" onSubmit={onSubmit}>
+          <Field label="Client *" className="sm:col-span-2">
+            <select className="gp-input" required value={form.houseId} onChange={(e) => setForm({ ...form, houseId: e.target.value })}>
+              <option value="">Select client</option>
               {houses.map((h) => (
                 <option key={h._id} value={h._id}>
-                  {h.name}
-                  {h.mobile ? ` · ${h.mobile}` : ""}
-                  {h.location ? ` · ${h.location}` : ""}
+                  {h.name}{h.mobile ? ` · ${h.mobile}` : ""}
                 </option>
               ))}
             </select>
           </Field>
-          <Field label={bn ? "তারিখ ও সময়" : "Date & time"}>
-            <input
-              type="datetime-local"
-              required
-              className="gp-input"
-              value={form.scheduledAt}
-              onChange={(e) => setForm({ ...form, scheduledAt: e.target.value })}
-            />
+          <Field label="Date & Time *">
+            <input type="datetime-local" required className="gp-input" value={form.scheduledAt} onChange={(e) => setForm({ ...form, scheduledAt: e.target.value })} />
           </Field>
-          <Field label={bn ? "স্ট্যাটাস" : "Status"}>
+          <Field label="Priority Alert">
+            <select className="gp-input" value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value as "urgent" | "high" | "normal" })}>
+              <option value="urgent">Urgent Alert</option>
+              <option value="high">High</option>
+              <option value="normal">Normal</option>
+            </select>
+          </Field>
+          <Field label="Channel">
+            <select className="gp-input" value={form.channel} onChange={(e) => setForm({ ...form, channel: e.target.value as "call" | "whatsapp" | "visit" | "email" | "meeting" })}>
+              <option value="call">Phone Call</option>
+              <option value="whatsapp">WhatsApp</option>
+              <option value="visit">Office Visit</option>
+              <option value="meeting">Meeting</option>
+              <option value="email">Email</option>
+            </select>
+          </Field>
+          <Field label="Status">
             <select className="gp-input" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
               {STATUSES.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {bn ? s.bn : s.en}
-                </option>
+                <option key={s.id} value={s.id}>{bn ? s.bn : s.en}</option>
               ))}
             </select>
           </Field>
-          <Field label={bn ? "নোট" : "Notes"}>
+          <Field label="Notes" className="sm:col-span-2">
             <textarea className="gp-input min-h-20" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
           </Field>
-          <div className="flex justify-end gap-2">
-            <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setOpen(false)}>
-              {bn ? "বাতিল" : "Cancel"}
-            </button>
-            <button type="submit" className="gp-btn gp-btn-primary" disabled={busy}>
-              {bn ? "সেভ" : "Save"}
-            </button>
+          <div className="sm:col-span-2 flex justify-end gap-2">
+            <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setOpen(false)}>Cancel</button>
+            <button type="submit" className="gp-btn gp-btn-primary" disabled={busy}>{busy ? "..." : "Save Follow-up"}</button>
           </div>
         </form>
       </Modal>
@@ -368,7 +437,7 @@ function FollowupsInner() {
 
 export default function ClientFollowupsPage() {
   return (
-    <Suspense fallback={<p className="p-4 text-sm text-muted">Loading...</p>}>
+    <Suspense fallback={<div className="gp-desk p-6 text-sm text-[#64748B]">Loading client follow-ups...</div>}>
       <FollowupsInner />
     </Suspense>
   );

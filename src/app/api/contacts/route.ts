@@ -4,6 +4,7 @@ import { readSession } from "@/lib/auth";
 import { requireWrite } from "@/lib/rbac";
 import { parseCoord } from "@/lib/service-field";
 import { Contact } from "@/models";
+import { sanitizeClientAvatarUrl } from "@/lib/crm-images";
 import { isEmployeeDocUrl, sanitizeCertificates } from "@/lib/employee-docs";
 
 function withSupplierAliases<T extends Record<string, unknown>>(doc: T) {
@@ -121,6 +122,9 @@ export async function POST(req: NextRequest) {
       bankRouting: body.bankRouting,
       nidFrontUrl: isEmployeeDocUrl(String(body.nidFrontUrl || "")) ? String(body.nidFrontUrl) : undefined,
       nidBackUrl: isEmployeeDocUrl(String(body.nidBackUrl || "")) ? String(body.nidBackUrl) : undefined,
+      avatarUrl: sanitizeClientAvatarUrl(body.avatarUrl) || undefined,
+      mcpPriority: ["urgent", "high", "normal"].includes(String(body.mcpPriority)) ? String(body.mcpPriority) : "normal",
+      tags: Array.isArray(body.tags) ? body.tags.map((t: unknown) => String(t).trim()).filter(Boolean).slice(0, 8) : undefined,
       certificates: sanitizeCertificates(body.certificates),
       bin: body.bin,
       tin: body.tin,
