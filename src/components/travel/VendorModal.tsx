@@ -35,6 +35,11 @@ export default function VendorModal({
 }) {
   const backdropRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -45,7 +50,7 @@ export default function VendorModal({
       if (event.key !== "Escape") return;
       // A category dropdown (portaled listbox) owns Escape while it is open.
       if (document.querySelector('[role="listbox"]')) return;
-      onClose();
+      onCloseRef.current();
     }
     document.addEventListener("keydown", onKey);
 
@@ -59,7 +64,7 @@ export default function VendorModal({
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = previousOverflow;
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open || typeof document === "undefined") return null;
 
