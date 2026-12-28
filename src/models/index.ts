@@ -198,6 +198,7 @@ const ContactSchema = new Schema(
     yearlyCollection: { type: Number, default: 0 },
     designation: String,
     department: String,
+    cardNumber: { type: String, trim: true },
     joinDate: Date,
     workType: { type: String, enum: ["field", "office", "both"] },
     speciality: String,
@@ -251,6 +252,10 @@ ContactSchema.index({ name: "text", mobile: "text" });
 ContactSchema.index({ type: 1, isActive: 1 });
 ContactSchema.index({ mobile: 1 });
 ContactSchema.index({ type: 1, name: 1 });
+ContactSchema.index(
+  { cardNumber: 1 },
+  { unique: true, partialFilterExpression: { cardNumber: { $type: "string", $gt: "" } } },
+);
 ContactSchema.index(
   { nid: 1 },
   { unique: true, partialFilterExpression: { nid: { $type: "string", $gt: "" } } },
@@ -739,6 +744,8 @@ const AttendanceSchema = new Schema(
       default: "present",
     },
     source: { type: String, enum: ["office", "field", "manual"], default: "office" },
+    punchMethod: { type: String, enum: ["card", "web_click", "manual", "zkteco"], default: "manual" },
+    cardNumber: String,
     note: String,
     isHrDemo: { type: Boolean, default: false },
   },
@@ -746,6 +753,32 @@ const AttendanceSchema = new Schema(
 );
 AttendanceSchema.index({ employeeId: 1, dateKey: 1 }, { unique: true });
 AttendanceSchema.index({ dateKey: 1, status: 1 });
+
+const EmployeeTaskSchema = new Schema(
+  {
+    employeeId: { type: Schema.Types.ObjectId, ref: "Contact", required: true, index: true },
+    employeeName: String,
+    title: { type: String, required: true, trim: true },
+    description: { type: String, default: "" },
+    category: { type: String, default: "General" },
+    priority: { type: String, enum: ["urgent", "high", "normal", "low"], default: "normal" },
+    status: {
+      type: String,
+      enum: ["pending", "in_progress", "completed", "cancelled"],
+      default: "pending",
+      index: true,
+    },
+    dueDate: Date,
+    completedAt: Date,
+    whatsappSentAt: Date,
+    whatsappSentCount: { type: Number, default: 0 },
+    assignedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    assignedByName: String,
+    isHrDemo: { type: Boolean, default: false },
+  },
+  { timestamps: true },
+);
+EmployeeTaskSchema.index({ employeeId: 1, status: 1, createdAt: -1 });
 
 const LEDGER_DOC_MODELS = {
   sale: "Sale",
@@ -1444,6 +1477,7 @@ export const CylinderMovement =
 export const Payslip = models.Payslip || model("Payslip", PayslipSchema);
 export const EmployeeLeave = models.EmployeeLeave || model("EmployeeLeave", EmployeeLeaveSchema);
 export const Attendance = models.Attendance || model("Attendance", AttendanceSchema);
+export const EmployeeTask = models.EmployeeTask || model("EmployeeTask", EmployeeTaskSchema);
 export const PaymentLedger = models.PaymentLedger || model("PaymentLedger", PaymentLedgerSchema);
 export const Lead = models.Lead || model("Lead", LeadSchema);
 export const CrmFollowUp = models.CrmFollowUp || model("CrmFollowUp", CrmFollowUpSchema);

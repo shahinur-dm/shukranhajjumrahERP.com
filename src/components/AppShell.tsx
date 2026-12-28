@@ -88,6 +88,8 @@ function safeLabel(t: ReturnType<typeof useTranslations>, locale: string, key: s
     "nav.travelPassengers": "Passport / Pax",
     "nav.travelPendingWork": "Pending Work",
     "nav.travelByCountry": "Passenger by Country",
+    "nav.hrTasks": "Tasks",
+    "nav.hrReports": "HR Reports",
   };
   return fallbacks[key] || key.split(".").pop() || key;
 }

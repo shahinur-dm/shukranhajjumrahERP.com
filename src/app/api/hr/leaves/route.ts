@@ -3,18 +3,24 @@ import { connectDB } from "@/lib/db";
 import { requireSession, requireWrite } from "@/lib/rbac";
 import { Contact, EmployeeLeave } from "@/models";
 import { leaveDays } from "@/lib/hr-records";
-import { LEAVE_ANNUAL_QUOTAS, syncLeaveToAttendance } from "@/lib/hr-smart";
+import { LEAVE_ANNUAL_QUOTAS, findLinkedEmployeeForUser, syncLeaveToAttendance } from "@/lib/hr-smart";
 import { findEmployee } from "@/lib/payroll-server";
 
 export async function GET(req: NextRequest) {
   const { session, error } = await requireSession();
   if (error || !session) return error!;
   await connectDB();
+  const canManageHr = session.role === "admin" || session.role === "manager";
+  const meEmployee = await findLinkedEmployeeForUser(session);
   const { searchParams } = new URL(req.url);
   const employeeId = searchParams.get("employeeId") || "";
   const status = searchParams.get("status") || "";
   const filter: Record<string, unknown> = {};
-  if (employeeId) filter.employeeId = employeeId;
+  if (!canManageHr && session.role !== "accountant") {
+    filter.employeeId = meEmployee?._id || "__none__";
+  } else if (employeeId) {
+    filter.employeeId = employeeId;
+  }
   if (status && status !== "all") filter.status = status;
 
   const yearStart = new Date(new Date().getFullYear(), 0, 1);
@@ -22,6 +28,7 @@ export async function GET(req: NextRequest) {
     EmployeeLeave.find(filter).sort({ from: -1, createdAt: -1 }).limit(300).lean(),
     Contact.find({ type: "employee", isActive: true })
       .select("_id name nameBn mobile whatsapp designation department avatarUrl")
+      .sort({ name: 1 })
       .lean(),
     EmployeeLeave.find({ status: "approved", from: { $gte: yearStart } })
       .select("employeeId leaveType days")
@@ -53,23 +60,37 @@ export async function GET(req: NextRequest) {
     data,
     quotas: LEAVE_ANNUAL_QUOTAS,
     usedByEmp,
+    canManageHr,
+    meEmployee,
+    employees: canManageHr || session.role === "accountant" ? employees : meEmployee ? [meEmployee] : [],
   });
 }
 
 export async function POST(req: NextRequest) {
-  const { session, error } = await requireWrite();
+  const { session, error } = await requireSession();
   if (error || !session) return error!;
   await connectDB();
+  const canManageHr = session.role === "admin" || session.role === "manager";
   const body = await req.json();
-  const employee = await findEmployee(String(body.employeeId || ""));
-  if (!employee) return NextResponse.json({ error: "missing_employee" }, { status: 400 });
+  let employee = null;
+  if (canManageHr) {
+    employee = await findEmployee(String(body.employeeId || ""));
+  } else {
+    employee = await findLinkedEmployeeForUser(session);
+  }
+  if (!employee) {
+    return NextResponse.json(
+      { error: "missing_employee", message: "Link your staff profile to submit leave requests." },
+      { status: 400 },
+    );
+  }
   const from = new Date(body.from);
   const to = new Date(body.to);
   if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to < from) {
     return NextResponse.json({ error: "invalid_dates" }, { status: 400 });
   }
   const days = Number(body.days || leaveDays(from, to));
-  const nextStatus = body.status === "approved" ? "approved" : "pending";
+  const nextStatus = canManageHr && body.status === "approved" ? "approved" : "pending";
   const row = await EmployeeLeave.create({
     employeeId: employee._id,
     employeeName: employee.name || employee.nameBn,
@@ -100,6 +121,9 @@ export async function POST(req: NextRequest) {
 export async function PUT(req: NextRequest) {
   const { session, error } = await requireWrite();
   if (error || !session) return error!;
+  if (session.role !== "admin" && session.role !== "manager") {
+    return NextResponse.json({ error: "forbidden" }, { status: 403 });
+  }
   await connectDB();
   const body = await req.json();
   const id = String(body.id || body._id || "");
@@ -131,6 +155,9 @@ export async function PUT(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const { session, error } = await requireWrite();
   if (error || !session) return error!;
+  if (session.role !== "admin" && session.role !== "manager") {
+    return NextResponse.json({ error: "forbidden" }, { status: 403 });
+  }
   await connectDB();
   const id = new URL(req.url).searchParams.get("id") || "";
   if (!id) return NextResponse.json({ error: "missing_id" }, { status: 400 });

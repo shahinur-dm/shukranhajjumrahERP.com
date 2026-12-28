@@ -79,6 +79,8 @@ export default function HrLeavesPage() {
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
+  const [canManageHr, setCanManageHr] = useState(true);
+  const [meEmployee, setMeEmployee] = useState<Employee | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [deciding, setDeciding] = useState("");
@@ -97,14 +99,13 @@ export default function HrLeavesPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [l, e] = await Promise.all([
-        fetch("/api/hr/leaves").then((r) => r.json()),
-        fetch("/api/contacts?type=employee&limit=200").then((r) => r.json()),
-      ]);
+      const l = await fetch("/api/hr/leaves").then((r) => r.json());
       setRows(l.data || []);
       if (l.quotas) setQuotas(l.quotas);
       if (l.usedByEmp) setUsedByEmp(l.usedByEmp);
-      setEmployees(e.data || []);
+      setCanManageHr(l.canManageHr !== undefined ? Boolean(l.canManageHr) : true);
+      setMeEmployee(l.meEmployee || null);
+      setEmployees(l.employees || []);
       setError("");
     } catch {
       setRows([]);
@@ -124,14 +125,22 @@ export default function HrLeavesPage() {
 
   function openCreate() {
     const today = calendarDateDhaka();
-    setForm({ employeeId: "", leaveType: "casual", from: today, to: today, reason: "", autoApprove: false });
+    setForm({
+      employeeId: !canManageHr && meEmployee ? meEmployee._id : "",
+      leaveType: "casual",
+      from: today,
+      to: today,
+      reason: "",
+      autoApprove: false,
+    });
     setError("");
     setOpen(true);
   }
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!form.employeeId || !form.from || !form.to) {
+    const targetEmpId = !canManageHr && meEmployee ? meEmployee._id : form.employeeId;
+    if (!targetEmpId || !form.from || !form.to) {
       setError("Employee and dates are required.");
       return;
     }
@@ -142,12 +151,12 @@ export default function HrLeavesPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          employeeId: form.employeeId,
+          employeeId: targetEmpId,
           leaveType: form.leaveType,
           from: form.from,
           to: form.to,
           reason: form.reason,
-          status: form.autoApprove ? "approved" : "pending",
+          status: canManageHr && form.autoApprove ? "approved" : "pending",
         }),
       });
       const json = await res.json();
@@ -287,7 +296,7 @@ export default function HrLeavesPage() {
                 placeholder="Search employee / reason..."
               />
             </label>
-            {pendingN > 0 ? (
+            {canManageHr && pendingN > 0 ? (
               <button
                 type="button"
                 disabled={busy}
@@ -476,30 +485,36 @@ export default function HrLeavesPage() {
                 </div>
 
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-100 pt-2.5">
-                  <div className="flex items-center gap-1.5">
-                    {row.status !== "approved" ? (
-                      <button
-                        type="button"
-                        disabled={deciding === row._id}
-                        onClick={() => void decide(row._id, "approved")}
-                        className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
-                      >
-                        <Check className="h-3.5 w-3.5" /> Approve
-                      </button>
-                    ) : null}
-                    {row.status !== "rejected" ? (
-                      <button
-                        type="button"
-                        disabled={deciding === row._id}
-                        onClick={() => void decide(row._id, "rejected")}
-                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
-                      >
-                        <X className="h-3.5 w-3.5" /> Reject
-                      </button>
-                    ) : null}
-                  </div>
+                  {canManageHr ? (
+                    <div className="flex items-center gap-1.5">
+                      {row.status !== "approved" ? (
+                        <button
+                          type="button"
+                          disabled={deciding === row._id}
+                          onClick={() => void decide(row._id, "approved")}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                        >
+                          <Check className="h-3.5 w-3.5" /> Approve
+                        </button>
+                      ) : null}
+                      {row.status !== "rejected" ? (
+                        <button
+                          type="button"
+                          disabled={deciding === row._id}
+                          onClick={() => void decide(row._id, "rejected")}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                        >
+                          <X className="h-3.5 w-3.5" /> Reject
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      {row.status === "pending" ? "Awaiting HR approval" : "Synced with HR"}
+                    </span>
+                  )}
                   <div className="flex items-center gap-1">
-                    {waHref ? (
+                    {waHref && canManageHr ? (
                       <a
                         href={waHref}
                         target="_blank"
@@ -509,15 +524,17 @@ export default function HrLeavesPage() {
                         <MessageCircle className="h-3 w-3" /> Notify
                       </a>
                     ) : null}
-                    <button
-                      type="button"
-                      disabled={deciding === row._id}
-                      onClick={() => void removeLeave(row._id)}
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-                      title="Delete Leave Request"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    {canManageHr ? (
+                      <button
+                        type="button"
+                        disabled={deciding === row._id}
+                        onClick={() => void removeLeave(row._id)}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                        title="Delete Leave Request"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    ) : null}
                   </div>
                 </div>
               </article>
@@ -528,21 +545,27 @@ export default function HrLeavesPage() {
 
       <Modal open={open} title="Request / Log Employee Leave" onClose={() => setOpen(false)}>
         <form onSubmit={onSubmit} className="grid gap-3 sm:grid-cols-2">
-          <Field label="Employee *" className="sm:col-span-2">
-            <select
-              className="gp-input"
-              required
-              value={form.employeeId}
-              onChange={(e) => setForm({ ...form, employeeId: e.target.value })}
-            >
-              <option value="">Select employee...</option>
-              {employees.map((emp) => (
-                <option key={emp._id} value={emp._id}>
-                  {emp.name} {emp.designation ? `— ${emp.designation}` : ""}
-                </option>
-              ))}
-            </select>
-          </Field>
+          {canManageHr ? (
+            <Field label="Employee *" className="sm:col-span-2">
+              <select
+                className="gp-input"
+                required
+                value={form.employeeId}
+                onChange={(e) => setForm({ ...form, employeeId: e.target.value })}
+              >
+                <option value="">Select employee...</option>
+                {employees.map((emp) => (
+                  <option key={emp._id} value={emp._id}>
+                    {emp.name} {emp.designation ? `— ${emp.designation}` : ""}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ) : (
+            <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800">
+              Employee: {meEmployee?.name || "Your Profile"}
+            </div>
+          )}
 
           <Field label="Leave Type">
             <select className="gp-input" value={form.leaveType} onChange={(e) => setForm({ ...form, leaveType: e.target.value })}>
@@ -575,14 +598,16 @@ export default function HrLeavesPage() {
           <Field label="Reason" className="sm:col-span-2">
             <textarea className="gp-input min-h-16" value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} placeholder="Reason or notes..." />
           </Field>
-          <label className="sm:col-span-2 flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={form.autoApprove}
-              onChange={(e) => setForm({ ...form, autoApprove: e.target.checked })}
-            />
-            Approve immediately & auto-sync leave dates to Attendance
-          </label>
+          {canManageHr ? (
+            <label className="sm:col-span-2 flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.autoApprove}
+                onChange={(e) => setForm({ ...form, autoApprove: e.target.checked })}
+              />
+              Approve immediately & auto-sync leave dates to Attendance
+            </label>
+          ) : null}
           <div className="sm:col-span-2 flex justify-end gap-2 pt-1">
             <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setOpen(false)}>
               Cancel

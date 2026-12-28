@@ -135,6 +135,8 @@ export const MODULE_TREE: ModuleNode[] = [
       { key: "leaves", label: "Leaves", actions: ["view", "create", "edit", "delete"] },
       { key: "attendance", label: "Attendance", actions: ["view", "create", "edit"] },
       { key: "payroll", label: "Payroll", actions: ["view", "create", "edit", "payroll_approve", "print", "export"] },
+      { key: "hr-tasks", label: "HR Tasks", actions: ["view", "create", "edit", "delete"] },
+      { key: "hr-reports", label: "HR Reports", actions: ["view", "print", "export"] },
     ],
   },
   { key: "purchases", label: "Purchases", actions: ["view", "create", "edit", "delete", "print", "export"] },
@@ -231,6 +233,8 @@ export function pageRequirement(pathname: string): string[] | null {
   if (p === "/pos" || p.startsWith("/pos/")) return ["pos"];
   if (p.startsWith("/hr/leaves")) return ["leaves"];
   if (p.startsWith("/hr/attendance")) return ["attendance"];
+  if (p.startsWith("/hr/tasks")) return ["hr-tasks"];
+  if (p.startsWith("/hr/reports")) return ["hr-reports", "reports"];
   if (p.startsWith("/hr/")) return ["payroll"];
   if (p.startsWith("/expenses")) return ["expenses"];
   if (p.startsWith("/reports")) return ["reports"];
@@ -472,9 +476,12 @@ export function apiRequirement(method: string, pathname: string, search: URLSear
   if (rest.startsWith("/pos")) return { modules: ["pos"], action: generic };
 
   if (rest.startsWith("/hr/leaves")) return { modules: ["leaves"], action: generic };
+  if (rest.startsWith("/hr/attendance/punch")) return { modules: ["attendance"], action: "view" };
   if (rest.startsWith("/hr/attendance")) return { modules: ["attendance"], action: generic };
+  if (rest.startsWith("/hr/tasks")) return { modules: ["hr-tasks"], action: generic };
+  if (rest.startsWith("/hr/reports")) return { modules: ["hr-reports", "reports"], action: generic };
   if (rest.startsWith("/payroll") || rest.startsWith("/payslips")) return { modules: ["payroll"], action: generic };
-  if (rest === "/hr" || rest.startsWith("/hr/")) return { modules: ["payroll"], action: generic };
+  if (rest === "/hr" || rest.startsWith("/hr/")) return { modules: ["payroll", "attendance", "leaves"], action: "view" };
 
   if (rest.startsWith("/purchases")) return { modules: ["purchases"], action: generic };
   if (rest.startsWith("/expenses")) return { modules: ["expenses"], action: generic };

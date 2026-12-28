@@ -80,6 +80,27 @@ export async function ensureAccessRoles(): Promise<void> {
         { upsert: true },
       );
     }
+
+    const hrTasksSeeded = await AccessMeta.findOne({ key: "hrTasksAndPartialV1" }).lean();
+    if (!hrTasksSeeded) {
+      for (const roleKey of SYSTEM_ROLE_KEYS) {
+        const grants = defaultGrantsFor(roleKey);
+        const setFields: Record<string, unknown> = {};
+        for (const modKey of ["attendance", "leaves", "hr-tasks", "hr-reports"]) {
+          if (grants[modKey]?.length) {
+            setFields[`grants.${modKey}`] = grants[modKey];
+          }
+        }
+        if (Object.keys(setFields).length) {
+          await AccessRole.updateOne({ key: roleKey }, { $set: setFields });
+        }
+      }
+      await AccessMeta.updateOne(
+        { key: "hrTasksAndPartialV1" },
+        { $setOnInsert: { value: 1 } },
+        { upsert: true },
+      );
+    }
   })();
   try {
     await seedPromise;

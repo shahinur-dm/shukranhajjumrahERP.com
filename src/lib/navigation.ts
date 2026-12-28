@@ -86,6 +86,8 @@ export const NAV_TREE: NavItem[] = [
       { href: "/hr/attendance", labelKey: "nav.attendance", moduleId: "payroll" },
       { href: "/hr/payroll", labelKey: "nav.payroll", icon: CalendarDays, moduleId: "payroll" },
       { href: "/contacts/payslips", labelKey: "nav.payslips", icon: Receipt, moduleId: "payroll" },
+      { href: "/hr/tasks", labelKey: "nav.hrTasks", icon: ListChecks, moduleId: "hr-tasks" },
+      { href: "/hr/reports", labelKey: "nav.hrReports", icon: BarChart3, moduleId: "hr-reports" },
     ],
   },
   {
@@ -136,6 +138,9 @@ const VIEWER_HREFS = new Set([
   "/travel/invoices",
   "/travel/finance",
   "/contacts/customers",
+  "/hr/attendance",
+  "/hr/leaves",
+  "/hr/tasks",
   "/hr/arm",
   "/reports/profit-loss",
   "/profile",
@@ -158,6 +163,9 @@ const CASHIER_HREFS = new Set([
   "/pos",
   "/sales/quotations",
   "/sales",
+  "/hr/attendance",
+  "/hr/leaves",
+  "/hr/tasks",
   "/profile",
 ]);
 
@@ -180,6 +188,8 @@ const ACCOUNTANT_HREFS = new Set([
   "/contacts/employees",
   "/hr/leaves",
   "/hr/attendance",
+  "/hr/tasks",
+  "/hr/reports",
   "/purchases",
   "/expenses",
   "/reports/profit-loss",

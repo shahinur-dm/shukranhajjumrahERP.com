@@ -1,4 +1,4 @@
-import { Attendance, Business, Contact, EmployeeLeave, Expense, Payslip, nextSeq } from "@/models";
+import { Attendance, Business, Contact, EmployeeLeave, EmployeeTask, Expense, Payslip, nextSeq } from "@/models";
 import { makeDemoAvatarSvg } from "@/lib/crm-images";
 import {
   computeAttendanceTiming,
@@ -16,9 +16,47 @@ function prevPeriodKey(periodKey: string) {
 }
 
 export async function seedHrDemoData(actorId: string) {
-  const existing = await Contact.countDocuments({ type: "employee", isHrDemo: true, isActive: true });
-  if (existing > 0) {
-    return { alreadySeeded: true, employees: existing };
+  const existingEmps = await Contact.find({ type: "employee", isHrDemo: true, isActive: true })
+    .select("_id name cardNumber")
+    .lean();
+  if (existingEmps.length > 0) {
+    // Backfill cardNumbers and demo tasks if this DB already had earlier HR demo staff
+    for (let i = 0; i < existingEmps.length; i++) {
+      const emp = existingEmps[i];
+      if (!(emp as { cardNumber?: string }).cardNumber) {
+        await Contact.updateOne(
+          { _id: emp._id },
+          { $set: { cardNumber: `EMP-${101 + i}` } },
+        ).catch(() => null);
+      }
+    }
+    const existingTasks = await EmployeeTask.countDocuments({ isHrDemo: true });
+    if (existingTasks === 0) {
+      const now = new Date();
+      const dayRel = (delta: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + delta);
+      const defs = [
+        { title: "Finalize January Umrah Group Hotel & Maktab Rooming List", category: "Umrah Operations", priority: "urgent", status: "in_progress", dueDate: dayRel(1) },
+        { title: "Re-issue Saudia PNR SV8K9L & Verify BMET Smart Card", category: "Ticketing", priority: "high", status: "pending", dueDate: dayRel(1) },
+        { title: "Coordinate Ziyarat Bus & Mutawiff Briefing for 15-Pax Group", category: "Umrah Operations", priority: "normal", status: "completed", dueDate: dayRel(-1), completedAt: now, whatsappSentAt: dayRel(-1), whatsappSentCount: 1 },
+        { title: "Reconcile Weekly Agent Ledger & Airline Consolidator Payables", category: "Accounts & BMET", priority: "high", status: "completed", dueDate: dayRel(0), completedAt: now, whatsappSentAt: dayRel(-1), whatsappSentCount: 1 },
+        { title: "Submit 8 Pending Saudi E-Visa Enjaz Applications", category: "Visa & Passport", priority: "urgent", status: "pending", dueDate: dayRel(0) },
+        { title: "Airport Departure Escort for SV-805 Evening Batch", category: "Airport Protocol", priority: "normal", status: "in_progress", dueDate: dayRel(0), whatsappSentAt: now, whatsappSentCount: 1 },
+      ];
+      await EmployeeTask.insertMany(
+        defs.map((d, idx) => {
+          const emp = existingEmps[idx % existingEmps.length];
+          return {
+            employeeId: emp._id,
+            employeeName: emp.name,
+            ...d,
+            assignedBy: actorId,
+            assignedByName: "Shukran Admin",
+            isHrDemo: true,
+          };
+        }),
+      );
+    }
+    return { alreadySeeded: true, employees: existingEmps.length };
   }
 
   await Business.updateOne(
@@ -33,6 +71,7 @@ export async function seedHrDemoData(actorId: string) {
   const staffSeed = [
     {
       name: "Tariqul Islam",
+      cardNumber: "EMP-101",
       mobile: "01711334455",
       whatsapp: "01711334455",
       email: "tariqul.ops@shukran.example.com",
@@ -62,6 +101,7 @@ export async function seedHrDemoData(actorId: string) {
     },
     {
       name: "Nusrat Jahan",
+      cardNumber: "EMP-102",
       mobile: "01819223344",
       whatsapp: "01819223344",
       email: "nusrat.gds@shukran.example.com",
@@ -91,6 +131,7 @@ export async function seedHrDemoData(actorId: string) {
     },
     {
       name: "Hafez Maulana Abdullah",
+      cardNumber: "EMP-103",
       mobile: "01755667788",
       whatsapp: "01755667788",
       email: "abdullah.guide@shukran.example.com",
@@ -120,6 +161,7 @@ export async function seedHrDemoData(actorId: string) {
     },
     {
       name: "Kamrul Hasan",
+      cardNumber: "EMP-104",
       mobile: "01911445566",
       whatsapp: "01911445566",
       email: "kamrul.acc@shukran.example.com",
@@ -149,6 +191,7 @@ export async function seedHrDemoData(actorId: string) {
     },
     {
       name: "Farhana Yasmin",
+      cardNumber: "EMP-105",
       mobile: "01677889900",
       whatsapp: "01677889900",
       email: "farhana.visa@shukran.example.com",
@@ -178,6 +221,7 @@ export async function seedHrDemoData(actorId: string) {
     },
     {
       name: "Sajib Ahmed",
+      cardNumber: "EMP-106",
       mobile: "01533445566",
       whatsapp: "01533445566",
       email: "sajib.airport@shukran.example.com",
@@ -411,11 +455,106 @@ export async function seedHrDemoData(actorId: string) {
     }
   }
 
+  // Seed Employee Tasks for HR Task Management + WhatsApp Dispatch
+  const taskSeeds = [
+    employees[0] && {
+      employeeId: employees[0]._id,
+      employeeName: employees[0].name,
+      title: "Finalize January Umrah Group Hotel & Maktab Rooming List",
+      description: "Confirm Makkah & Madinah hotel vouchers and send final rooming list before 5 PM.",
+      category: "Umrah Operations",
+      priority: "urgent",
+      status: "in_progress",
+      dueDate: dayRel(1),
+      assignedBy: actorId,
+      assignedByName: "Shukran Admin",
+      isHrDemo: true,
+    },
+    employees[1] && {
+      employeeId: employees[1]._id,
+      employeeName: employees[1].name,
+      title: "Re-issue Saudia PNR SV8K9L & Verify BMET Smart Card",
+      description: "Send updated E-Ticket PDF to passenger and confirm terminal timing.",
+      category: "Ticketing",
+      priority: "high",
+      status: "pending",
+      dueDate: dayRel(1),
+      assignedBy: actorId,
+      assignedByName: "Shukran Admin",
+      isHrDemo: true,
+    },
+    employees[2] && {
+      employeeId: employees[2]._id,
+      employeeName: employees[2].name,
+      title: "Coordinate Ziyarat Bus & Mutawiff Briefing for 15-Pax Group",
+      description: "Prepare Dua checklist, Zamzam tags, and HSIA terminal greeting desk.",
+      category: "Umrah Operations",
+      priority: "normal",
+      status: "completed",
+      dueDate: dayRel(-1),
+      completedAt: now,
+      whatsappSentAt: dayRel(-1),
+      whatsappSentCount: 1,
+      assignedBy: actorId,
+      assignedByName: "Shukran Admin",
+      isHrDemo: true,
+    },
+    employees[3] && {
+      employeeId: employees[3]._id,
+      employeeName: employees[3].name,
+      title: "Reconcile Weekly Agent Ledger & Airline Consolidator Payables",
+      description: "Match DBBL/IBBL bank receipts with Master Due List outstanding invoices.",
+      category: "Accounts & BMET",
+      priority: "high",
+      status: "completed",
+      dueDate: dayRel(0),
+      completedAt: now,
+      whatsappSentAt: dayRel(-1),
+      whatsappSentCount: 1,
+      assignedBy: actorId,
+      assignedByName: "Shukran Admin",
+      isHrDemo: true,
+    },
+    employees[4] && {
+      employeeId: employees[4]._id,
+      employeeName: employees[4].name,
+      title: "Submit 8 Pending Saudi E-Visa Enjaz Applications",
+      description: "Verify passport validity >= 6 months and attach biometric slip.",
+      category: "Visa & Passport",
+      priority: "urgent",
+      status: "pending",
+      dueDate: dayRel(0),
+      assignedBy: actorId,
+      assignedByName: "Shukran Admin",
+      isHrDemo: true,
+    },
+    employees[5] && {
+      employeeId: employees[5]._id,
+      employeeName: employees[5].name,
+      title: "Airport Departure Escort for SV-805 Evening Batch",
+      description: "Arrive HSIA Gate 2 two hours prior, assist elderly pilgrims with wheelchairs.",
+      category: "Airport Protocol",
+      priority: "normal",
+      status: "in_progress",
+      dueDate: dayRel(0),
+      whatsappSentAt: now,
+      whatsappSentCount: 1,
+      assignedBy: actorId,
+      assignedByName: "Shukran Admin",
+      isHrDemo: true,
+    },
+  ].filter(Boolean) as Record<string, unknown>[];
+
+  if (taskSeeds.length) {
+    await EmployeeTask.insertMany(taskSeeds);
+  }
+
   return {
     alreadySeeded: false,
     employees: employees.length,
     attendance: attendanceDocs.length,
     leaves: leaveSeeds.length,
+    tasks: taskSeeds.length,
     payslips: createdSlips,
     todayStr,
   };
@@ -425,10 +564,11 @@ export async function clearHrDemoData() {
   const demoSlips = await Payslip.find({ isHrDemo: true }).select("_id expenseId").lean();
   const expenseIds = demoSlips.map((s) => s.expenseId).filter(Boolean);
 
-  const [empRes, attRes, lvRes, slipRes, expRes] = await Promise.all([
+  const [empRes, attRes, lvRes, taskRes, slipRes, expRes] = await Promise.all([
     Contact.deleteMany({ type: "employee", isHrDemo: true }),
     Attendance.deleteMany({ isHrDemo: true }),
     EmployeeLeave.deleteMany({ isHrDemo: true }),
+    EmployeeTask.deleteMany({ isHrDemo: true }),
     Payslip.deleteMany({ isHrDemo: true }),
     expenseIds.length ? Expense.deleteMany({ _id: { $in: expenseIds } }) : Promise.resolve({ deletedCount: 0 }),
   ]);
@@ -437,6 +577,7 @@ export async function clearHrDemoData() {
     employeesDeleted: empRes.deletedCount || 0,
     attendanceDeleted: attRes.deletedCount || 0,
     leavesDeleted: lvRes.deletedCount || 0,
+    tasksDeleted: taskRes.deletedCount || 0,
     payslipsDeleted: slipRes.deletedCount || 0,
     expensesDeleted: expRes.deletedCount || 0,
   };

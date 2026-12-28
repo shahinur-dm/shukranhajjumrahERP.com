@@ -4,10 +4,16 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
+  Award,
   BarChart3,
   CalendarCheck2,
   CheckCircle2,
   Clock,
+  CreditCard,
+  Crown,
+  Fingerprint,
+  LogIn,
+  LogOut,
   MessageCircle,
   Sparkles,
   Trash2,
@@ -30,6 +36,8 @@ type AttendanceRow = {
   mobile?: string;
   whatsapp?: string;
   avatarUrl?: string;
+  cardNumber?: string;
+  punchMethod?: string;
   dateKey: string;
   punchIn?: string;
   punchOut?: string;
@@ -53,6 +61,8 @@ type Employee = {
   whatsapp?: string;
   avatarUrl?: string;
   workType?: string;
+  cardNumber?: string;
+  userId?: string;
   isHrDemo?: boolean;
 };
 
@@ -71,6 +81,28 @@ type MonthlyRow = {
     overtimeHours: number;
     attendanceRate: number;
   } | null;
+};
+
+type LeaderboardEntry = {
+  rank: number;
+  employeeId: string;
+  name: string;
+  designation: string;
+  department: string;
+  avatarUrl: string;
+  cardNumber: string;
+  totalMinutes: number;
+  totalHours: number;
+  overtimeMinutes: number;
+  overtimeHours: number;
+  presentDays: number;
+  halfDays: number;
+  absentDays: number;
+  leaveDaysCount: number;
+  lateCount: number;
+  attendanceRate: number;
+  tasksTotal: number;
+  tasksCompleted: number;
 };
 
 function todayKey() {
@@ -100,6 +132,13 @@ const STATUS_STYLE: Record<string, string> = {
   holiday: "bg-violet-50 text-violet-700 border-violet-200",
 };
 
+const METHOD_BADGE: Record<string, string> = {
+  card: "bg-indigo-50 text-indigo-700 border-indigo-200",
+  web_click: "bg-cyan-50 text-cyan-700 border-cyan-200",
+  zkteco: "bg-violet-50 text-violet-700 border-violet-200",
+  manual: "bg-slate-50 text-slate-600 border-slate-200",
+};
+
 export default function HrAttendancePage() {
   const [tab, setTab] = useState<"daily" | "monthly">("daily");
   const [dateKey, setDateKey] = useState(todayKey());
@@ -107,10 +146,24 @@ export default function HrAttendancePage() {
   const [rows, setRows] = useState<AttendanceRow[]>([]);
   const [monthlyRows, setMonthlyRows] = useState<MonthlyRow[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
+  const [meEmployee, setMeEmployee] = useState<Employee | null>(null);
+  const [myTodayRow, setMyTodayRow] = useState<AttendanceRow | null>(null);
+  const [unlinkedEmployees, setUnlinkedEmployees] = useState<Employee[]>([]);
+  const [linkEmpId, setLinkEmpId] = useState("");
+  const [canManageHr, setCanManageHr] = useState(true);
+  const [leaderboard, setLeaderboard] = useState<{
+    periodKey: string;
+    winner: LeaderboardEntry | null;
+    podium: LeaderboardEntry[];
+  }>({ periodKey: currentPeriodKey(), winner: null, podium: [] });
   const [rulesInfo, setRulesInfo] = useState({ officeStartTime: "09:00", officeEndTime: "18:00", graceMinutes: 15 });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+  const [cardInput, setCardInput] = useState("");
+  const [cardEditingId, setCardEditingId] = useState("");
+  const [cardDraft, setCardDraft] = useState("");
   const [form, setForm] = useState({
     employeeId: "",
     punchIn: "09:00",
@@ -122,21 +175,27 @@ export default function HrAttendancePage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [attRes, empRes, monthRes] = await Promise.all([
+      const [attRes, monthRes, punchRes] = await Promise.all([
         fetch(`/api/hr/attendance?date=${dateKey}`).then((r) => r.json()),
-        fetch("/api/contacts?type=employee&limit=200").then((r) => r.json()),
         fetch(`/api/hr/attendance?month=${monthKey}`).then((r) => r.json()),
+        fetch(`/api/hr/attendance/punch?date=${todayKey()}`).then((r) => r.json()),
       ]);
       setRows(attRes.data || []);
       if (attRes.rules) setRulesInfo(attRes.rules);
-      setEmployees(empRes.data || []);
+      if (attRes.employees) setEmployees(attRes.employees);
+      setCanManageHr(attRes.canManageHr !== undefined ? Boolean(attRes.canManageHr) : true);
+      setMeEmployee(punchRes.meEmployee || attRes.meEmployee || null);
+      setMyTodayRow(punchRes.todayRow || null);
+      setUnlinkedEmployees(punchRes.unlinkedEmployees || []);
       setMonthlyRows(monthRes.monthly || []);
+      const activeBoard = tab === "monthly" ? monthRes.leaderboard : attRes.leaderboard || monthRes.leaderboard;
+      if (activeBoard) setLeaderboard(activeBoard);
     } catch {
-      setMsg("Could not load attendance data.");
+      setErr("Could not load attendance data.");
     } finally {
       setLoading(false);
     }
-  }, [dateKey, monthKey]);
+  }, [dateKey, monthKey, tab]);
 
   useEffect(() => {
     const t = window.setTimeout(() => void load(), 0);
@@ -160,6 +219,7 @@ export default function HrAttendancePage() {
   async function saveRow(payload: Record<string, unknown>) {
     setBusy(String(payload.employeeId || "new"));
     setMsg("");
+    setErr("");
     try {
       const res = await fetch("/api/hr/attendance", {
         method: "POST",
@@ -167,11 +227,76 @@ export default function HrAttendancePage() {
         body: JSON.stringify(payload),
       });
       const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "fail");
+      if (!res.ok) throw new Error(json.message || json.error || "fail");
       setMsg("Attendance recorded with auto late/overtime calculation.");
       await load();
-    } catch {
-      setMsg("Could not save attendance.");
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not save attendance.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function runPunch(payload: { mode: "card" | "self"; cardNumber?: string; employeeId?: string; direction?: "in" | "out" }) {
+    setBusy("punch");
+    setMsg("");
+    setErr("");
+    try {
+      const res = await fetch("/api/hr/attendance/punch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...payload, dateKey }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.message || json.error || "Punch failed");
+      const label = json.action === "punch_out" ? "Punched OUT" : "Punched IN";
+      const tm = timeValue(json.action === "punch_out" ? json.data?.punchOut : json.data?.punchIn);
+      setMsg(`${json.employee?.name || "Staff"} ${label} at ${tm || "now"} — today's attendance updated immediately.`);
+      if (payload.mode === "card") setCardInput("");
+      await load();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not process punch.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function linkMyProfile() {
+    if (!linkEmpId) return;
+    setBusy("link_self");
+    setErr("");
+    try {
+      const res = await fetch("/api/hr/attendance/punch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "link_self", employeeId: linkEmpId }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.message || json.error || "Link failed");
+      setMsg("Your ERP account is now linked for 1-Click Check-In / Check-Out.");
+      await load();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not link profile.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function saveCardNumber(employeeId: string) {
+    setBusy("card_" + employeeId);
+    setErr("");
+    try {
+      const res = await fetch("/api/hr/attendance/punch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "assign_card", employeeId, cardNumber: cardDraft }),
+      });
+      if (!res.ok) throw new Error("Failed to save Card ID");
+      setCardEditingId("");
+      setMsg(`Updated Card ID ${cardDraft ? `(${cardDraft.toUpperCase()})` : ""} successfully.`);
+      await load();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not save Card ID.");
     } finally {
       setBusy("");
     }
@@ -180,6 +305,7 @@ export default function HrAttendancePage() {
   async function runSmartAction(action: "bulk_mark_present" | "sync_approved_leaves" | "quick_attendance", extra: Record<string, unknown> = {}) {
     setBusy(action + String(extra.employeeId || ""));
     setMsg("");
+    setErr("");
     try {
       const res = await fetch("/api/hr/smart", {
         method: "POST",
@@ -197,7 +323,7 @@ export default function HrAttendancePage() {
       }
       await load();
     } catch {
-      setMsg("Could not complete smart attendance action.");
+      setErr("Could not complete smart attendance action.");
     } finally {
       setBusy("");
     }
@@ -226,13 +352,17 @@ export default function HrAttendancePage() {
       status: form.status,
       note: form.note,
       source: "office",
+      punchMethod: "manual",
     });
   }
 
+  const winner = leaderboard.winner;
+
   return (
-    <div className="gp-desk space-y-4">
+    <div className="gp-desk space-y-3.5">
+      {/* Command Center Hero */}
       <section
-        className="relative shrink-0 overflow-hidden rounded-2xl border border-[#1E293B] px-5 py-5 text-white shadow-[0_18px_40px_rgba(11,17,32,0.28)]"
+        className="relative shrink-0 overflow-hidden rounded-2xl border border-[#1E293B] px-5 py-4 text-white shadow-[0_18px_40px_rgba(11,17,32,0.28)]"
         style={{ background: "linear-gradient(125deg, #0B1120 0%, #0F293A 50%, #111D38 100%)" }}
       >
         <div
@@ -242,11 +372,13 @@ export default function HrAttendancePage() {
         <div className="relative flex flex-wrap items-center justify-between gap-4">
           <div>
             <p className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.2em] text-emerald-300">
-              <Sparkles className="h-3.5 w-3.5" /> SHUKRAN SMART HR · AUTOMATED ATTENDANCE & OVERTIME
+              <Sparkles className="h-3.5 w-3.5" /> SHUKRAN SMART HR · CARD PUNCH, SELF CHECK-IN & WORK-HOURS LEADERBOARD
             </p>
-            <h1 className="mt-1 text-2xl font-extrabold tracking-tight !text-white">Attendance Command Center</h1>
-            <p className="mt-1 text-xs text-slate-300">
-              Shift: {rulesInfo.officeStartTime} – {rulesInfo.officeEndTime} ({rulesInfo.graceMinutes}m grace) · Auto late & overtime synced to Payroll.
+            <h1 className="mt-1 text-xl font-extrabold tracking-tight !text-white sm:text-2xl">
+              Attendance Command Center
+            </h1>
+            <p className="mt-0.5 text-xs text-slate-300">
+              Shift: {rulesInfo.officeStartTime} – {rulesInfo.officeEndTime} ({rulesInfo.graceMinutes}m grace) · Instant Card Punch &amp; 1-Click ERP Attendance.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -275,14 +407,14 @@ export default function HrAttendancePage() {
             {tab === "daily" ? (
               <input
                 type="date"
-                className="h-10 rounded-xl border border-white/20 bg-white/10 px-3 text-xs font-bold text-white"
+                className="h-9 rounded-xl border border-white/20 bg-white/10 px-3 text-xs font-bold text-white"
                 value={dateKey}
                 onChange={(e) => setDateKey(e.target.value)}
               />
             ) : (
               <input
                 type="month"
-                className="h-10 rounded-xl border border-white/20 bg-white/10 px-3 text-xs font-bold text-white"
+                className="h-9 rounded-xl border border-white/20 bg-white/10 px-3 text-xs font-bold text-white"
                 value={monthKey}
                 onChange={(e) => setMonthKey(e.target.value)}
               />
@@ -300,10 +432,194 @@ export default function HrAttendancePage() {
       />
 
       {msg ? (
-        <p className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-800">
+        <p className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800">
           <CheckCircle2 className="h-4 w-4 shrink-0" /> {msg}
         </p>
       ) : null}
+      {err ? (
+        <p className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-800">
+          <AlertTriangle className="h-4 w-4 shrink-0" /> {err}
+        </p>
+      ) : null}
+
+      {/* Dual Automation Strip: Left = 1-Click ERP Self Check-In / Card Terminal, Right = Employee of the Month (Work Hours) */}
+      <div className="grid gap-3 lg:grid-cols-12">
+        {/* Instant Card Punch & 1-Click ERP Attendance */}
+        <div className="rounded-2xl border border-sky-200 bg-gradient-to-br from-sky-50/70 via-white to-emerald-50/60 p-4 shadow-sm lg:col-span-7 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-emerald-500 text-white shadow-sm">
+                <Fingerprint className="h-4 w-4" />
+              </span>
+              <div>
+                <h2 className="text-sm font-extrabold text-slate-900">
+                  Instant Card Punch &amp; 1-Click ERP Attendance
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  Punch RFID card ID or click once below — attendance records instantly for {dateKey}.
+                </p>
+              </div>
+            </div>
+            {meEmployee ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {!myTodayRow?.punchIn ? (
+                  <button
+                    type="button"
+                    disabled={busy === "punch"}
+                    onClick={() => void runPunch({ mode: "self", direction: "in" })}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 px-3.5 text-xs font-extrabold text-white shadow-md shadow-emerald-500/20 hover:brightness-110 cursor-pointer"
+                  >
+                    <LogIn className="h-3.5 w-3.5" /> 1-Click Check In ({meEmployee.name.split(" ")[0]})
+                  </button>
+                ) : !myTodayRow.punchOut ? (
+                  <button
+                    type="button"
+                    disabled={busy === "punch"}
+                    onClick={() => void runPunch({ mode: "self", direction: "out" })}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3.5 text-xs font-extrabold text-white shadow-md hover:brightness-110 cursor-pointer"
+                  >
+                    <LogOut className="h-3.5 w-3.5" /> 1-Click Punch Out (In: {timeValue(myTodayRow.punchIn)})
+                  </button>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800">
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Today Done: {timeValue(myTodayRow.punchIn)} – {timeValue(myTodayRow.punchOut)} ({formatHm(Number(myTodayRow.minutes || 0))})
+                  </span>
+                )}
+              </div>
+            ) : unlinkedEmployees.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <select
+                  className="gp-input h-8 w-auto min-w-[175px] text-xs"
+                  value={linkEmpId}
+                  onChange={(e) => setLinkEmpId(e.target.value)}
+                >
+                  <option value="">Link My Staff Profile...</option>
+                  {unlinkedEmployees.map((emp) => (
+                    <option key={emp._id} value={emp._id}>
+                      {emp.name} {emp.cardNumber ? `(${emp.cardNumber})` : ""}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={!linkEmpId || busy === "link_self"}
+                  onClick={() => void linkMyProfile()}
+                  className="gp-btn gp-btn-primary h-8 px-2.5 text-xs"
+                >
+                  Link &amp; Enable
+                </button>
+              </div>
+            ) : null}
+          </div>
+
+          {/* Card Reader / Badge Input */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (cardInput.trim()) void runPunch({ mode: "card", cardNumber: cardInput.trim() });
+            }}
+            className="flex flex-wrap items-center gap-2"
+          >
+            <div className="relative min-w-[220px] flex-1">
+              <CreditCard className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-indigo-500" />
+              <input
+                className="gp-input gp-input-icon-left h-9 text-xs font-semibold"
+                value={cardInput}
+                onChange={(e) => setCardInput(e.target.value)}
+                placeholder={
+                  canManageHr
+                    ? "Scan / enter Employee Card ID (e.g. EMP-101) or Mobile & press Enter..."
+                    : `Enter your Card ID ${meEmployee?.cardNumber ? `(${meEmployee.cardNumber})` : ""} to punch...`
+                }
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={!cardInput.trim() || busy === "punch"}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-slate-900 px-4 text-xs font-extrabold text-white shadow-sm hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+            >
+              <Zap className="h-3.5 w-3.5 text-amber-400" /> {busy === "punch" ? "Punching..." : "Card Punch Now"}
+            </button>
+          </form>
+
+          {canManageHr && employees.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Quick Card Tap:</span>
+              {employees.slice(0, 8).map((emp) => (
+                <button
+                  key={emp._id}
+                  type="button"
+                  disabled={busy === "punch"}
+                  onClick={() => void runPunch({ mode: "card", employeeId: emp._id })}
+                  className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-white px-2.5 py-0.5 text-[11px] font-bold text-slate-700 transition hover:border-indigo-400 hover:bg-indigo-50 cursor-pointer"
+                  title={`Tap to Punch In/Out ${emp.name}`}
+                >
+                  <CreditCard className="h-3 w-3 text-indigo-500" />
+                  {emp.cardNumber || emp.name.split(" ")[0]}
+                  <span className="text-[10px] text-slate-400">· {emp.name.split(" ")[0]}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        {/* Employee of the Month Spotlight (Auto by Work Hours) */}
+        <div
+          className="relative overflow-hidden rounded-2xl border border-amber-300/80 p-4 text-white shadow-md lg:col-span-5"
+          style={{ background: "linear-gradient(135deg, #1E1B4B 0%, #312E81 48%, #0F766E 100%)" }}
+        >
+          <div className="pointer-events-none absolute -right-10 -top-10 h-36 w-36 rounded-full bg-amber-400/25 blur-2xl" />
+          <div className="relative flex items-start justify-between gap-2">
+            <div>
+              <p className="flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-[0.18em] text-amber-300">
+                <Crown className="h-3.5 w-3.5" /> EMPLOYEE OF THE MONTH ({leaderboard.periodKey})
+              </p>
+              <p className="text-[11px] text-slate-300">Auto-ranked by highest verified monthly work hours</p>
+            </div>
+            <Award className="h-6 w-6 shrink-0 text-amber-300" />
+          </div>
+
+          {winner ? (
+            <div className="relative mt-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-white/15 bg-white/10 p-2.5 backdrop-blur-sm">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <ClientAvatar name={winner.name} avatarUrl={winner.avatarUrl} size="md" />
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-extrabold text-white">{winner.name}</p>
+                    <p className="truncate text-[11px] text-amber-200">
+                      {winner.designation || winner.department || "Top Performer"}
+                      {winner.cardNumber ? ` · ${winner.cardNumber}` : ""}
+                    </p>
+                  </div>
+                </div>
+                <div className="shrink-0 text-right">
+                  <p className="text-lg font-extrabold text-amber-300">{formatHm(winner.totalMinutes)}</p>
+                  <p className="text-[10px] font-bold text-emerald-300">
+                    {winner.presentDays}d · {winner.attendanceRate}% rate
+                  </p>
+                </div>
+              </div>
+
+              {leaderboard.podium.length > 1 ? (
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                  {leaderboard.podium.slice(1).map((p) => (
+                    <span
+                      key={p.employeeId}
+                      className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/10 px-2.5 py-0.5 font-bold text-slate-100"
+                    >
+                      <span className="text-amber-300">#{p.rank}</span> {p.name.split(" ")[0]} · {p.totalHours}h
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <div className="relative mt-3 rounded-xl border border-white/15 bg-white/10 p-3 text-xs text-slate-200">
+              No completed work hours logged yet for {leaderboard.periodKey}. Punch In/Out to compute rankings live!
+            </div>
+          )}
+        </div>
+      </div>
 
       {tab === "daily" ? (
         <>
@@ -326,8 +642,8 @@ export default function HrAttendancePage() {
             </div>
             <div className="rounded-2xl border border-rose-200 bg-gradient-to-br from-rose-50 to-white p-3.5 shadow-sm">
               <p className="text-[11px] font-extrabold uppercase tracking-wider text-rose-700">Absent / Unmarked</p>
-              <p className="mt-1 text-2xl font-extrabold text-rose-700">{dailyStats.absent} / {missing.length}</p>
-              <p className="text-[11px] text-slate-500">{employees.length} total staff</p>
+              <p className="mt-1 text-2xl font-extrabold text-rose-700">{dailyStats.absent} / {canManageHr ? missing.length : 0}</p>
+              <p className="text-[11px] text-slate-500">{employees.length} active staff</p>
             </div>
             <div className="rounded-2xl border border-violet-200 bg-gradient-to-br from-violet-50 to-white p-3.5 shadow-sm">
               <p className="text-[11px] font-extrabold uppercase tracking-wider text-violet-700">Today Overtime</p>
@@ -336,146 +652,154 @@ export default function HrAttendancePage() {
             </div>
           </div>
 
-          {/* Automation Bar + Quick Unmarked Roll-Call */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="flex items-center gap-1.5 text-sm font-extrabold text-slate-900">
-                  <Zap className="h-4 w-4 text-amber-500" /> Smart Quick Roll-Call ({missing.length} unmarked)
-                </h2>
-                <p className="text-xs text-slate-500">One-click attendance marking or batch shift sync.</p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={Boolean(busy)}
-                  onClick={() => void runSmartAction("sync_approved_leaves")}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 text-xs font-bold text-sky-700 hover:bg-sky-100 cursor-pointer"
-                >
-                  <CalendarCheck2 className="h-3.5 w-3.5" /> Sync Approved Leaves
-                </button>
-                {missing.length > 0 ? (
-                  <button
-                    type="button"
-                    disabled={Boolean(busy)}
-                    onClick={() => void runSmartAction("bulk_mark_present")}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 px-3.5 text-xs font-bold text-white shadow-sm hover:brightness-110 cursor-pointer"
-                  >
-                    <UserCheck className="h-3.5 w-3.5" /> Mark All {missing.length} Present
-                  </button>
-                ) : null}
-              </div>
-            </div>
-
-            {missing.length > 0 ? (
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {missing.map((emp) => (
-                  <div
-                    key={emp._id}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/40 px-3 py-2"
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <ClientAvatar name={emp.name} avatarUrl={emp.avatarUrl} size="sm" />
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-extrabold text-slate-900">{emp.name}</p>
-                        <p className="truncate text-[10px] font-semibold text-slate-500">
-                          {emp.designation || emp.department || "Staff"}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        disabled={Boolean(busy)}
-                        onClick={() => void runSmartAction("quick_attendance", { employeeId: emp._id, status: "present" })}
-                        className="rounded-lg bg-emerald-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
-                      >
-                        Present
-                      </button>
-                      <button
-                        type="button"
-                        disabled={Boolean(busy)}
-                        onClick={() => void runSmartAction("quick_attendance", { employeeId: emp._id, status: "half_day" })}
-                        className="rounded-lg bg-amber-500 px-2 py-1 text-[10px] font-bold text-white hover:bg-amber-600 cursor-pointer"
-                      >
-                        Half
-                      </button>
-                      <button
-                        type="button"
-                        disabled={Boolean(busy)}
-                        onClick={() => void runSmartAction("quick_attendance", { employeeId: emp._id, status: "absent" })}
-                        className="rounded-lg bg-rose-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-rose-700 cursor-pointer"
-                      >
-                        Absent
-                      </button>
-                    </div>
+          {canManageHr ? (
+            <>
+              {/* Automation Bar + Quick Unmarked Roll-Call */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="flex items-center gap-1.5 text-sm font-extrabold text-slate-900">
+                      <Zap className="h-4 w-4 text-amber-500" /> Smart Quick Roll-Call ({missing.length} unmarked)
+                    </h2>
+                    <p className="text-xs text-slate-500">One-click attendance marking or batch shift sync.</p>
                   </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs font-semibold text-emerald-700">
-                All active employees are accounted for on {dateKey}.
-              </p>
-            )}
-          </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={Boolean(busy)}
+                      onClick={() => void runSmartAction("sync_approved_leaves")}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 text-xs font-bold text-sky-700 hover:bg-sky-100 cursor-pointer"
+                    >
+                      <CalendarCheck2 className="h-3.5 w-3.5" /> Sync Approved Leaves
+                    </button>
+                    {missing.length > 0 ? (
+                      <button
+                        type="button"
+                        disabled={Boolean(busy)}
+                        onClick={() => void runSmartAction("bulk_mark_present")}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 px-3.5 text-xs font-bold text-white shadow-sm hover:brightness-110 cursor-pointer"
+                      >
+                        <UserCheck className="h-3.5 w-3.5" /> Mark All {missing.length} Present
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
 
-          {/* Custom Punch Entry Form */}
-          <form onSubmit={onSubmit} className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:grid-cols-6">
-            <Field label="Employee" className="sm:col-span-2">
-              <select
-                required
-                className="gp-input"
-                value={form.employeeId}
-                onChange={(e) => setForm({ ...form, employeeId: e.target.value })}
-              >
-                <option value="">Select Employee...</option>
-                {employees.map((emp) => (
-                  <option key={emp._id} value={emp._id}>
-                    {emp.name} {emp.department ? `(${emp.department})` : ""}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Punch In">
-              <input type="time" className="gp-input" value={form.punchIn} onChange={(e) => setForm({ ...form, punchIn: e.target.value })} />
-            </Field>
-            <Field label="Punch Out">
-              <input type="time" className="gp-input" value={form.punchOut} onChange={(e) => setForm({ ...form, punchOut: e.target.value })} />
-            </Field>
-            <Field label="Status">
-              <select className="gp-input" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-                <option value="present">Present</option>
-                <option value="half_day">Half Day</option>
-                <option value="leave">On Leave</option>
-                <option value="absent">Absent</option>
-                <option value="holiday">Holiday</option>
-              </select>
-            </Field>
-            <div className="flex items-end">
-              <button type="submit" className="gp-btn gp-btn-primary w-full" disabled={Boolean(busy)}>
-                <Clock className="h-4 w-4" /> Save Punch
-              </button>
-            </div>
-          </form>
+                {missing.length > 0 ? (
+                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {missing.map((emp) => (
+                      <div
+                        key={emp._id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/40 px-3 py-2"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <ClientAvatar name={emp.name} avatarUrl={emp.avatarUrl} size="sm" />
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-extrabold text-slate-900">{emp.name}</p>
+                            <p className="truncate text-[10px] font-semibold text-slate-500">
+                              {emp.cardNumber ? `${emp.cardNumber} · ` : ""}{emp.designation || emp.department || "Staff"}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={Boolean(busy)}
+                            onClick={() => void runSmartAction("quick_attendance", { employeeId: emp._id, status: "present" })}
+                            className="rounded-lg bg-emerald-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                          >
+                            Present
+                          </button>
+                          <button
+                            type="button"
+                            disabled={Boolean(busy)}
+                            onClick={() => void runSmartAction("quick_attendance", { employeeId: emp._id, status: "half_day" })}
+                            className="rounded-lg bg-amber-500 px-2 py-1 text-[10px] font-bold text-white hover:bg-amber-600 cursor-pointer"
+                          >
+                            Half
+                          </button>
+                          <button
+                            type="button"
+                            disabled={Boolean(busy)}
+                            onClick={() => void runSmartAction("quick_attendance", { employeeId: emp._id, status: "absent" })}
+                            className="rounded-lg bg-rose-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-rose-700 cursor-pointer"
+                          >
+                            Absent
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs font-semibold text-emerald-700">
+                    All active employees are accounted for on {dateKey}.
+                  </p>
+                )}
+              </div>
+
+              {/* Custom Punch Entry Form */}
+              <form onSubmit={onSubmit} className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:grid-cols-6">
+                <Field label="Employee" className="sm:col-span-2">
+                  <select
+                    required
+                    className="gp-input"
+                    value={form.employeeId}
+                    onChange={(e) => setForm({ ...form, employeeId: e.target.value })}
+                  >
+                    <option value="">Select Employee...</option>
+                    {employees.map((emp) => (
+                      <option key={emp._id} value={emp._id}>
+                        {emp.name} {emp.cardNumber ? `[${emp.cardNumber}]` : ""} {emp.department ? `(${emp.department})` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Punch In">
+                  <input type="time" className="gp-input" value={form.punchIn} onChange={(e) => setForm({ ...form, punchIn: e.target.value })} />
+                </Field>
+                <Field label="Punch Out">
+                  <input type="time" className="gp-input" value={form.punchOut} onChange={(e) => setForm({ ...form, punchOut: e.target.value })} />
+                </Field>
+                <Field label="Status">
+                  <select className="gp-input" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+                    <option value="present">Present</option>
+                    <option value="half_day">Half Day</option>
+                    <option value="leave">On Leave</option>
+                    <option value="absent">Absent</option>
+                    <option value="holiday">Holiday</option>
+                  </select>
+                </Field>
+                <div className="flex items-end">
+                  <button type="submit" className="gp-btn gp-btn-primary w-full" disabled={Boolean(busy)}>
+                    <Clock className="h-4 w-4" /> Save Punch
+                  </button>
+                </div>
+              </form>
+            </>
+          ) : null}
 
           {/* Daily Attendance Table */}
           {loading ? (
             <EmptyState message="Loading attendance log..." />
           ) : rows.length === 0 ? (
-            <EmptyState title="No attendance logged" message="Use Quick Roll-Call above or Mark All Present for this date." />
+            <EmptyState
+              title="No attendance logged"
+              message={canManageHr ? "Use Card Punch, Quick Roll-Call above, or Mark All Present for this date." : "Click '1-Click Check In' above to log your attendance today."}
+            />
           ) : (
             <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
               <div className="overflow-x-auto">
-                <table className="gp-table gp-table-compact min-w-[880px]">
+                <table className="gp-table gp-table-compact w-full">
                   <thead>
                     <tr>
-                      <th>Employee</th>
+                      <th>Employee &amp; Card</th>
                       <th>Punch In</th>
                       <th>Punch Out</th>
                       <th>Worked</th>
                       <th>Late / OT</th>
+                      <th>Method</th>
                       <th>Status</th>
-                      <th className="text-right">Actions</th>
+                      {canManageHr ? <th className="text-right">Actions</th> : null}
                     </tr>
                   </thead>
                   <tbody>
@@ -484,15 +808,55 @@ export default function HrAttendancePage() {
                         row.whatsapp || row.mobile,
                         `Assalamu Alaikum ${row.employeeName || ""}, checking in regarding attendance on ${dateKey}.`,
                       );
+                      const methodKey = row.punchMethod || "manual";
                       return (
                         <tr key={row._id}>
                           <td>
                             <div className="flex items-center gap-2.5">
                               <ClientAvatar name={row.employeeName || "Staff"} avatarUrl={row.avatarUrl} size="sm" />
                               <div>
-                                <Link href={`/contacts/employees/${row.employeeId}`} className="font-bold text-slate-900 hover:text-sky-600">
-                                  {row.employeeName || "—"}
-                                </Link>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <Link href={`/contacts/employees/${row.employeeId}`} className="font-bold text-slate-900 hover:text-sky-600">
+                                    {row.employeeName || "—"}
+                                  </Link>
+                                  {cardEditingId === row.employeeId && canManageHr ? (
+                                    <span className="inline-flex items-center gap-1">
+                                      <input
+                                        className="h-6 w-24 rounded border border-slate-300 px-1.5 text-[10px] font-mono uppercase"
+                                        value={cardDraft}
+                                        onChange={(e) => setCardDraft(e.target.value)}
+                                        placeholder="EMP-101"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => void saveCardNumber(row.employeeId)}
+                                        className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-white cursor-pointer"
+                                      >
+                                        Save
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setCardEditingId("")}
+                                        className="text-[10px] text-slate-500 cursor-pointer"
+                                      >
+                                        ✕
+                                      </button>
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (!canManageHr) return;
+                                        setCardEditingId(row.employeeId);
+                                        setCardDraft(row.cardNumber || "");
+                                      }}
+                                      className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-600 hover:bg-indigo-50 hover:text-indigo-700"
+                                      title={canManageHr ? "Click to assign / edit Card ID" : "Employee Card ID"}
+                                    >
+                                      {row.cardNumber || (canManageHr ? "+Card ID" : "Staff")}
+                                    </button>
+                                  )}
+                                </div>
                                 <p className="text-[11px] text-slate-500">
                                   {row.designation || row.source || "office"}
                                   {row.isLeaveSynced ? " · Auto-Leave Sync" : ""}
@@ -521,6 +885,11 @@ export default function HrAttendancePage() {
                             </div>
                           </td>
                           <td>
+                            <span className={cn("inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase", METHOD_BADGE[methodKey] || METHOD_BADGE.manual)}>
+                              {methodKey === "web_click" ? "1-Click" : methodKey}
+                            </span>
+                          </td>
+                          <td>
                             <span
                               className={cn(
                                 "inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold capitalize",
@@ -530,29 +899,31 @@ export default function HrAttendancePage() {
                               {row.status.replace("_", " ")}
                             </span>
                           </td>
-                          <td>
-                            <div className="flex justify-end gap-1.5">
-                              {waHref ? (
-                                <a
-                                  href={waHref}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100"
+                          {canManageHr ? (
+                            <td>
+                              <div className="flex justify-end gap-1.5">
+                                {waHref ? (
+                                  <a
+                                    href={waHref}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100"
+                                  >
+                                    <MessageCircle className="h-3 w-3" /> WhatsApp
+                                  </a>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  disabled={busy === row._id}
+                                  onClick={() => void removeEntry(row._id)}
+                                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                  title="Delete Attendance Entry"
                                 >
-                                  <MessageCircle className="h-3 w-3" /> WhatsApp
-                                </a>
-                              ) : null}
-                              <button
-                                type="button"
-                                disabled={busy === row._id}
-                                onClick={() => void removeEntry(row._id)}
-                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
-                                title="Delete Attendance Entry"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          </td>
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          ) : null}
                         </tr>
                       );
                     })}
@@ -567,21 +938,24 @@ export default function HrAttendancePage() {
         <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
             <div>
-              <h2 className="text-sm font-extrabold text-slate-900">Monthly Attendance & Overtime Summary ({monthKey})</h2>
-              <p className="text-xs text-slate-500">Directly feeds into Smart Payroll deductions & overtime payouts.</p>
+              <h2 className="text-sm font-extrabold text-slate-900">Monthly Work Hours &amp; Overtime Summary ({monthKey})</h2>
+              <p className="text-xs text-slate-500">Directly ranks Employee of the Month &amp; syncs into Smart Payroll.</p>
             </div>
-            <Link href="/hr/payroll" className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-bold text-white">
-              Open Payroll Run →
-            </Link>
+            {canManageHr ? (
+              <Link href="/hr/reports" className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-bold text-white">
+                Full HR Performance Report →
+              </Link>
+            ) : null}
           </div>
           {monthlyRows.length === 0 ? (
             <EmptyState message="No staff records found for this month." />
           ) : (
             <div className="overflow-x-auto">
-              <table className="gp-table gp-table-compact min-w-[920px]">
+              <table className="gp-table gp-table-compact w-full">
                 <thead>
                   <tr>
                     <th>Employee</th>
+                    <th className="text-center">Work Hours</th>
                     <th className="text-center">Present</th>
                     <th className="text-center">Half Day</th>
                     <th className="text-center">Leaves (Unpaid)</th>
@@ -594,19 +968,28 @@ export default function HrAttendancePage() {
                 <tbody>
                   {monthlyRows.map(({ employee, stats }) => {
                     const rate = stats?.attendanceRate ?? 100;
+                    const isWinner = winner?.employeeId === employee._id;
                     return (
-                      <tr key={employee._id}>
+                      <tr key={employee._id} className={isWinner ? "bg-amber-50/40" : ""}>
                         <td>
                           <div className="flex items-center gap-2.5">
                             <ClientAvatar name={employee.name} avatarUrl={employee.avatarUrl} size="sm" />
                             <div>
-                              <Link href={`/contacts/employees/${employee._id}`} className="font-bold text-slate-900 hover:text-sky-600">
-                                {employee.name}
-                              </Link>
+                              <div className="flex items-center gap-1.5">
+                                <Link href={`/contacts/employees/${employee._id}`} className="font-bold text-slate-900 hover:text-sky-600">
+                                  {employee.name}
+                                </Link>
+                                {isWinner ? (
+                                  <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold text-amber-800">
+                                    <Crown className="h-3 w-3" /> Top
+                                  </span>
+                                ) : null}
+                              </div>
                               <p className="text-[11px] text-slate-500">{employee.designation || employee.department || "—"}</p>
                             </div>
                           </div>
                         </td>
+                        <td className="text-center font-extrabold text-indigo-700">{formatHm(stats?.totalMinutes || 0)}</td>
                         <td className="text-center font-bold text-emerald-700">{stats?.presentDays || 0}</td>
                         <td className="text-center font-semibold text-amber-700">{stats?.halfDays || 0}</td>
                         <td className="text-center font-semibold text-sky-700">

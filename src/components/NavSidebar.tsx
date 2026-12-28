@@ -45,6 +45,8 @@ function navLabel(t: ReturnType<typeof useTranslations>, locale: string, key: st
   if (key === "nav.payroll") return locale === "bn" ? "পে-রোল" : "Payroll";
   if (key === "nav.salaries") return locale === "bn" ? "স্যালারি" : "Salaries";
   if (key === "nav.payslips") return locale === "bn" ? "পেস্লিপ" : "Payslips";
+  if (key === "nav.hrTasks") return "Tasks";
+  if (key === "nav.hrReports") return "HR Reports";
   if (key === "nav.listProposals") return locale === "bn" ? "প্রস্তাবনা" : "Proposals";
   if (key === "nav.addProposal") return locale === "bn" ? "প্রস্তাবনা যোগ" : "Add Proposal";
   if (key === "nav.newOrder") return locale === "bn" ? "নতুন অর্ডার" : "New order";

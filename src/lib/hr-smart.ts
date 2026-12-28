@@ -1,4 +1,4 @@
-import { Attendance, Business, EmployeeLeave } from "@/models";
+import { Attendance, Business, Contact, EmployeeLeave, EmployeeTask } from "@/models";
 import { DEFAULT_HR_RULES, periodBounds, type HrRules } from "@/lib/payroll";
 
 export { DEFAULT_HR_RULES, type HrRules };
@@ -262,4 +262,180 @@ export function computeAttendancePayrollAdjustment(
 
   const attendanceDeduction = Math.round(penaltyDays * dailyBasic);
   return { overtimePay, attendanceDeduction, penaltyDays };
+}
+
+export function dhakaDateKeyNow(d: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Dhaka",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(d);
+  const y = parts.find((p) => p.type === "year")?.value || String(d.getFullYear());
+  const m = parts.find((p) => p.type === "month")?.value || String(d.getMonth() + 1).padStart(2, "0");
+  const day = parts.find((p) => p.type === "day")?.value || String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+export function dhakaPeriodKeyNow(d: Date = new Date()): string {
+  return dhakaDateKeyNow(d).slice(0, 7);
+}
+
+/**
+ * Resolve the Contact(employee) linked to a logged-in ERP user.
+ * Matches by Contact.userId first, then email (case-insensitive), and persists userId if unlinked.
+ */
+export async function findLinkedEmployeeForUser(user: {
+  id: string;
+  email?: string;
+  name?: string;
+}) {
+  const byUserId = await Contact.findOne({
+    type: "employee",
+    userId: user.id,
+    isActive: true,
+  }).lean();
+  if (byUserId) return byUserId;
+
+  const email = String(user.email || "").trim().toLowerCase();
+  if (email) {
+    const byEmail = await Contact.findOne({
+      type: "employee",
+      email: new RegExp(`^${email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"),
+      isActive: true,
+    });
+    if (byEmail) {
+      if (!byEmail.userId) {
+        await Contact.updateOne(
+          { _id: byEmail._id, userId: { $exists: false } },
+          { $set: { userId: user.id } },
+        ).catch(() => null);
+      }
+      return byEmail.toObject();
+    }
+  }
+  return null;
+}
+
+export type LeaderboardEntry = {
+  rank: number;
+  employeeId: string;
+  name: string;
+  designation: string;
+  department: string;
+  avatarUrl: string;
+  cardNumber: string;
+  totalMinutes: number;
+  totalHours: number;
+  overtimeMinutes: number;
+  overtimeHours: number;
+  presentDays: number;
+  halfDays: number;
+  absentDays: number;
+  leaveDaysCount: number;
+  lateCount: number;
+  attendanceRate: number;
+  tasksTotal: number;
+  tasksCompleted: number;
+};
+
+/**
+ * Ranks active employees primarily by total worked minutes (Work Hours) in the period
+ * to determine Employee of the Month automatically from live Attendance & Task logs.
+ */
+export async function getEmployeeLeaderboard(periodKey: string): Promise<{
+  periodKey: string;
+  winner: LeaderboardEntry | null;
+  podium: LeaderboardEntry[];
+  rankings: LeaderboardEntry[];
+}> {
+  const employees = await Contact.find({ type: "employee", isActive: true })
+    .select("_id name nameBn designation department avatarUrl cardNumber")
+    .sort({ name: 1 })
+    .lean();
+
+  if (!employees.length) {
+    return { periodKey, winner: null, podium: [], rankings: [] };
+  }
+
+  const empIds = employees.map((e) => String(e._id));
+  const { from, to } = periodBounds(periodKey);
+  const [attMap, taskAgg] = await Promise.all([
+    getMonthlyAttendanceMap(empIds, periodKey),
+    EmployeeTask.aggregate([
+      {
+        $match: {
+          employeeId: { $in: employees.map((e) => e._id) },
+          createdAt: { $lte: to },
+        },
+      },
+      {
+        $group: {
+          _id: "$employeeId",
+          total: { $sum: 1 },
+          completed: {
+            $sum: {
+              $cond: [
+                {
+                  $and: [
+                    { $eq: ["$status", "completed"] },
+                    { $gte: [{ $ifNull: ["$completedAt", "$updatedAt"] }, from] },
+                    { $lte: [{ $ifNull: ["$completedAt", "$updatedAt"] }, to] },
+                  ],
+                },
+                1,
+                0,
+              ],
+            },
+          },
+        },
+      },
+    ]),
+  ]);
+
+  const taskMap = new Map<string, { total: number; completed: number }>(
+    taskAgg.map((t) => [String(t._id), { total: Number(t.total || 0), completed: Number(t.completed || 0) }]),
+  );
+
+  const raw: Omit<LeaderboardEntry, "rank">[] = employees.map((emp) => {
+    const id = String(emp._id);
+    const stat = attMap.get(id);
+    const tk = taskMap.get(id) || { total: 0, completed: 0 };
+    const totalMinutes = Number(stat?.totalMinutes || 0);
+    return {
+      employeeId: id,
+      name: String(emp.name || emp.nameBn || "Staff"),
+      designation: String(emp.designation || ""),
+      department: String(emp.department || ""),
+      avatarUrl: String(emp.avatarUrl || ""),
+      cardNumber: String((emp as { cardNumber?: string }).cardNumber || ""),
+      totalMinutes,
+      totalHours: Math.round((totalMinutes / 60) * 10) / 10,
+      overtimeMinutes: Number(stat?.overtimeMinutes || 0),
+      overtimeHours: Number(stat?.overtimeHours || 0),
+      presentDays: Number(stat?.presentDays || 0),
+      halfDays: Number(stat?.halfDays || 0),
+      absentDays: Number(stat?.absentDays || 0),
+      leaveDaysCount: Number(stat?.leaveDaysCount || 0),
+      lateCount: Number(stat?.lateCount || 0),
+      attendanceRate: Number(stat?.attendanceRate ?? 100),
+      tasksTotal: tk.total,
+      tasksCompleted: tk.completed,
+    };
+  });
+
+  raw.sort((a, b) => {
+    if (b.totalMinutes !== a.totalMinutes) return b.totalMinutes - a.totalMinutes;
+    if (b.presentDays !== a.presentDays) return b.presentDays - a.presentDays;
+    if (a.lateCount !== b.lateCount) return a.lateCount - b.lateCount;
+    if (b.overtimeMinutes !== a.overtimeMinutes) return b.overtimeMinutes - a.overtimeMinutes;
+    return b.tasksCompleted - a.tasksCompleted;
+  });
+
+  const rankings: LeaderboardEntry[] = raw.map((item, idx) => ({ ...item, rank: idx + 1 }));
+  const qualified = rankings.filter((r) => r.totalMinutes > 0);
+  const winner = qualified[0] || null;
+  const podium = qualified.slice(0, 3);
+
+  return { periodKey, winner, podium, rankings };
 }
