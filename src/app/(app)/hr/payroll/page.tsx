@@ -19,14 +19,15 @@ import { EmptyState, Field, Modal } from "@/components/ui";
 import { ClientAvatar } from "@/components/crm/ClientAvatar";
 import { HrNavRibbon } from "@/components/hr/HrNavRibbon";
 import { buildWhatsAppUrl } from "@/lib/crm-contact-links";
-import { DEFAULT_HR_RULES, type HrRules } from "@/lib/hr-smart";
 import {
   currentPeriodKey,
+  DEFAULT_HR_RULES,
   formatTk,
   formatTkDeduction,
   PAYROLL_MONTHS,
   PAYROLL_PAYMENT_METHODS,
   periodLabelFromKey,
+  type HrRules,
 } from "@/lib/payroll";
 import { cn } from "@/lib/utils";
 

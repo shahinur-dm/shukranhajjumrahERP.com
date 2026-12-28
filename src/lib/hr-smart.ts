@@ -1,29 +1,7 @@
 import { Attendance, Business, EmployeeLeave } from "@/models";
-import { periodBounds } from "@/lib/payroll";
+import { DEFAULT_HR_RULES, periodBounds, type HrRules } from "@/lib/payroll";
 
-export type HrRules = {
-  officeStartTime: string;
-  officeEndTime: string;
-  graceMinutes: number;
-  latePenaltyRatio: number;
-  deductAbsent: boolean;
-  deductUnpaidLeave: boolean;
-  payOvertime: boolean;
-  overtimeMultiplier: number;
-  workingDaysPerMonth: number;
-};
-
-export const DEFAULT_HR_RULES: HrRules = {
-  officeStartTime: "09:00",
-  officeEndTime: "18:00",
-  graceMinutes: 15,
-  latePenaltyRatio: 3,
-  deductAbsent: true,
-  deductUnpaidLeave: true,
-  payOvertime: true,
-  overtimeMultiplier: 1.5,
-  workingDaysPerMonth: 26,
-};
+export { DEFAULT_HR_RULES, type HrRules };
 
 export const LEAVE_ANNUAL_QUOTAS: Record<string, number> = {
   casual: 10,

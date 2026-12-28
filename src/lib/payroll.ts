@@ -12,6 +12,30 @@ export const PAYROLL_PAYMENT_METHODS = [
 
 export type PayrollPaymentMethod = (typeof PAYROLL_PAYMENT_METHODS)[number];
 
+export type HrRules = {
+  officeStartTime: string;
+  officeEndTime: string;
+  graceMinutes: number;
+  latePenaltyRatio: number;
+  deductAbsent: boolean;
+  deductUnpaidLeave: boolean;
+  payOvertime: boolean;
+  overtimeMultiplier: number;
+  workingDaysPerMonth: number;
+};
+
+export const DEFAULT_HR_RULES: HrRules = {
+  officeStartTime: "09:00",
+  officeEndTime: "18:00",
+  graceMinutes: 15,
+  latePenaltyRatio: 3,
+  deductAbsent: true,
+  deductUnpaidLeave: true,
+  payOvertime: true,
+  overtimeMultiplier: 1.5,
+  workingDaysPerMonth: 26,
+};
+
 export type SalaryComponents = {
   basicSalary: number;
   houseRent: number;
