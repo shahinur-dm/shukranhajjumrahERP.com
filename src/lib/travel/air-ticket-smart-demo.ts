@@ -6,6 +6,20 @@ import { buildRouteLabel, type AirTicketStatus, type AirTicketTripType } from "@
 
 const DEMO_TAG = "air_tickets_demo";
 
+async function nextSafeCode(
+  collection: { findOne: (filter: Record<string, unknown>) => { select: (proj: string) => { lean: () => Promise<unknown> } } },
+  field: string,
+  counterKey: string,
+  prefix: string,
+) {
+  for (let i = 0; i < 40; i++) {
+    const code = await nextTravelCode(counterKey, prefix);
+    const exists = await collection.findOne({ [field]: code }).select("_id").lean();
+    if (!exists) return code;
+  }
+  return `${prefix}-${Date.now().toString().slice(-6)}`;
+}
+
 function addDays(base: Date, days: number, hour = 23, minute = 15) {
   return new Date(base.getFullYear(), base.getMonth(), base.getDate() + days, hour, minute, 0, 0);
 }
@@ -31,7 +45,7 @@ export async function seedAirTicketSmartDemoData(actorId: string, actorName: str
   for (const v of vendorDefs) {
     let doc = await TravelVendor.findOne({ name: v.name, isDeleted: false }).lean();
     if (!doc) {
-      const code = await nextTravelCode("vendor", "VND");
+      const code = await nextSafeCode(TravelVendor, "vendorCode", "vendor", "VND");
       doc = (
         await TravelVendor.create({
           vendorCode: code,
@@ -59,7 +73,7 @@ export async function seedAirTicketSmartDemoData(actorId: string, actorName: str
   for (const a of agentDefs) {
     let doc = await TravelAgent.findOne({ name: a.name, isDeleted: false }).lean();
     if (!doc) {
-      const code = await nextTravelCode("agent", "AGT");
+      const code = await nextSafeCode(TravelAgent, "agentCode", "agent", "AGT");
       doc = (
         await TravelAgent.create({
           agentCode: code,
@@ -175,7 +189,7 @@ export async function seedAirTicketSmartDemoData(actorId: string, actorName: str
   for (const p of paxDefs) {
     let doc = await Passenger.findOne({ passportNumber: p.passportNumber, isDeleted: false }).lean();
     if (!doc) {
-      const paxCode = await nextTravelCode("passenger", "PAX");
+      const paxCode = await nextSafeCode(Passenger, "paxCode", "passenger", "PAX");
       doc = (
         await Passenger.create({
           paxCode,
@@ -459,7 +473,7 @@ export async function seedAirTicketSmartDemoData(actorId: string, actorName: str
     const pax = passengers[spec.paxIdx];
     const vendor = vendors[spec.vendorIdx];
     const agent = pax.agentIdx >= 0 ? agents[pax.agentIdx] : null;
-    const ticketCode = await nextTravelCode("air_ticket", "TKT");
+    const ticketCode = await nextSafeCode(AirTicket, "ticketCode", "air_ticket", "TKT");
     const flightDate = addDays(now, spec.dayOffset, 22, 0);
     const isConfirmed = ["confirmed", "issued", "re_issued"].includes(spec.status);
     const isIssued = ["issued", "re_issued"].includes(spec.status);
@@ -524,7 +538,7 @@ export async function seedAirTicketSmartDemoData(actorId: string, actorName: str
 
     const addTx = async (side: "customer" | "vendor", txType: "payment" | "refund", amount: number, note: string) => {
       if (amount <= 0) return;
-      const txNo = await nextTravelCode("air_ticket_tx", "TTX");
+      const txNo = await nextSafeCode(AirTicketTransaction, "txNo", "air_ticket_tx", "TTX");
       await AirTicketTransaction.create({
         txNo,
         ticketId: doc._id,
