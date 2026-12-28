@@ -70,6 +70,7 @@ export type AirTicketRow = {
   cancellationReason: string;
   notes: string;
   clearanceStatus: string;
+  isDemoData?: boolean;
   createdAt: string;
 };
 
@@ -85,6 +86,7 @@ export type AirTicketKpis = {
   awaitingBmetCount: number;
   totalVendorPayable: number;
   totalGrossProfit: number;
+  hasDemoData?: boolean;
 };
 
 export type PassengerOption = {

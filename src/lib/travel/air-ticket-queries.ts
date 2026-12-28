@@ -70,6 +70,7 @@ export type AirTicketLean = {
   refundedAt?: Date | null;
   cancellationReason?: string;
   notes?: string;
+  isDemoData?: boolean;
   createdAt?: Date;
   updatedAt?: Date;
 };
@@ -149,6 +150,7 @@ function serializeTicket(t: AirTicketLean, clearanceStatus?: string) {
     cancellationReason: t.cancellationReason || "",
     notes: t.notes || "",
     clearanceStatus: clearanceStatus || "pending",
+    isDemoData: Boolean(t.isDemoData),
     createdAt: t.createdAt ? new Date(t.createdAt).toISOString() : "",
   };
 }
@@ -329,6 +331,7 @@ export async function queryAirTicketRegistry(params: AirTicketQuery) {
       awaitingBmetCount,
       totalVendorPayable,
       totalGrossProfit,
+      hasDemoData: allActiveAndHistory.some((t) => Boolean(t.isDemoData)),
     },
     filterOptions: {
       airlines: Array.from(airlineSet).sort(),

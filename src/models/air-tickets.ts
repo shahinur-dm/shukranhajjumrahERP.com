@@ -112,6 +112,8 @@ const AirTicketSchema = new Schema(
     history: { type: [AirTicketHistorySchema], default: [] },
 
     idempotencyKey: { type: String, unique: true, sparse: true },
+    isDemoData: { type: Boolean, default: false, index: true },
+    demoSeedTag: { type: String, default: "", index: true },
     isDeleted: { type: Boolean, default: false, index: true },
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
     updatedBy: { type: Schema.Types.ObjectId, ref: "User" },
@@ -167,6 +169,7 @@ const AirTicketTransactionSchema = new Schema(
     reversalReason: { type: String, default: "" },
 
     idempotencyKey: { type: String, unique: true, sparse: true },
+    isDemoData: { type: Boolean, default: false, index: true },
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
   },
   { timestamps: true, collection: "air_ticket_transactions" },

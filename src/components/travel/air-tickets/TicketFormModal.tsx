@@ -263,7 +263,33 @@ export function TicketFormModal({ open, mode, initial, options, onClose, onSaved
 
         {/* Flight & Ticket Details */}
         <div className="rounded-xl border border-[#E2E8F0] p-3 space-y-3">
-          <p className="text-xs font-extrabold uppercase tracking-wider text-[#0F172A]">Flight & PNR Information</p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-extrabold uppercase tracking-wider text-[#0F172A]">Flight & PNR Information</p>
+            <div className="flex flex-wrap gap-1">
+              {[
+                { label: "DAC → JED (Saudia)", dep: "DAC", dst: "JED", airline: "Saudia", flight: "SV-805", note: "Direct Umrah" },
+                { label: "DAC → MED (Saudia)", dep: "DAC", dst: "MED", airline: "Saudia", flight: "SV-803", note: "Direct Madinah" },
+                { label: "DAC → RUH (Flynas)", dep: "DAC", dst: "RUH", airline: "Flynas", flight: "XY-412", note: "Work Visa" },
+                { label: "DAC → DXB (Emirates)", dep: "DAC", dst: "DXB", airline: "Emirates", flight: "EK-583", note: "Direct" },
+                { label: "DAC → DOH (Qatar)", dep: "DAC", dst: "DOH", airline: "Qatar Airways", flight: "QR-639", note: "Direct" },
+              ].map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => {
+                    setDepartureAirport(preset.dep);
+                    setDestinationAirport(preset.dst);
+                    setAirline(preset.airline);
+                    if (!flightNumber) setFlightNumber(preset.flight);
+                    setSectorNote(preset.note);
+                  }}
+                  className="rounded-lg border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-700 hover:bg-sky-100 cursor-pointer"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Field label="Departure Airport (IATA) *">
               <input
@@ -576,6 +602,28 @@ export function TicketFormModal({ open, mode, initial, options, onClose, onSaved
               />
             </Field>
           </div>
+
+          {!isPkgIncluded && Number(vendorPurchasePrice || 0) > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="font-bold text-sky-800">Quick Markup from Vendor Cost:</span>
+              {[
+                { label: "+5%", fn: (v: number) => Math.round(v * 1.05) },
+                { label: "+10%", fn: (v: number) => Math.round(v * 1.1) },
+                { label: "+15%", fn: (v: number) => Math.round(v * 1.15) },
+                { label: "+৳5,000", fn: (v: number) => v + 5000 },
+                { label: "+৳10,000", fn: (v: number) => v + 10000 },
+              ].map((m) => (
+                <button
+                  key={m.label}
+                  type="button"
+                  onClick={() => setSalePrice(String(m.fn(Number(vendorPurchasePrice || 0))))}
+                  className="rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-bold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 rounded-lg bg-white p-2.5 border border-[#BAE6FD] text-xs">
             <div>

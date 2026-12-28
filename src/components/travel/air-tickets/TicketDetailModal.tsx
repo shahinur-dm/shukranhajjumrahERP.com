@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Printer, RefreshCw, CreditCard, Edit3, RotateCcw } from "lucide-react";
+import { Printer, RefreshCw, CreditCard, Edit3, RotateCcw, MessageCircle, Phone } from "lucide-react";
 import { Modal } from "@/components/ui";
+import { DualBrandLogos } from "@/components/BrandLogo";
+import { buildTelUrl, buildWhatsAppUrl } from "@/lib/crm-contact-links";
 import { fmtDate, moneyTk, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
 import { AIR_TICKET_STATUS_META } from "@/lib/travel/air-ticket-constants";
 import type { AirTicketDetailPayload, AirTicketPermissions, AirTicketRow } from "./types";
@@ -95,6 +97,32 @@ export function TicketDetailModal({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
+              {buildTelUrl(tk.contactNumber) ? (
+                <a
+                  href={buildTelUrl(tk.contactNumber)!}
+                  className="gp-btn gp-btn-ghost text-xs text-sky-700"
+                >
+                  <Phone className="h-3.5 w-3.5" /> Call
+                </a>
+              ) : null}
+              {buildWhatsAppUrl(
+                tk.contactNumber,
+                `Assalamu Alaikum ${tk.passengerName}, here is your Air Ticket E-Pass (${tk.ticketCode}):\n• Route: ${tk.route} (${tk.airline} ${tk.flightNumber})\n• Flight Date: ${fmtDate(tk.flightDate)}${tk.departureTime ? ` at ${tk.departureTime}` : ""}\n• PNR: ${tk.pnr}${tk.ticketNumber ? `\n• Ticket No: ${tk.ticketNumber}` : ""}${tk.customerDueAmount > 0 ? `\n• Outstanding Due: ${moneyTk(tk.customerDueAmount)}` : "\n• Payment Status: FULLY PAID"}\nThank you — Shukran Air International / Separa Overseas`,
+              ) ? (
+                <a
+                  href={
+                    buildWhatsAppUrl(
+                      tk.contactNumber,
+                      `Assalamu Alaikum ${tk.passengerName}, here is your Air Ticket E-Pass (${tk.ticketCode}):\n• Route: ${tk.route} (${tk.airline} ${tk.flightNumber})\n• Flight Date: ${fmtDate(tk.flightDate)}${tk.departureTime ? ` at ${tk.departureTime}` : ""}\n• PNR: ${tk.pnr}${tk.ticketNumber ? `\n• Ticket No: ${tk.ticketNumber}` : ""}${tk.customerDueAmount > 0 ? `\n• Outstanding Due: ${moneyTk(tk.customerDueAmount)}` : "\n• Payment Status: FULLY PAID"}\nThank you — Shukran Air International / Separa Overseas`,
+                    )!
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-8 items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" /> WhatsApp E-Ticket
+                </a>
+              ) : null}
               {permissions?.canReceivePayment && !isClosed && tk.customerDueAmount > 0 ? (
                 <button type="button" className="gp-btn gp-btn-primary text-xs" onClick={() => onPayCustomer(tk)}>
                   <CreditCard className="h-3.5 w-3.5" /> Collect Due
@@ -125,6 +153,31 @@ export function TicketDetailModal({
                   <Printer className="h-3.5 w-3.5" /> Print
                 </button>
               ) : null}
+            </div>
+          </div>
+
+          {/* Modern Dual-Branded E-Ticket Boarding Summary */}
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-gradient-to-r from-[#0B1120] via-[#13294B] to-[#0E3854] p-4 text-white shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <DualBrandLogos size="invoice" className="h-10 w-40 rounded-lg border border-white/20 px-1.5 py-0.5" />
+                <div>
+                  <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-sky-300">
+                    PASSENGER BOARDING &amp; E-TICKET SUMMARY
+                  </p>
+                  <p className="text-base font-extrabold">{tk.passengerName}</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-4 text-right">
+                <div>
+                  <p className="text-[10px] uppercase tracking-wider text-slate-300">Sector</p>
+                  <p className="font-mono text-base font-extrabold text-sky-300">{tk.route}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] uppercase tracking-wider text-slate-300">Airline PNR</p>
+                  <p className="font-mono text-base font-extrabold text-emerald-300">{tk.pnr}</p>
+                </div>
+              </div>
             </div>
           </div>
 

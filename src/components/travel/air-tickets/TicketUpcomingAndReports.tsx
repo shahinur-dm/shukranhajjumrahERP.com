@@ -2,8 +2,9 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Printer, Search } from "lucide-react";
+import { MessageCircle, Printer, Search } from "lucide-react";
 import { EmptyState, Field, Modal } from "@/components/ui";
+import { buildWhatsAppUrl } from "@/lib/crm-contact-links";
 import { fmtDate, moneyTk, newIdempotencyKey, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
 import { COMMON_AIRLINES, COMMON_TRAVEL_CLASSES } from "@/lib/travel/air-ticket-constants";
 import type { AirTicketFilterOptions } from "./types";
@@ -84,20 +85,20 @@ export function TicketUpcomingView({
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-        <div className="dash-panel p-3.5">
-          <p className="text-[11px] font-bold uppercase text-[#64748B]">Upcoming Tickets</p>
+        <div className="rounded-2xl border border-sky-200 bg-gradient-to-br from-sky-50 to-white p-4 shadow-sm">
+          <p className="text-[11px] font-extrabold uppercase tracking-wider text-sky-700">Upcoming Tickets</p>
           <p className="mt-1 text-2xl font-extrabold text-[#0F172A]">{summary.upcomingCount}</p>
         </div>
-        <div className="dash-panel p-3.5">
-          <p className="text-[11px] font-bold uppercase text-[#64748B]">Passengers With Due</p>
-          <p className="mt-1 text-2xl font-extrabold text-rose-700">{summary.duePassengerCount}</p>
+        <div className="rounded-2xl border border-amber-200 bg-gradient-to-br from-amber-50 to-white p-4 shadow-sm">
+          <p className="text-[11px] font-extrabold uppercase tracking-wider text-amber-700">Passengers With Due</p>
+          <p className="mt-1 text-2xl font-extrabold text-amber-700">{summary.duePassengerCount}</p>
         </div>
-        <div className="dash-panel p-3.5">
-          <p className="text-[11px] font-bold uppercase text-[#64748B]">Total Upcoming Sales</p>
-          <p className="gp-money mt-1 text-xl font-extrabold text-[#0F172A]">{moneyTk(summary.totalUpcomingSale)}</p>
+        <div className="rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-white p-4 shadow-sm">
+          <p className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700">Total Upcoming Sales</p>
+          <p className="gp-money mt-1 text-xl font-extrabold text-emerald-700">{moneyTk(summary.totalUpcomingSale)}</p>
         </div>
-        <div className="dash-panel border-rose-200 bg-rose-50/50 p-3.5">
-          <p className="text-[11px] font-bold uppercase text-rose-700">Pre-Flight Due Receivables</p>
+        <div className="rounded-2xl border border-rose-200 bg-gradient-to-br from-rose-50 to-white p-4 shadow-sm">
+          <p className="text-[11px] font-extrabold uppercase tracking-wider text-rose-700">Pre-Flight Due Receivables</p>
           <p className="gp-money mt-1 text-xl font-extrabold text-rose-700">{moneyTk(summary.totalUpcomingDue)}</p>
         </div>
       </div>
@@ -199,9 +200,30 @@ export function TicketUpcomingView({
                     <TravelStatusBadge status={r.paymentStatus} />
                   </td>
                   <td>
-                    <button type="button" className="gp-btn gp-btn-primary text-xs" onClick={() => onSelectTicket(r.id)}>
-                      {r.outstandingDue > 0 ? "Collect / View" : "View"}
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button type="button" className="gp-btn gp-btn-primary text-xs" onClick={() => onSelectTicket(r.id)}>
+                        {r.outstandingDue > 0 ? "Collect / View" : "View"}
+                      </button>
+                      {buildWhatsAppUrl(
+                        r.contactNumber,
+                        `Assalamu Alaikum ${r.passengerName}, reminder for your ${r.airline} (${r.flightNumber}) flight ${r.route} on ${fmtDate(r.flightDate)} (PNR ${r.pnr}).${r.outstandingDue > 0 ? ` Pending ticket balance: ${moneyTk(r.outstandingDue)}.` : ""} Thank you — Shukran Air International.`,
+                      ) ? (
+                        <a
+                          href={
+                            buildWhatsAppUrl(
+                              r.contactNumber,
+                              `Assalamu Alaikum ${r.passengerName}, reminder for your ${r.airline} (${r.flightNumber}) flight ${r.route} on ${fmtDate(r.flightDate)} (PNR ${r.pnr}).${r.outstandingDue > 0 ? ` Pending ticket balance: ${moneyTk(r.outstandingDue)}.` : ""} Thank you — Shukran Air International.`,
+                            )!
+                          }
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
+                          title="Send Flight & Due Reminder on WhatsApp"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5" />
+                        </a>
+                      ) : null}
+                    </div>
                   </td>
                 </tr>
               ))}
