@@ -213,7 +213,7 @@ function FollowupsInner() {
   }
 
   return (
-    <div className="gp-desk fu-desk space-y-4">
+    <div className="gp-desk space-y-4">
       <section
         className="relative overflow-hidden rounded-2xl border border-[#1E293B] px-5 py-4 text-white shadow-[0_18px_42px_rgba(11,17,32,0.28)]"
         style={{ background: "linear-gradient(125deg, #0B1120 0%, #162447 50%, #0D3B4C 100%)" }}

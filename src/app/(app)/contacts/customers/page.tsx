@@ -275,7 +275,7 @@ export default function CustomersPage() {
   const availableGroups = Array.from(new Set(rows.map((r) => r.group).filter(Boolean))) as string[];
 
   return (
-    <div className="gp-desk cust-desk space-y-4">
+    <div className="gp-desk space-y-4">
       {/* Dynamic Colorful Hero */}
       <section
         className="relative overflow-hidden rounded-2xl border border-[#1E293B] px-5 py-4 text-white shadow-[0_18px_42px_rgba(11,17,32,0.28)]"
@@ -485,32 +485,36 @@ export default function CustomersPage() {
                   ) : null}
                 </div>
 
-                <div className="mt-3 flex items-center justify-between border-t border-[#F1F5F9] pt-2.5">
-                  <div>
-                    <span className="text-[10px] font-bold uppercase text-[#64748B]">Receivable</span>
-                    <p className={`gp-money text-sm font-extrabold ${bal > 0 ? "text-rose-700" : "text-emerald-700"}`}>
-                      {formatBDT(bal, locale)}
-                    </p>
+                <div className="mt-3 space-y-2 border-t border-[#F1F5F9] pt-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="block text-[10px] font-bold uppercase text-[#64748B]">Receivable</span>
+                      <p className={`gp-money whitespace-nowrap text-sm font-extrabold ${bal > 0 ? "text-rose-700" : "text-emerald-700"}`}>
+                        {formatBDT(bal, locale)}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button type="button" className="gp-btn gp-btn-ghost px-2 py-1" onClick={() => openEdit(c)} title="Edit">
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button type="button" className="gp-btn gp-btn-ghost px-2 py-1 text-rose-600" onClick={() => void onDelete(c._id)} title="Delete">
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1">
+                  <div className="grid grid-cols-2 gap-1.5">
                     <Link
                       href={`/contacts/${c._id}/statement`}
-                      className="gp-btn gp-btn-primary px-2.5 py-1 text-[11px]"
+                      className="gp-btn gp-btn-primary w-full justify-center whitespace-nowrap px-2.5 py-1.5 text-xs"
                     >
-                      <FileText className="h-3 w-3" /> Ledger
+                      <FileText className="h-3.5 w-3.5 shrink-0" /> Ledger
                     </Link>
                     <Link
                       href={`/crm/client-followups/${c._id}`}
-                      className="gp-btn gp-btn-ghost px-2 py-1 text-[11px]"
+                      className="gp-btn gp-btn-ghost w-full justify-center whitespace-nowrap px-2.5 py-1.5 text-xs"
                     >
                       Follow-up
                     </Link>
-                    <button type="button" className="gp-btn gp-btn-ghost px-2 py-1" onClick={() => openEdit(c)} title="Edit">
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                    <button type="button" className="gp-btn gp-btn-ghost px-2 py-1 text-rose-600" onClick={() => void onDelete(c._id)} title="Delete">
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
                   </div>
                 </div>
               </div>

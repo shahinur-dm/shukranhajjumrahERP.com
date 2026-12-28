@@ -461,7 +461,7 @@ export default function CrmLeadsPage() {
                           </div>
                         ) : null}
                         <div className="flex flex-wrap gap-1 pt-1 border-t border-[#F1F5F9]">
-                          <Link href={`/crm/followups?leadId=${row._id}&add=1`} className="gp-btn gp-btn-ghost px-2 py-0.5 text-[11px]">
+                          <Link href={`/crm/followups?leadId=${row._id}&add=1`} className="gp-btn gp-btn-ghost whitespace-nowrap px-2 py-0.5 text-[11px]">
                             Follow up
                           </Link>
                           {row.status !== "won" ? (
@@ -589,7 +589,7 @@ export default function CrmLeadsPage() {
                     </td>
                     <td className="whitespace-nowrap">
                       <div className="flex items-center gap-1">
-                        <Link href={`/crm/followups?leadId=${row._id}&add=1`} className="gp-btn gp-btn-ghost px-2 py-1 text-xs">
+                        <Link href={`/crm/followups?leadId=${row._id}&add=1`} className="gp-btn gp-btn-ghost whitespace-nowrap px-2 py-1 text-xs">
                           Follow up
                         </Link>
                         {row.status !== "won" ? (
