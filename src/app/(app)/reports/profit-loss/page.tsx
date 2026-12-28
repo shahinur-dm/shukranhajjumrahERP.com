@@ -210,7 +210,7 @@ export default function SmartProfitLossPage() {
             <p className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.2em] text-emerald-300">
               <Sparkles className="h-3.5 w-3.5" /> SHUKRAN FINANCIAL INTELLIGENCE · CONSOLIDATED P&amp;L
             </p>
-            <h1 className="mt-1 text-2xl font-extrabold tracking-tight">Smart Profit &amp; Loss Report</h1>
+            <h1 className="mt-1 text-2xl font-extrabold tracking-tight !text-white">Smart Profit &amp; Loss Report</h1>
             <p className="mt-1 text-xs text-slate-300">
               Live consolidation across Umrah &amp; Hajj Invoices, Air Tickets, Vendor Bills, Expenses &amp; Payroll Payslips.
             </p>

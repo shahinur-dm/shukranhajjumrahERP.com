@@ -299,7 +299,7 @@ export default function EmployeeSalaryPage() {
               <p className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-[#38BDF8]">
                 EMPLOYEE SALARY MASTER & PROFILE
               </p>
-              <h1 className="mt-0.5 text-2xl font-extrabold">{emp.name}</h1>
+              <h1 className="mt-0.5 text-2xl font-extrabold !text-white">{emp.name}</h1>
               <p className="text-xs text-slate-300">
                 {emp.designation || "Role"} {emp.department ? `· ${emp.department}` : ""}{" "}
                 {emp.joinDate ? `· Joined ${formatDateBD(emp.joinDate, "en")}` : ""}

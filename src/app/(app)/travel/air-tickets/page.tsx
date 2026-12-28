@@ -16,7 +16,6 @@ import {
   MessageCircle,
   Plane,
   Plus,
-  Printer,
   RotateCcw,
   Search,
   Sparkles,
@@ -67,19 +66,11 @@ function flightCountdownPill(isoDate: string) {
   if (Number.isNaN(fd.getTime())) return null;
   const startFlight = new Date(fd.getFullYear(), fd.getMonth(), fd.getDate()).getTime();
   const diffDays = Math.round((startFlight - startToday) / 86_400_000);
-  if (diffDays < 0) {
-    return { label: "Departed", cls: "bg-slate-100 text-slate-600" };
-  }
-  if (diffDays === 0) {
-    return { label: "TODAY", cls: "bg-rose-100 text-rose-700 animate-pulse" };
-  }
-  if (diffDays === 1) {
-    return { label: "TOMORROW", cls: "bg-amber-100 text-amber-800" };
-  }
-  if (diffDays <= 7) {
-    return { label: `In ${diffDays}d`, cls: "bg-sky-100 text-sky-700" };
-  }
-  return { label: `In ${diffDays}d`, cls: "bg-slate-100 text-slate-700" };
+  if (diffDays < 0) return { label: "Departed", cls: "bg-slate-100 text-slate-600" };
+  if (diffDays === 0) return { label: "TODAY", cls: "bg-rose-100 text-rose-700 animate-pulse" };
+  if (diffDays === 1) return { label: "TMRW", cls: "bg-amber-100 text-amber-800" };
+  if (diffDays <= 7) return { label: `${diffDays}d`, cls: "bg-sky-100 text-sky-700" };
+  return { label: `${diffDays}d`, cls: "bg-slate-100 text-slate-700" };
 }
 
 export default function AirTicketsManifestPage() {
@@ -111,7 +102,7 @@ export default function AirTicketsManifestPage() {
     passengers: [],
   });
   const [permissions, setPermissions] = useState<AirTicketPermissions | null>(null);
-  const [meta, setMeta] = useState({ page: 1, limit: 20, total: 0, totalPages: 1 });
+  const [meta, setMeta] = useState({ page: 1, limit: 6, total: 0, totalPages: 1 });
 
   // Filters
   const [q, setQ] = useState("");
@@ -125,7 +116,7 @@ export default function AirTicketsManifestPage() {
   const [sortBy, setSortBy] = useState("flightDate");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(20);
+  const [limit, setLimit] = useState(6);
 
   // Modals
   const [formState, setFormState] = useState<{ open: boolean; mode: "create" | "edit" | "reissue"; row: AirTicketRow | null }>({
@@ -210,7 +201,7 @@ export default function AirTicketsManifestPage() {
       } else if (action === "clear_demo") {
         setBanner({
           tone: "success",
-          message: "Cleared Air Tickets demo records cleanly (real tickets & accounts preserved).",
+          message: "Cleared Air Tickets demo records cleanly.",
         });
       } else if (action === "bulk_confirm_booked") {
         setBanner({
@@ -220,7 +211,7 @@ export default function AirTicketsManifestPage() {
       } else if (action === "quick_status") {
         setBanner({
           tone: "success",
-          message: `Ticket updated cleanly & synced with Passenger workflow.`,
+          message: "Ticket status updated & synced with Passenger workflow.",
         });
       }
       await load();
@@ -257,45 +248,39 @@ export default function AirTicketsManifestPage() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-2">
       <TravelPrintLetterhead
         title="AIR TICKETS & MANIFEST REGISTRY"
         subtitle={`${meta.total} matching tickets · Total Receivable Due: ${moneyTk(kpis.totalDueReceivables)}`}
       />
 
-      {/* Dynamic Colorful Ticketing Command Center Hero */}
+      {/* Slim Single-Row Ticketing Command Center Hero */}
       <section
-        className="relative shrink-0 overflow-hidden rounded-2xl border border-[#1E293B] px-5 py-5 text-white shadow-[0_18px_40px_rgba(11,17,32,0.28)] no-print"
+        className="relative shrink-0 overflow-hidden rounded-xl border border-[#1E293B] px-4 py-2.5 text-white shadow-sm no-print"
         style={{ background: "linear-gradient(125deg, #0B1120 0%, #102847 52%, #0F354C 100%)" }}
       >
-        <div
-          className="pointer-events-none absolute -right-20 -top-20 h-60 w-60 rounded-full opacity-35 blur-3xl"
-          style={{ background: "radial-gradient(circle, #0EA5E9 0%, transparent 70%)" }}
-        />
-        <div
-          className="pointer-events-none absolute -bottom-24 left-1/3 h-52 w-52 rounded-full opacity-25 blur-3xl"
-          style={{ background: "radial-gradient(circle, #10B981 0%, transparent 70%)" }}
-        />
-        <div className="relative flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <p className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.2em] text-[#38BDF8]">
-              <Sparkles className="h-3.5 w-3.5" /> TICKETING COMMAND CENTER · 5.1 GLOBAL MANIFEST
-            </p>
-            <h1 className="mt-1 text-2xl font-extrabold tracking-tight">Air Tickets &amp; Manifest</h1>
-            <p className="mt-1 text-xs text-slate-300">
-              Real-time GDS PNR tracking, pre-flight due alerts, BMET emigration sync, and automated ledger settlement.
-            </p>
+        <div className="relative flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-baseline gap-2.5">
+            <span className="inline-flex items-center gap-1 rounded-md bg-sky-500/20 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[#38BDF8]">
+              <Sparkles className="h-3 w-3" /> 5.1 MANIFEST
+            </span>
+            <h1 className="!text-lg !font-extrabold !leading-tight tracking-tight !text-white">
+              Air Tickets &amp; Manifest
+            </h1>
+            <span className="hidden xl:inline text-[11px] text-slate-300">
+              GDS PNR, pre-flight due alerts, BMET sync &amp; ledger settlement
+            </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             {permissions?.canEdit ? (
               <button
                 type="button"
                 disabled={smartBusy}
                 onClick={() => void runSmartAction("seed_demo")}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/20 px-3 text-xs font-bold text-sky-100 hover:bg-sky-500/30 cursor-pointer"
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/20 px-2.5 text-[11px] font-bold text-sky-100 hover:bg-sky-500/30 cursor-pointer"
               >
-                <Database className="h-3.5 w-3.5" /> {smartBusy ? "Working..." : "Load Demo Data"}
+                <Database className="h-3 w-3" /> {smartBusy ? "Working..." : "Load Demo"}
               </button>
             ) : null}
             {permissions?.canEdit && kpis.hasDemoData ? (
@@ -303,71 +288,71 @@ export default function AirTicketsManifestPage() {
                 type="button"
                 disabled={smartBusy}
                 onClick={() => void runSmartAction("clear_demo")}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-rose-400/35 bg-rose-500/20 px-3 text-xs font-bold text-rose-100 hover:bg-rose-500/30 cursor-pointer"
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-400/35 bg-rose-500/20 px-2.5 text-[11px] font-bold text-rose-100 hover:bg-rose-500/30 cursor-pointer"
               >
-                <Trash2 className="h-3.5 w-3.5" /> Clear Demo
+                <Trash2 className="h-3 w-3" /> Clear Demo
               </button>
             ) : null}
             {permissions?.canExport ? (
               <button
                 type="button"
                 onClick={exportCsv}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 text-xs font-bold text-white hover:bg-white/20 cursor-pointer"
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/15 bg-white/10 px-2.5 text-[11px] font-bold text-white hover:bg-white/20 cursor-pointer"
               >
-                <Download className="h-3.5 w-3.5" /> Export CSV
+                <Download className="h-3 w-3" /> CSV
               </button>
             ) : null}
             {permissions?.canCreate ? (
               <button
                 type="button"
                 onClick={() => setFormState({ open: true, mode: "create", row: null })}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#0EA5E9] to-[#2563EB] px-4 text-xs font-bold text-white shadow-lg shadow-sky-500/25 hover:brightness-110 cursor-pointer"
+                className="inline-flex h-8 items-center gap-1 rounded-lg bg-gradient-to-r from-[#0EA5E9] to-[#2563EB] px-3 text-[11px] font-bold text-white shadow-sm hover:brightness-110 cursor-pointer"
               >
-                <Plus className="h-4 w-4" /> Issue New Ticket
+                <Plus className="h-3.5 w-3.5" /> Issue Ticket
               </button>
             ) : null}
           </div>
         </div>
       </section>
 
-      {/* Interactive View Switcher & Smart Automation Ribbon */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-3 py-2 shadow-sm no-print">
-        <div className="flex flex-wrap items-center gap-1.5">
+      {/* Compact Nav Tabs + Smart Alert Pills */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 shadow-xs no-print">
+        <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
             onClick={() => setActiveTab("registry")}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold cursor-pointer transition",
+              "inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold cursor-pointer transition",
               activeTab === "registry"
-                ? "bg-gradient-to-r from-sky-500 to-blue-600 text-white shadow-sm"
+                ? "bg-gradient-to-r from-sky-500 to-blue-600 text-white shadow-xs"
                 : "text-slate-600 hover:bg-slate-100",
             )}
           >
-            <Ticket className="h-3.5 w-3.5" /> Ticket Registry
+            <Ticket className="h-3 w-3" /> Registry
           </button>
           <button
             type="button"
             onClick={() => setActiveTab("upcoming")}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold cursor-pointer transition",
+              "inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold cursor-pointer transition",
               activeTab === "upcoming"
-                ? "bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-sm"
+                ? "bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-xs"
                 : "text-slate-600 hover:bg-slate-100",
             )}
           >
-            <CalendarDays className="h-3.5 w-3.5" /> Flight Schedule &amp; Upcoming Due
+            <CalendarDays className="h-3 w-3" /> Flight Schedule &amp; Due
           </button>
           <button
             type="button"
             onClick={() => setActiveTab("reports")}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold cursor-pointer transition",
+              "inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold cursor-pointer transition",
               activeTab === "reports"
-                ? "bg-gradient-to-r from-violet-500 to-indigo-600 text-white shadow-sm"
+                ? "bg-gradient-to-r from-violet-500 to-indigo-600 text-white shadow-xs"
                 : "text-slate-600 hover:bg-slate-100",
             )}
           >
-            <BarChart3 className="h-3.5 w-3.5" /> Vendor &amp; Profit Reports
+            <BarChart3 className="h-3 w-3" /> Vendor &amp; Profit Reports
           </button>
         </div>
 
@@ -375,12 +360,10 @@ export default function AirTicketsManifestPage() {
           {smartStats.urgent72hDueCount > 0 ? (
             <button
               type="button"
-              onClick={() => {
-                setActiveTab("upcoming");
-              }}
-              className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-extrabold text-rose-700 hover:bg-rose-100 cursor-pointer"
+              onClick={() => setActiveTab("upcoming")}
+              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-extrabold text-rose-700 hover:bg-rose-100 cursor-pointer"
             >
-              <AlertTriangle className="h-3.5 w-3.5" /> {smartStats.urgent72hDueCount} Pre-Flight Due (&le;72h)
+              <AlertTriangle className="h-3 w-3" /> {smartStats.urgent72hDueCount} Pre-Flight Due (&le;72h)
             </button>
           ) : null}
           {permissions?.canEdit && smartStats.bookedCount > 0 ? (
@@ -388,9 +371,9 @@ export default function AirTicketsManifestPage() {
               type="button"
               disabled={smartBusy}
               onClick={() => void runSmartAction("bulk_confirm_booked")}
-              className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-extrabold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-extrabold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
             >
-              <Zap className="h-3.5 w-3.5" /> Confirm {smartStats.bookedCount} Booked PNR
+              <Zap className="h-3 w-3" /> Confirm {smartStats.bookedCount} Booked PNR
             </button>
           ) : null}
         </div>
@@ -400,47 +383,33 @@ export default function AirTicketsManifestPage() {
         <AlertBanner tone={banner.tone} message={banner.message} onClose={() => setBanner(null)} />
       ) : null}
 
-      {/* 4 Colorful Dynamic KPI Cards */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="rounded-2xl border border-sky-200 bg-gradient-to-br from-sky-50 to-white p-4 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-sky-700">
-              TOTAL TICKETS ISSUED
-            </span>
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-cyan-500 text-white shadow-sm">
-              <Ticket className="h-4 w-4" />
-            </span>
-          </div>
-          <div className="mt-2 flex items-baseline justify-between gap-2">
-            <span className="text-3xl font-extrabold text-[#0F172A]">{kpis.totalIssued}</span>
-            <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-700">
+      {/* Compact 4 Colorful KPI Cards */}
+      <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
+        <div className="rounded-xl border border-sky-200 bg-gradient-to-br from-sky-50 to-white px-3 py-2 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-sky-700">TICKETS ISSUED</span>
+            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700">
               {kpis.totalActive} active
             </span>
           </div>
-          <p className="mt-2 text-xs text-slate-600">
-            Profit: <b className="text-emerald-700">{moneyTk(kpis.totalGrossProfit)}</b> · Vendor Due:{" "}
-            <b className="text-amber-700">{moneyTk(kpis.totalVendorPayable)}</b>
-          </p>
+          <div className="mt-0.5 flex items-baseline justify-between gap-2">
+            <span className="text-xl font-extrabold text-[#0F172A]">{kpis.totalIssued}</span>
+            <span className="text-[10px] text-slate-600">
+              Profit <b className="text-emerald-700">{moneyTk(kpis.totalGrossProfit)}</b> · V.Due{" "}
+              <b className="text-amber-700">{moneyTk(kpis.totalVendorPayable)}</b>
+            </span>
+          </div>
         </div>
 
-        <div className="rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-white p-4 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700">
-              TOTAL TICKET SALES
-            </span>
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-teal-500 text-white shadow-sm">
-              <Wallet className="h-4 w-4" />
-            </span>
+        <div className="rounded-xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-white px-3 py-2 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">TICKET SALES</span>
+            <Wallet className="h-3.5 w-3.5 text-emerald-600" />
           </div>
-          <div className="mt-2 flex items-baseline justify-between gap-2">
-            <span className="gp-money text-2xl font-extrabold text-emerald-800">{moneyTk(kpis.totalSales)}</span>
-            <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-extrabold text-emerald-800">
-              Gross Total
-            </span>
+          <div className="mt-0.5 flex items-baseline justify-between gap-2">
+            <span className="gp-money text-lg font-extrabold text-emerald-800">{moneyTk(kpis.totalSales)}</span>
+            <span className="text-[10px] text-slate-600">Avg <b>{moneyTk(kpis.avgTicketValue)}</b></span>
           </div>
-          <p className="mt-2 text-xs text-slate-600">
-            Avg ticket value <b className="text-slate-900">{moneyTk(kpis.avgTicketValue)}</b>
-          </p>
         </div>
 
         <div
@@ -449,54 +418,36 @@ export default function AirTicketsManifestPage() {
             setUnsettledOnly((v) => !v);
             setPage(1);
           }}
-          className="cursor-pointer rounded-2xl border border-rose-200 bg-gradient-to-br from-rose-50 to-white p-4 shadow-sm transition hover:border-rose-300 hover:shadow-md"
+          className="cursor-pointer rounded-xl border border-rose-200 bg-gradient-to-br from-rose-50 to-white px-3 py-2 shadow-xs hover:border-rose-300"
           title="Click to filter unsettled due tickets"
         >
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-rose-700">
-              TOTAL DUE RECEIVABLES
-            </span>
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500 to-pink-600 text-white shadow-sm">
-              <AlertTriangle className="h-4 w-4" />
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-rose-700">DUE RECEIVABLES</span>
+            <AlertTriangle className="h-3.5 w-3.5 text-rose-600" />
+          </div>
+          <div className="mt-0.5 flex items-baseline justify-between gap-2">
+            <span className="gp-money text-lg font-extrabold text-rose-700">{moneyTk(kpis.totalDueReceivables)}</span>
+            <span className="text-[10px] text-rose-700">
+              {kpis.unsettledPassengersCount} pax · {kpis.unsettledAgentsCount} agents
             </span>
           </div>
-          <div className="mt-2 flex items-baseline justify-between gap-2">
-            <span className="gp-money text-2xl font-extrabold text-rose-700">
-              {moneyTk(kpis.totalDueReceivables)}
-            </span>
-            {kpis.totalDueReceivables > 0 ? (
-              <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[10px] font-extrabold text-rose-700">
-                Action Req.
-              </span>
-            ) : null}
-          </div>
-          <p className="mt-2 text-xs text-rose-700/90">
-            {kpis.unsettledPassengersCount} passengers · {kpis.unsettledAgentsCount} sub-agents unsettled
-          </p>
         </div>
 
         <div
           onClick={() => setBottomModal("bmet")}
-          className="cursor-pointer rounded-2xl border border-violet-200 bg-gradient-to-br from-violet-50 to-white p-4 shadow-sm transition hover:border-violet-300 hover:shadow-md"
+          className="cursor-pointer rounded-xl border border-violet-200 bg-gradient-to-br from-violet-50 to-white px-3 py-2 shadow-xs hover:border-violet-300"
           title="Click to inspect BMET Clearance Queue"
         >
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-violet-700">
-              TODAY&apos;S CONFIRMATIONS
-            </span>
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-indigo-600 text-white shadow-sm">
-              <CheckCircle2 className="h-4 w-4" />
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-violet-700">TODAY&apos;S CONFIRMS</span>
+            <CheckCircle2 className="h-3.5 w-3.5 text-violet-600" />
+          </div>
+          <div className="mt-0.5 flex items-baseline justify-between gap-2">
+            <span className="text-xl font-extrabold text-[#0F172A]">{kpis.todaysConfirmations}</span>
+            <span className="text-[10px] font-semibold text-violet-700">
+              {kpis.awaitingBmetCount} BMET pending →
             </span>
           </div>
-          <div className="mt-2 flex items-baseline justify-between gap-2">
-            <span className="text-3xl font-extrabold text-[#0F172A]">{kpis.todaysConfirmations}</span>
-            <span className="rounded-full bg-violet-100 px-2.5 py-0.5 text-[11px] font-extrabold text-violet-700">
-              Active Day
-            </span>
-          </div>
-          <p className="mt-2 text-xs text-slate-600">
-            <b className="text-violet-700">{kpis.awaitingBmetCount}</b> awaiting BMET clearance →
-          </p>
         </div>
       </div>
 
@@ -506,10 +457,10 @@ export default function AirTicketsManifestPage() {
         <TicketReportsView onSelectTicket={(id) => setDetailId(id)} />
       ) : (
         <>
-          {/* Quick Status Chips + Advanced Filters */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2.5 no-print">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
-              <div className="flex flex-wrap items-center gap-1.5">
+          {/* Ultra-Compact Single-Cluster Filters */}
+          <div className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 shadow-xs space-y-1.5 no-print">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <div className="flex flex-wrap items-center gap-1">
                 <button
                   type="button"
                   onClick={() => {
@@ -517,11 +468,11 @@ export default function AirTicketsManifestPage() {
                     setPage(1);
                   }}
                   className={cn(
-                    "rounded-full px-3 py-1 text-xs font-bold cursor-pointer transition",
+                    "rounded-full px-2.5 py-0.5 text-[11px] font-bold cursor-pointer transition",
                     status === "all" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200",
                   )}
                 >
-                  All Statuses
+                  All
                 </button>
                 {AIR_TICKET_STATUS_VALUES.map((st) => (
                   <button
@@ -532,10 +483,8 @@ export default function AirTicketsManifestPage() {
                       setPage(1);
                     }}
                     className={cn(
-                      "rounded-full px-3 py-1 text-xs font-bold cursor-pointer transition",
-                      status === st
-                        ? "bg-sky-600 text-white shadow-sm"
-                        : "bg-slate-100 text-slate-600 hover:bg-slate-200",
+                      "rounded-full px-2.5 py-0.5 text-[11px] font-bold cursor-pointer transition",
+                      status === st ? "bg-sky-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200",
                     )}
                   >
                     {AIR_TICKET_STATUS_META[st].label}
@@ -543,24 +492,33 @@ export default function AirTicketsManifestPage() {
                 ))}
               </div>
 
-              <label className="flex items-center gap-2 rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-xs font-bold text-rose-700 cursor-pointer">
-                <span>Unsettled Due Only</span>
-                <input
-                  type="checkbox"
-                  checked={unsettledOnly}
-                  onChange={(e) => {
-                    setUnsettledOnly(e.target.checked);
-                    setPage(1);
-                  }}
-                />
-              </label>
+              <div className="flex items-center gap-1.5">
+                <label className="flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-700 cursor-pointer">
+                  <span>Due Only</span>
+                  <input
+                    type="checkbox"
+                    checked={unsettledOnly}
+                    onChange={(e) => {
+                      setUnsettledOnly(e.target.checked);
+                      setPage(1);
+                    }}
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                  onClick={resetFilters}
+                >
+                  <RotateCcw className="h-3 w-3" /> Reset
+                </button>
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-2 md:grid-cols-12">
-              <div className="relative md:col-span-3 min-w-0">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]" />
+            <div className="grid grid-cols-2 gap-1.5 lg:grid-cols-12">
+              <div className="relative col-span-2 lg:col-span-3">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-[#64748B]" />
                 <input
-                  className="gp-input w-full pl-8"
+                  className="gp-input !h-8 w-full pl-7 !text-[11px]"
                   value={q}
                   onChange={(e) => {
                     setQ(e.target.value);
@@ -569,31 +527,28 @@ export default function AirTicketsManifestPage() {
                   placeholder="Passenger, Passport, PNR..."
                 />
               </div>
-              <div className="flex items-center gap-1.5 md:col-span-4 min-w-0">
-                <input
-                  type="date"
-                  className="gp-input min-w-0 flex-1 px-2 text-xs"
-                  aria-label="Flight Date From"
-                  value={fromDate}
-                  onChange={(e) => {
-                    setFromDate(e.target.value);
-                    setPage(1);
-                  }}
-                />
-                <span className="shrink-0 text-xs text-[#64748B]">to</span>
-                <input
-                  type="date"
-                  className="gp-input min-w-0 flex-1 px-2 text-xs"
-                  aria-label="Flight Date To"
-                  value={toDate}
-                  onChange={(e) => {
-                    setToDate(e.target.value);
-                    setPage(1);
-                  }}
-                />
-              </div>
+              <input
+                type="date"
+                className="gp-input !h-8 lg:col-span-2 px-1.5 !text-[11px]"
+                aria-label="From"
+                value={fromDate}
+                onChange={(e) => {
+                  setFromDate(e.target.value);
+                  setPage(1);
+                }}
+              />
+              <input
+                type="date"
+                className="gp-input !h-8 lg:col-span-2 px-1.5 !text-[11px]"
+                aria-label="To"
+                value={toDate}
+                onChange={(e) => {
+                  setToDate(e.target.value);
+                  setPage(1);
+                }}
+              />
               <select
-                className="gp-input md:col-span-2 min-w-0"
+                className="gp-input !h-8 lg:col-span-2 !text-[11px]"
                 value={airline}
                 onChange={(e) => {
                   setAirline(e.target.value);
@@ -608,85 +563,62 @@ export default function AirTicketsManifestPage() {
                 ))}
               </select>
               <select
-                className="gp-input md:col-span-3 min-w-0"
+                className="gp-input !h-8 lg:col-span-2 !text-[11px]"
                 value={vendorId}
                 onChange={(e) => {
                   setVendorId(e.target.value);
                   setPage(1);
                 }}
               >
-                <option value="all">All Vendors / Consolidators</option>
+                <option value="all">All Vendors</option>
                 {options.vendors.map((v) => (
                   <option key={v.id} value={v.id}>
                     {v.name}
                   </option>
                 ))}
               </select>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
               <select
-                className="gp-input !w-44 text-xs"
-                value={agentId}
-                onChange={(e) => {
-                  setAgentId(e.target.value);
-                  setPage(1);
-                }}
-              >
-                <option value="all">All Sub-Agents</option>
-                <option value="direct">Direct Client / Walk-In</option>
-                {options.agents.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                className="gp-input !w-44 text-xs"
+                className="gp-input !h-8 lg:col-span-1 !text-[11px]"
                 value={`${sortBy}:${sortDir}`}
                 onChange={(e) => {
                   const [sb, sd] = e.target.value.split(":");
                   setSortBy(sb || "flightDate");
                   setSortDir(sd === "desc" ? "desc" : "asc");
                 }}
+                title="Sort order"
               >
-                <option value="flightDate:asc">Sort: Flight Date (Asc)</option>
-                <option value="flightDate:desc">Sort: Flight Date (Desc)</option>
-                <option value="customerDueAmount:desc">Sort: Highest Due</option>
-                <option value="customerTotalAmount:desc">Sort: Highest Sale</option>
-                <option value="grossProfit:desc">Sort: Highest Profit</option>
-                <option value="createdAt:desc">Sort: Latest Issued</option>
+                <option value="flightDate:asc">Date ↑</option>
+                <option value="flightDate:desc">Date ↓</option>
+                <option value="customerDueAmount:desc">Due ↓</option>
+                <option value="grossProfit:desc">Profit ↓</option>
               </select>
-              <button type="button" className="gp-btn gp-btn-ghost text-xs" onClick={resetFilters}>
-                <RotateCcw className="h-3.5 w-3.5" /> Reset Filters
-              </button>
             </div>
           </div>
 
-          {/* Complete 10-column Registry Table */}
+          {/* 100% Horizontal Scroll-Free Registry Table */}
           {loading ? (
-            <TableSkeleton rows={6} />
+            <TableSkeleton rows={5} />
           ) : rows.length === 0 ? (
             <EmptyState
               title="No air tickets found"
-              message="Click 'Load Demo Data' in the top bar or issue a new air ticket."
+              message="Click 'Load Demo' in the top bar or issue a new air ticket."
             />
           ) : (
-            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-              <div className="overflow-x-auto">
-                <table className="gp-table w-full min-w-[920px] [&_th]:!px-2 [&_th]:!text-[10px] [&_td]:!px-2 [&_td]:!py-2.5 text-[11px]">
+            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+              <div className="overflow-x-auto lg:overflow-x-visible">
+                <table className="gp-table w-full lg:table-fixed [&_th]:!px-1.5 [&_th]:!py-1.5 [&_th]:!text-[9.5px] [&_td]:!px-1.5 [&_td]:!py-1.5 text-[10.5px] leading-tight">
                   <thead>
                     <tr>
-                      <th>Passenger &amp; Passport</th>
-                      <th>Route &amp; Sector</th>
-                      <th>Airline &amp; Class</th>
-                      <th>Flight Schedule</th>
-                      <th>PNR / Ticket No</th>
-                      <th>Vendor Source</th>
-                      <th className="text-right">Sale Price</th>
-                      <th className="text-right">Due Amount</th>
-                      <th>Status</th>
-                      <th className="no-print text-right">Actions</th>
+                      <th className="w-[17%]">Passenger &amp; Passport</th>
+                      <th className="w-[10%]">Route</th>
+                      <th className="w-[12%]">Airline</th>
+                      <th className="w-[11%]">Flight Date</th>
+                      <th className="w-[12%]">PNR / Ticket</th>
+                      <th className="w-[12%]">Vendor / Agent</th>
+                      <th className="w-[8%] text-right">Sale</th>
+                      <th className="w-[7%] text-right">Due</th>
+                      <th className="w-[7%]">Status</th>
+                      <th className="w-[12%] text-right no-print">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -704,120 +636,97 @@ export default function AirTicketsManifestPage() {
 
                       return (
                         <tr key={r.id}>
-                          <td>
-                            <div className="flex items-center gap-2">
-                              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-blue-600 text-xs font-extrabold text-white shadow-xs">
+                          <td className="min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-sky-500 to-blue-600 text-[9px] font-extrabold text-white">
                                 {initialsOf(r.passengerName)}
                               </span>
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1">
-                                  <button
-                                    type="button"
-                                    className="text-left font-bold text-[#0F172A] hover:text-[#0369A1] cursor-pointer"
-                                    onClick={() => setDetailId(r.id)}
-                                  >
-                                    {r.passengerName}
-                                  </button>
-                                  {r.isDemoData ? (
-                                    <span className="rounded bg-violet-50 px-1 py-0.5 text-[9px] font-bold text-violet-700">
-                                      DEMO
-                                    </span>
-                                  ) : null}
-                                </div>
-                                <p className="font-mono text-[11px] text-[#64748B]">#{r.passportNumber}</p>
+                              <div className="min-w-0 flex-1">
+                                <button
+                                  type="button"
+                                  title={r.passengerName}
+                                  className="block w-full truncate text-left font-bold text-[#0F172A] hover:text-[#0369A1] cursor-pointer"
+                                  onClick={() => setDetailId(r.id)}
+                                >
+                                  {r.passengerName}
+                                </button>
+                                <p className="truncate font-mono text-[9.5px] text-[#64748B]">#{r.passportNumber}</p>
                               </div>
                             </div>
                           </td>
-                          <td>
-                            <span className="inline-block rounded-md bg-sky-50 border border-sky-200 px-2 py-0.5 font-mono text-xs font-extrabold text-sky-800">
-                              {r.route}
+                          <td className="min-w-0">
+                            <span className="inline-block rounded bg-sky-50 border border-sky-200 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-sky-800">
+                              {r.route.replace(" -> ", "→")}
                             </span>
-                            <p className="mt-0.5 text-[11px] text-[#64748B]">
-                              {r.tripType.replace("_", " ")} · {r.sectorNote || "Direct"}
-                            </p>
+                            <p className="truncate text-[9.5px] text-[#64748B]">{r.sectorNote || r.tripType.replace("_", " ")}</p>
                           </td>
-                          <td>
-                            <p className="font-bold text-[#0F172A]">{r.airline}</p>
-                            <p className="font-mono text-xs font-semibold text-[#334155]">{r.flightNumber}</p>
-                            <p className="text-[11px] text-[#64748B]">{r.travelClass}</p>
+                          <td className="min-w-0">
+                            <p className="truncate font-bold text-[#0F172A]" title={r.airline}>{r.airline}</p>
+                            <p className="truncate font-mono text-[9.5px] text-[#475569]">{r.flightNumber} · {r.travelClass}</p>
                           </td>
-                          <td>
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-bold text-[#0F172A]">{fmtDate(r.flightDate)}</span>
+                          <td className="min-w-0">
+                            <div className="flex items-center gap-1">
+                              <span className="font-bold text-[#0F172A] whitespace-nowrap">{fmtDate(r.flightDate)}</span>
                               {cd ? (
-                                <span className={`rounded-full px-1.5 py-0.5 text-[9px] font-extrabold ${cd.cls}`}>
+                                <span className={`rounded px-1 py-0.5 text-[8.5px] font-extrabold ${cd.cls}`}>
                                   {cd.label}
                                 </span>
                               ) : null}
                             </div>
-                            <p className="text-[11px] text-[#64748B]">
-                              {r.departureTime || "—"} {r.terminal ? `· ${r.terminal}` : ""}
+                            <p className="truncate text-[9.5px] text-[#64748B]">{r.departureTime || "—"}</p>
+                          </td>
+                          <td className="min-w-0">
+                            <p className="truncate font-mono font-bold text-[#0F172A]">{r.pnr}</p>
+                            <p className={cn("truncate font-mono text-[9.5px]", r.ticketNumber ? "text-[#475569]" : "italic text-amber-700")}>
+                              {r.ticketNumber || "Pending Tkt"}
                             </p>
                           </td>
-                          <td>
-                            <p className="font-mono text-xs font-bold text-[#0F172A]">PNR: {r.pnr}</p>
-                            {r.ticketNumber ? (
-                              <p className="font-mono text-[11px] text-[#475569]">Tkt: {r.ticketNumber}</p>
-                            ) : (
-                              <p className="text-[11px] font-semibold italic text-amber-700">Pending Tkt Issue</p>
-                            )}
-                          </td>
-                          <td>
-                            <p className="font-semibold text-[#0F172A]">{r.vendorName}</p>
-                            <p className="text-[11px] text-[#64748B]">Agent: {r.agentName}</p>
+                          <td className="min-w-0">
+                            <p className="truncate font-semibold text-[#0F172A]" title={r.vendorName}>{r.vendorName}</p>
+                            <p className="truncate text-[9.5px] text-[#64748B]" title={r.agentName}>{r.agentName}</p>
                           </td>
                           <td className="gp-money text-right">
                             {r.billingMode === "package_included" ? (
-                              <>
-                                <span className="inline-block rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-bold text-sky-700 border border-sky-200">
-                                  Pkg Included
-                                </span>
-                                {r.linkedInvoiceNo ? (
-                                  <p className="font-mono text-[10px] text-[#64748B]">{r.linkedInvoiceNo}</p>
-                                ) : null}
-                              </>
+                              <span className="rounded bg-sky-50 px-1 py-0.5 text-[9px] font-bold text-sky-700">Pkg</span>
                             ) : (
                               <>
-                                <p className="font-bold text-[#0F172A]">{moneyTk(r.customerTotalAmount)}</p>
-                                <p className={`text-[10px] font-semibold ${r.grossProfit >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
-                                  Profit {moneyTk(r.grossProfit)}
+                                <p className="font-bold text-[#0F172A] whitespace-nowrap">{moneyTk(r.customerTotalAmount)}</p>
+                                <p className={`text-[9px] font-semibold ${r.grossProfit >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
+                                  +{moneyTk(r.grossProfit)}
                                 </p>
                               </>
                             )}
                           </td>
                           <td className="gp-money text-right">
-                            <p className={`font-extrabold ${r.customerDueAmount > 0 ? "text-rose-700" : "text-emerald-700"}`}>
+                            <p className={`font-extrabold whitespace-nowrap ${r.customerDueAmount > 0 ? "text-rose-700" : "text-emerald-700"}`}>
                               {moneyTk(r.customerDueAmount)}
                             </p>
                             {r.billingMode !== "package_included" && r.status !== "cancelled" && r.status !== "refunded" ? (
-                              <div className="ml-auto mt-1 h-1 w-16 overflow-hidden rounded-full bg-slate-200">
+                              <div className="ml-auto mt-0.5 h-1 w-10 overflow-hidden rounded-full bg-slate-200">
                                 <div
                                   className={`h-full rounded-full ${paidPct >= 100 ? "bg-emerald-500" : "bg-amber-500"}`}
                                   style={{ width: `${paidPct}%` }}
                                 />
                               </div>
                             ) : null}
-                            {r.vendorDueAmount > 0 ? (
-                              <p className="text-[10px] text-amber-700">V.Due {moneyTk(r.vendorDueAmount)}</p>
-                            ) : null}
                           </td>
                           <td>
-                            <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-bold ${stMeta.badgeClass}`}>
+                            <span className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9.5px] font-bold whitespace-nowrap ${stMeta.badgeClass}`}>
                               <span className={`h-1.5 w-1.5 rounded-full ${stMeta.dotClass}`} />
                               {stMeta.label}
                             </span>
                           </td>
                           <td className="no-print">
-                            <div className="flex items-center justify-end gap-1">
+                            <div className="flex items-center justify-end gap-0.5">
                               {permissions?.canEdit && r.status === "booked" ? (
                                 <button
                                   type="button"
                                   disabled={smartBusy}
                                   onClick={() => void runSmartAction("quick_status", { ticketId: r.id, status: "confirmed" })}
-                                  className="rounded-lg bg-emerald-50 border border-emerald-200 px-2 py-1 text-[10px] font-extrabold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
-                                  title="Quick Confirm PNR"
+                                  className="rounded bg-emerald-50 border border-emerald-200 px-1 py-0.5 text-[9px] font-extrabold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                                  title="Confirm PNR"
                                 >
-                                  Confirm
+                                  Cfm
                                 </button>
                               ) : null}
                               {permissions?.canEdit && r.status === "confirmed" ? (
@@ -825,10 +734,10 @@ export default function AirTicketsManifestPage() {
                                   type="button"
                                   disabled={smartBusy}
                                   onClick={() => void runSmartAction("quick_status", { ticketId: r.id, status: "issued" })}
-                                  className="rounded-lg bg-sky-50 border border-sky-200 px-2 py-1 text-[10px] font-extrabold text-sky-700 hover:bg-sky-100 cursor-pointer"
-                                  title="Mark Ticket Issued & Complete Passenger Ticket Task"
+                                  className="rounded bg-sky-50 border border-sky-200 px-1 py-0.5 text-[9px] font-extrabold text-sky-700 hover:bg-sky-100 cursor-pointer"
+                                  title="Mark Issued"
                                 >
-                                  Issue
+                                  Iss
                                 </button>
                               ) : null}
                               {waHref ? (
@@ -836,10 +745,10 @@ export default function AirTicketsManifestPage() {
                                   href={waHref}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                                  title="WhatsApp Passenger Update"
+                                  className="inline-flex h-6 w-6 items-center justify-center rounded border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                  title="WhatsApp"
                                 >
-                                  <MessageCircle className="h-3.5 w-3.5" />
+                                  <MessageCircle className="h-3 w-3" />
                                 </a>
                               ) : null}
                               {permissions?.canReceivePayment &&
@@ -848,8 +757,8 @@ export default function AirTicketsManifestPage() {
                               (r.billingMode !== "package_included" || r.vendorDueAmount > 0) ? (
                                 <button
                                   type="button"
-                                  className="gp-btn gp-btn-primary !px-2 !py-1 text-[11px]"
-                                  title={r.billingMode === "package_included" ? "Settle Vendor Payable" : "Customer / Vendor Payment"}
+                                  className="inline-flex h-6 items-center gap-0.5 rounded bg-slate-900 px-1.5 text-[9.5px] font-bold text-white hover:bg-slate-800 cursor-pointer"
+                                  title="Payment / Settlement"
                                   onClick={() =>
                                     setPaymentModal({
                                       open: true,
@@ -863,35 +772,25 @@ export default function AirTicketsManifestPage() {
                                     })
                                   }
                                 >
-                                  <CreditCard className="h-3 w-3" /> Pay
+                                  <CreditCard className="h-2.5 w-2.5" /> Pay
                                 </button>
                               ) : null}
                               <button
                                 type="button"
-                                className="gp-btn gp-btn-ghost !p-1"
-                                title="View Details / E-Ticket"
+                                className="inline-flex h-6 w-6 items-center justify-center rounded border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
+                                title="View / Print E-Pass"
                                 onClick={() => setDetailId(r.id)}
                               >
-                                <Eye className="h-3.5 w-3.5" />
+                                <Eye className="h-3 w-3" />
                               </button>
                               {permissions?.canEdit ? (
                                 <button
                                   type="button"
-                                  className="gp-btn gp-btn-ghost !p-1"
-                                  title="Edit Ticket"
+                                  className="inline-flex h-6 w-6 items-center justify-center rounded border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
+                                  title="Edit"
                                   onClick={() => setFormState({ open: true, mode: "edit", row: r })}
                                 >
-                                  <Edit3 className="h-3.5 w-3.5" />
-                                </button>
-                              ) : null}
-                              {permissions?.canPrint ? (
-                                <button
-                                  type="button"
-                                  className="gp-btn gp-btn-ghost !p-1"
-                                  title="Print / E-Pass"
-                                  onClick={() => setDetailId(r.id)}
-                                >
-                                  <Printer className="h-3.5 w-3.5" />
+                                  <Edit3 className="h-3 w-3" />
                                 </button>
                               ) : null}
                             </div>
@@ -905,94 +804,79 @@ export default function AirTicketsManifestPage() {
             </div>
           )}
 
-          {/* Pagination + Configurable rows per page */}
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#475569] no-print">
-            <div className="flex items-center gap-2">
-              <span>
-                Showing <b>{rows.length}</b> of <b>{meta.total}</b> tickets
+          {/* Slim Pagination + Inline Bulk/BMET Strip */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#0B0F19] px-3.5 py-2 text-[11px] text-white no-print">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="flex h-6 w-6 items-center justify-center rounded-md bg-white/10 text-[#38BDF8]">
+                <Plane className="h-3.5 w-3.5" />
               </span>
-              <span>· Per page:</span>
+              <span className="font-bold">BMET Queue ({kpis.awaitingBmetCount})</span>
+              {permissions?.canCreate ? (
+                <button
+                  type="button"
+                  className="rounded-md bg-[#0284C7] px-2 py-1 text-[10.5px] font-bold text-white hover:bg-[#0EA5E9] cursor-pointer"
+                  onClick={() => setBottomModal("bulk")}
+                >
+                  Bulk Ticketing
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="rounded-md bg-[#0D9488] px-2 py-1 text-[10.5px] font-bold text-white hover:bg-[#0F766E] cursor-pointer"
+                onClick={() => setBottomModal("bmet")}
+              >
+                BMET Clearance
+              </button>
+              <button
+                type="button"
+                className="rounded-md border border-white/20 bg-white/10 px-2 py-1 text-[10.5px] font-bold text-white hover:bg-white/20 cursor-pointer"
+                onClick={() => setBottomModal("agency")}
+              >
+                Agency Ledger
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="text-slate-300">
+                {rows.length}/{meta.total}
+              </span>
               <select
-                className="gp-input w-20 py-1 text-xs"
+                className="h-6 rounded border border-white/20 bg-white/10 px-1.5 text-[10.5px] font-bold text-white"
                 value={limit}
                 onChange={(e) => {
                   setLimit(Number(e.target.value));
                   setPage(1);
                 }}
               >
-                {[10, 20, 50, 100].map((n) => (
-                  <option key={n} value={n}>
-                    {n}
+                {[6, 8, 12, 20, 50].map((n) => (
+                  <option key={n} value={n} className="text-slate-900">
+                    {n}/pg
                   </option>
                 ))}
               </select>
-            </div>
-            <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                className="gp-btn gp-btn-ghost p-1.5"
+                className="inline-flex h-6 w-6 items-center justify-center rounded border border-white/20 bg-white/10 disabled:opacity-40 cursor-pointer"
                 disabled={meta.page <= 1}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
               >
-                <ChevronLeft className="h-4 w-4" />
+                <ChevronLeft className="h-3.5 w-3.5" />
               </button>
-              <span className="px-2 font-bold text-[#0F172A]">
-                Page {meta.page} of {meta.totalPages}
+              <span className="font-bold">
+                {meta.page}/{meta.totalPages}
               </span>
               <button
                 type="button"
-                className="gp-btn gp-btn-ghost p-1.5"
+                className="inline-flex h-6 w-6 items-center justify-center rounded border border-white/20 bg-white/10 disabled:opacity-40 cursor-pointer"
                 disabled={meta.page >= meta.totalPages}
                 onClick={() => setPage((p) => Math.min(meta.totalPages, p + 1))}
               >
-                <ChevronRight className="h-4 w-4" />
+                <ChevronRight className="h-3.5 w-3.5" />
               </button>
             </div>
           </div>
         </>
       )}
-
-      {/* Bottom Dark Banner */}
-      <div className="rounded-2xl bg-[#0B0F19] px-5 py-4 text-white shadow-sm no-print">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-[#38BDF8]">
-              <Plane className="h-5 w-5" />
-            </span>
-            <div>
-              <p className="text-sm font-extrabold !text-white">Bulk Ticketing &amp; BMET Emigration Queue</p>
-              <p className="text-xs !text-slate-300">
-                {kpis.awaitingBmetCount} passengers on active ticketed schedules have open BMET Smart Card Clearance checks.
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {permissions?.canCreate ? (
-              <button
-                type="button"
-                className="rounded-lg bg-[#0284C7] px-3 py-2 text-xs font-bold text-white hover:bg-[#0EA5E9] cursor-pointer"
-                onClick={() => setBottomModal("bulk")}
-              >
-                Bulk Ticketing
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className="rounded-lg bg-[#0D9488] px-3 py-2 text-xs font-bold text-white hover:bg-[#0F766E] cursor-pointer"
-              onClick={() => setBottomModal("bmet")}
-            >
-              Review BMET Clearance
-            </button>
-            <button
-              type="button"
-              className="rounded-lg border border-white/20 bg-white/10 px-3 py-2 text-xs font-bold text-white hover:bg-white/20 cursor-pointer"
-              onClick={() => setBottomModal("agency")}
-            >
-              Agency Ledger Summary
-            </button>
-          </div>
-        </div>
-      </div>
 
       {/* Create / Edit / Re-issue Modal */}
       {formState.open ? (

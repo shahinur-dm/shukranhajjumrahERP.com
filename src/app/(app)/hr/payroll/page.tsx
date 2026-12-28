@@ -334,7 +334,7 @@ export default function PayrollDeskPage() {
             <p className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.2em] text-violet-300">
               <Sparkles className="h-3.5 w-3.5" /> SHUKRAN SMART PAYROLL · {periodTitle.toUpperCase()}
             </p>
-            <h1 className="mt-1 text-2xl font-extrabold tracking-tight">Automated Payroll & Disbursement</h1>
+            <h1 className="mt-1 text-2xl font-extrabold tracking-tight !text-white">Automated Payroll & Disbursement</h1>
             <p className="mt-1 text-xs text-slate-300">
               Real-time salary calculation synced with Attendance, Overtime, Unpaid Leaves & Expense Accounting.
             </p>

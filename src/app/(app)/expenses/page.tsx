@@ -302,7 +302,7 @@ export default function ExpensesPage() {
             <p className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.2em] text-rose-300">
               <Sparkles className="h-3.5 w-3.5" /> SHUKRAN FINANCE · SMART EXPENSE COMMAND CENTER
             </p>
-            <h1 className="mt-1 text-2xl font-extrabold tracking-tight">Expenses &amp; Overhead Register</h1>
+            <h1 className="mt-1 text-2xl font-extrabold tracking-tight !text-white">Expenses &amp; Overhead Register</h1>
             <p className="mt-1 text-xs text-slate-300">
               Operating office overhead, direct Hajj/Umrah trip costs, partial payables, and auto-synced Payroll salaries.
             </p>
