@@ -9,6 +9,7 @@ import { requireTravelPermission } from "@/lib/travel/rbac";
 import {
   TravelAuditLog,
   TravelCommission,
+  TravelCommissionPayout,
   TravelInvoice,
   TravelPayment,
   TravelReceipt,
@@ -80,6 +81,7 @@ export async function GET(req: NextRequest) {
     receiptAgg,
     billAgg,
     vPayAgg,
+    commPayAgg,
     custRefundAgg,
     vendRefundAgg,
     liveReceivableAgg,
@@ -114,6 +116,10 @@ export async function GET(req: NextRequest) {
       { $match: { isReversed: false, ...dateFilter("paymentDate") } },
       { $group: { _id: null, vendorPayments: { $sum: "$amount" }, count: { $sum: 1 } } },
     ]),
+    TravelCommissionPayout.aggregate([
+      { $match: { status: "posted", ...dateFilter("paymentDate") } },
+      { $group: { _id: null, commissionPayouts: { $sum: "$amount" }, count: { $sum: 1 } } },
+    ]),
     TravelRefund.aggregate([
       { $match: { refundType: "customer_refund", ...dateFilter("refundDate") } },
       { $group: { _id: null, total: { $sum: "$amount" } } },
@@ -140,6 +146,7 @@ export async function GET(req: NextRequest) {
   const totalCashCollections = roundMoney(cashCollections + receiptCashCollections);
   const vendorCostIncurred = roundMoney(billAgg[0]?.vendorCostIncurred || 0);
   const vendorPayments = roundMoney(vPayAgg[0]?.vendorPayments || 0);
+  const commissionPayouts = roundMoney(commPayAgg[0]?.commissionPayouts || 0);
   const customerRefunds = roundMoney(custRefundAgg[0]?.total || 0);
   const vendorRefunds = roundMoney(vendRefundAgg[0]?.total || 0);
 
@@ -190,7 +197,7 @@ export async function GET(req: NextRequest) {
 
   // Cash-basis movement shown separately for transparent reconciliation
   const netCashFlow = roundMoney(
-    totalCashCollections + vendorRefunds - vendorPayments - operatingExpenses - customerRefunds,
+    totalCashCollections + vendorRefunds - vendorPayments - commissionPayouts - operatingExpenses - customerRefunds,
   );
 
   const accountsReceivable = roundMoney(liveReceivableAgg[0]?.accountsReceivable || 0);
@@ -220,6 +227,7 @@ export async function GET(req: NextRequest) {
         invoicePaymentCollections: cashCollections,
         agentReceiptCashCollections: receiptCashCollections,
         vendorPayments,
+        commissionPayouts,
         operatingExpenses,
         customerRefunds,
         vendorRefunds,

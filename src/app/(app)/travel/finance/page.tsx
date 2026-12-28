@@ -30,6 +30,7 @@ type FinanceSummary = {
   cashFlow: {
     cashCollections: number;
     vendorPayments: number;
+    commissionPayouts?: number;
     operatingExpenses: number;
     customerRefunds: number;
     vendorRefunds: number;
@@ -549,6 +550,7 @@ export default function TravelFinancePage() {
               <div className="flex justify-between text-emerald-700"><span>Cash Collections</span><b className="gp-money">{moneyTk(summary.cashFlow.cashCollections)}</b></div>
               <div className="flex justify-between"><span>Vendor Refunds Received</span><b className="gp-money">{moneyTk(summary.cashFlow.vendorRefunds)}</b></div>
               <div className="flex justify-between text-rose-700"><span>Vendor Payments Out</span><b className="gp-money">-{moneyTk(summary.cashFlow.vendorPayments)}</b></div>
+              <div className="flex justify-between text-rose-700"><span>Agent Commission Payouts Out</span><b className="gp-money">-{moneyTk(summary.cashFlow.commissionPayouts || 0)}</b></div>
               <div className="flex justify-between text-rose-700"><span>Operating Expenses Out</span><b className="gp-money">-{moneyTk(summary.cashFlow.operatingExpenses)}</b></div>
               <div className="flex justify-between text-rose-700"><span>Customer Refunds Out</span><b className="gp-money">-{moneyTk(summary.cashFlow.customerRefunds)}</b></div>
               <div className="flex justify-between border-t border-[#CBD5E1] pt-1.5 text-base font-extrabold text-[#0F172A]">
