@@ -772,7 +772,7 @@ export default function TravelPassengersPage() {
         </button>
       </div>
 
-      <div className="dash-panel grid gap-2 p-3 sm:grid-cols-2 lg:grid-cols-5 no-print">
+      <div className="dash-panel grid gap-2 p-3 sm:grid-cols-2 lg:grid-cols-6 no-print">
         <div className="relative lg:col-span-2">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]" />
           <input
@@ -835,31 +835,31 @@ export default function TravelPassengersPage() {
         />
       ) : (
         <div className="gp-table-wrap">
-          <table className="gp-table">
+          <table className="gp-table w-full [&_th]:!px-2 [&_td]:!px-2 xl:[&_th]:!px-2.5 xl:[&_td]:!px-2.5">
             <thead>
               <tr>
                 <th>Pax / Name</th>
-                <th>Passport & Expiry</th>
+                <th>Passport &amp; Expiry</th>
                 <th>Category</th>
                 <th>Original PP</th>
                 <th>Client / Agent</th>
                 <th>Processing (Click to Update)</th>
-                <th className="no-print">Actions</th>
+                <th className="no-print text-right">Actions</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((row) => (
                 <tr key={row._id}>
-                  <td>
-                    <Link href={`/travel/passengers/${row._id}`} className="font-bold text-[#0284C7] hover:underline">
+                  <td className="min-w-[140px] max-w-[185px]">
+                    <Link href={`/travel/passengers/${row._id}`} className="block font-bold leading-snug text-[#0284C7] hover:underline break-words">
                       {row.fullName}
                     </Link>
-                    <p className="text-xs text-[#64748B]">{row.paxCode} · {row.mobile}</p>
+                    <p className="max-w-full text-[11px] text-[#64748B]">{row.paxCode} · {row.mobile}</p>
                   </td>
-                  <td>
-                    <span className="font-mono font-bold text-[#0F172A]">{row.passportNumber}</span>
-                    <div className="mt-0.5 flex items-center gap-1.5">
-                      <span className="text-xs text-[#64748B]">{fmtDate(row.passportExpiryDate)}</span>
+                  <td className="whitespace-nowrap">
+                    <span className="font-mono text-xs font-bold text-[#0F172A]">{row.passportNumber}</span>
+                    <div className="mt-0.5 flex items-center gap-1 [&>span:last-child]:!px-1.5 [&>span:last-child]:!py-0 [&>span:last-child]:!text-[0.65rem]">
+                      <span className="text-[11px] text-[#64748B]">{fmtDate(row.passportExpiryDate)}</span>
                       <TravelStatusBadge
                         status={row.expiryStatus}
                         label={
@@ -872,16 +872,16 @@ export default function TravelPassengersPage() {
                       />
                     </div>
                   </td>
-                  <td className="capitalize">
+                  <td className="whitespace-nowrap capitalize">
                     <span className="font-semibold">{row.ageCategory}</span>
-                    <p className="text-xs text-[#64748B]">{row.gender}</p>
+                    <p className="text-[11px] text-[#64748B]">{row.gender}</p>
                   </td>
-                  <td>
+                  <td className="whitespace-nowrap [&>span]:!px-2 [&>span]:!py-0.5 [&>span]:!text-[0.65rem]">
                     <TravelStatusBadge status={row.originalPassportStatus} />
                   </td>
-                  <td>
+                  <td className="min-w-[95px] max-w-[130px]">
                     {row.clientType === "agent" && row.agentId ? (
-                      <Link href={`/travel/agents/${row.agentId._id}`} className="text-xs font-bold text-[#0284C7] hover:underline">
+                      <Link href={`/travel/agents/${row.agentId._id}`} className="block text-xs font-bold leading-snug text-[#0284C7] hover:underline break-words">
                         {row.agentId.name}
                       </Link>
                     ) : (
@@ -890,8 +890,8 @@ export default function TravelPassengersPage() {
                       </span>
                     )}
                   </td>
-                  <td>
-                    <div className="flex flex-wrap gap-1">
+                  <td className="min-w-[260px]">
+                    <div className="flex items-center gap-1" style={{ flexWrap: "wrap" }}>
                       {TASK_KEYS.map((key) => {
                         const t = row.tasks?.[key] || { status: "pending" };
                         return (
@@ -944,7 +944,7 @@ export default function TravelPassengersPage() {
                                   key === "medical" ? t.medicalIncompleteReason || "" : "",
                               });
                             }}
-                            className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 text-[0.68rem] font-bold hover:border-[#0EA5E9] cursor-pointer"
+                            className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 text-[0.66rem] font-bold hover:border-[#0EA5E9] cursor-pointer whitespace-nowrap [&>span:nth-child(2)]:!px-1.5 [&>span:nth-child(2)]:!py-0 [&>span:nth-child(2)]:!text-[0.63rem]"
                             title={`Update ${TASK_LABELS[key].en}`}
                           >
                             <span>{TASK_LABELS[key].en}:</span>
@@ -966,7 +966,7 @@ export default function TravelPassengersPage() {
                             )}
                             {key === "medical" && t.medicalExpiryDate ? (
                               <span
-                                className={`ml-1 text-[0.62rem] font-bold ${
+                                className={`text-[0.62rem] font-bold ${
                                   medicalExpiryTone(String(t.medicalExpiryDate)).tone === "expired"
                                     ? "text-rose-700"
                                     : medicalExpiryTone(String(t.medicalExpiryDate)).tone === "soon"
@@ -982,8 +982,8 @@ export default function TravelPassengersPage() {
                       })}
                     </div>
                   </td>
-                  <td className="no-print">
-                    <div className="flex items-center gap-1">
+                  <td className="no-print whitespace-nowrap">
+                    <div className="flex items-center justify-end gap-1">
                       <Link href={`/travel/passengers/${row._id}`} className="gp-btn gp-btn-ghost" title="View 360">
                         <Eye className="h-3.5 w-3.5" />
                       </Link>
