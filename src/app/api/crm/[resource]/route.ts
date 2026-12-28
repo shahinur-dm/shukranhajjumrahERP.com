@@ -115,9 +115,13 @@ export async function GET(
     .limit(limit);
   if (resource === "followups") {
     query
-      .populate("houseId", "name mobile location address avatarUrl mcpPriority balance")
-      .populate("clientId", "name mobile company contactId avatarUrl")
-      .populate("leadId", "name mobile status rating avatarUrl mcpScore urgencyLevel");
+      .populate("houseId", "name mobile whatsapp location address avatarUrl mcpPriority balance")
+      .populate({
+        path: "clientId",
+        select: "name mobile company contactId avatarUrl",
+        populate: { path: "contactId", select: "mobile whatsapp avatarUrl" },
+      })
+      .populate("leadId", "name mobile whatsapp status rating avatarUrl mcpScore urgencyLevel");
   }
   const data = await query.lean();
   const total = await handler.model.countDocuments(filter);

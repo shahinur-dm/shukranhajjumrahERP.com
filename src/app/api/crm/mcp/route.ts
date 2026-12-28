@@ -113,6 +113,72 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, data: f, alerts });
   }
 
+  if (action === "log_outreach") {
+    const followupId = String(body.followupId || "");
+    if (!followupId) return NextResponse.json({ error: "followupId_required" }, { status: 400 });
+    const f = await CrmFollowUp.findById(followupId);
+    if (!f) return NextResponse.json({ error: "not_found" }, { status: 404 });
+
+    const via = body.via === "whatsapp" ? "whatsapp" : "call";
+    const summaryText =
+      via === "whatsapp"
+        ? `Opened WhatsApp chat${body.phone ? ` (${String(body.phone)})` : ""}`
+        : `Initiated phone call${body.phone ? ` (${String(body.phone)})` : ""}`;
+    f.conversations = [
+      ...(f.conversations || []),
+      { at: new Date(), text: summaryText, userName: session.name || session.email || "" },
+    ] as never;
+    if (f.status === "scheduled") {
+      f.status = "ongoing";
+    }
+    f.channel = via;
+    await f.save();
+    return NextResponse.json({ ok: true, data: f });
+  }
+
+  if (action === "call_outcome") {
+    const followupId = String(body.followupId || "");
+    const outcome = String(body.outcome || "no_answer");
+    if (!followupId) return NextResponse.json({ error: "followupId_required" }, { status: 400 });
+    const f = await CrmFollowUp.findById(followupId);
+    if (!f) return NextResponse.json({ error: "not_found" }, { status: 404 });
+
+    const nextDate = new Date();
+    if (outcome === "no_answer") {
+      nextDate.setHours(nextDate.getHours() + 4);
+      f.scheduledAt = nextDate;
+      f.status = "unreachable";
+      f.priority = "urgent";
+      f.conversations = [
+        ...(f.conversations || []),
+        {
+          at: new Date(),
+          text: "[Auto Retry +4h] Call not answered — rescheduled automatic follow-up",
+          userName: session.name || session.email || "",
+        },
+      ] as never;
+      await f.save();
+      if (f.leadId) await stampLeadNextFollowUp(String(f.leadId), nextDate);
+    } else if (outcome === "busy") {
+      nextDate.setDate(nextDate.getDate() + 1);
+      nextDate.setHours(10, 30, 0, 0);
+      f.scheduledAt = nextDate;
+      f.status = "scheduled";
+      f.conversations = [
+        ...(f.conversations || []),
+        {
+          at: new Date(),
+          text: "[Auto Tomorrow] Client busy — rescheduled for tomorrow 10:30 AM",
+          userName: session.name || session.email || "",
+        },
+      ] as never;
+      await f.save();
+      if (f.leadId) await stampLeadNextFollowUp(String(f.leadId), nextDate);
+    }
+    const alerts = await buildMcpAlertCenter();
+    return NextResponse.json({ ok: true, data: f, alerts });
+  }
+
   if (action === "seed_demo") {
     const result = await seedCrmDemoData();
     const alerts = await buildMcpAlertCenter();

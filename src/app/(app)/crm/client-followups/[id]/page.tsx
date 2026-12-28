@@ -4,8 +4,9 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useLocale } from "next-intl";
-import { MapPin, MessageSquare, Phone } from "lucide-react";
+import { MapPin, MessageCircle, MessageSquare, Phone } from "lucide-react";
 import { AlertBanner, EmptyState, Field, Modal, PageHeader } from "@/components/ui";
+import { buildFollowUpWhatsAppMessage, buildTelUrl, buildWhatsAppUrl } from "@/lib/crm-contact-links";
 import { followUpStatusLabel } from "@/lib/crm-follow-status";
 import { mapsSearchUrl } from "@/lib/service-visit";
 import { calendarDateTimeDhaka, formatDateBD, formatDateTimeBD } from "@/lib/utils";
@@ -15,6 +16,7 @@ type House = {
   name: string;
   nameBn?: string;
   mobile?: string;
+  whatsapp?: string;
   email?: string;
   location?: string;
   address?: string;
@@ -59,6 +61,7 @@ export default function ClientFollowUpHistoryPage() {
   const [busy, setBusy] = useState(false);
   const [talkId, setTalkId] = useState("");
   const [talkText, setTalkText] = useState("");
+  const [nowMs, setNowMs] = useState(0);
   const [form, setForm] = useState({
     scheduledAt: calendarDateTimeDhaka(),
     status: "scheduled",
@@ -76,6 +79,7 @@ export default function ClientFollowUpHistoryPage() {
       if (!h.data) throw new Error("missing");
       setHouse(h.data as House);
       setRows((f.data || []) as FollowUp[]);
+      setNowMs(Date.now());
     } catch {
       setError(bn ? "ক্লায়েন্ট লোড হয়নি" : "Could not load this client");
     } finally {
@@ -84,12 +88,15 @@ export default function ClientFollowUpHistoryPage() {
   }, [id, bn]);
 
   useEffect(() => {
-    void load();
+    const timer = setTimeout(() => {
+      void load();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [load]);
 
   const stats = useMemo(() => {
-    const now = Date.now();
-    const start = new Date();
+    const now = nowMs;
+    const start = new Date(nowMs);
     start.setHours(0, 0, 0, 0);
     let completed = 0;
     let missed = 0;
@@ -105,7 +112,7 @@ export default function ClientFollowUpHistoryPage() {
       if (at <= now && (!last || at > new Date(last).getTime())) last = row.scheduledAt;
     }
     return { total: rows.length, completed, missed, overdue, next, last };
-  }, [rows]);
+  }, [rows, nowMs]);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -209,9 +216,24 @@ export default function ClientFollowUpHistoryPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           {house.mobile ? (
-            <a className="fld-act" href={`tel:${house.mobile}`}>
+            <a className="fld-act" href={buildTelUrl(house.mobile)}>
               <Phone className="h-3.5 w-3.5" />
-              {house.mobile}
+              Call {house.mobile}
+            </a>
+          ) : null}
+          {house.whatsapp || house.mobile ? (
+            <a
+              className="fld-act"
+              style={{ borderColor: "#6EE7B7", backgroundColor: "#ECFDF5", color: "#047857" }}
+              href={buildWhatsAppUrl(
+                house.whatsapp || house.mobile,
+                buildFollowUpWhatsAppMessage({ partyName: name }),
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <MessageCircle className="h-3.5 w-3.5" />
+              WhatsApp Chat
             </a>
           ) : null}
           {maps ? (

@@ -24,6 +24,7 @@ import {
 import { EmptyState, Field, Modal } from "@/components/ui";
 import { ClientAvatar, ClientPhotoPicker } from "@/components/crm/ClientAvatar";
 import { McpAlertBar } from "@/components/crm/McpAlertBar";
+import { buildFollowUpWhatsAppMessage, buildTelUrl, buildWhatsAppUrl } from "@/lib/crm-contact-links";
 import { formatBDT, formatDateBD } from "@/lib/utils";
 
 type Lead = {
@@ -530,15 +531,18 @@ export default function CrmLeadsPage() {
                       <div className="flex items-center gap-1.5 font-semibold text-[#0F172A]">
                         <span>{row.mobile || "—"}</span>
                         {row.mobile ? (
-                          <a href={`tel:${row.mobile}`} className="text-[#0284C7]" title="Call">
+                          <a href={buildTelUrl(row.mobile)} className="text-[#0284C7]" title="Call">
                             <Phone className="h-3 w-3" />
                           </a>
                         ) : null}
-                        {row.whatsapp ? (
+                        {row.whatsapp || row.mobile ? (
                           <a
-                            href={`https://wa.me/${row.whatsapp.replace(/\D/g, "")}`}
+                            href={buildWhatsAppUrl(
+                              row.whatsapp || row.mobile,
+                              buildFollowUpWhatsAppMessage({ partyName: row.name, notes: row.notes }),
+                            )}
                             target="_blank"
-                            rel="noreferrer"
+                            rel="noopener noreferrer"
                             className="text-emerald-600"
                             title="WhatsApp"
                           >

@@ -11,11 +11,13 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  MessageCircle,
   Phone,
   Sparkles,
   Zap,
 } from "lucide-react";
 import { ClientAvatar } from "@/components/crm/ClientAvatar";
+import { buildFollowUpWhatsAppMessage, buildTelUrl, buildWhatsAppUrl } from "@/lib/crm-contact-links";
 import type { McpAlertItem } from "@/lib/mcp-crm";
 
 type McpPayload = {
@@ -199,12 +201,44 @@ export function McpAlertBar({
                         <p className="mt-0.5 line-clamp-1 text-[11px] text-[#CBD5E1]">{alert.subtitle}</p>
                         <div className="mt-1.5 flex flex-wrap gap-1">
                           {alert.mobile ? (
-                            <a
-                              href={`tel:${alert.mobile}`}
-                              className="inline-flex items-center gap-1 rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-bold text-[#38BDF8] hover:bg-white/20"
-                            >
-                              <Phone className="h-2.5 w-2.5" /> Call
-                            </a>
+                            <>
+                              <a
+                                href={buildTelUrl(alert.mobile)}
+                                onClick={() => {
+                                  void navigator.clipboard?.writeText(alert.mobile || "");
+                                  if (alert.followupId) {
+                                    void fetch("/api/crm/mcp", {
+                                      method: "POST",
+                                      headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify({ action: "log_outreach", followupId: alert.followupId, via: "call", phone: alert.mobile }),
+                                    });
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-bold text-[#38BDF8] hover:bg-white/20"
+                              >
+                                <Phone className="h-2.5 w-2.5" /> Call
+                              </a>
+                              <a
+                                href={buildWhatsAppUrl(
+                                  alert.mobile,
+                                  buildFollowUpWhatsAppMessage({ partyName: alert.partyName, notes: alert.subtitle }),
+                                )}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={() => {
+                                  if (alert.followupId) {
+                                    void fetch("/api/crm/mcp", {
+                                      method: "POST",
+                                      headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify({ action: "log_outreach", followupId: alert.followupId, via: "whatsapp", phone: alert.mobile }),
+                                    });
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded bg-emerald-500/25 px-1.5 py-0.5 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/35"
+                              >
+                                <MessageCircle className="h-2.5 w-2.5" /> WhatsApp
+                              </a>
+                            </>
                           ) : null}
                           {alert.followupId ? (
                             <>

@@ -4,19 +4,20 @@ import { FormEvent, Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useLocale } from "next-intl";
-import { AlertTriangle, CheckCircle2, MessageCircle, Pencil, Phone, Plus, Search, Users } from "lucide-react";
+import { AlertTriangle, CalendarClock, CheckCircle2, MessageCircle, Pencil, Phone, PhoneMissed, Plus, Search, Sparkles, Users } from "lucide-react";
 import { AlertBanner, EmptyState, Field, Modal } from "@/components/ui";
 import { ClientAvatar } from "@/components/crm/ClientAvatar";
 import { McpAlertBar } from "@/components/crm/McpAlertBar";
+import { buildFollowUpWhatsAppMessage, buildTelUrl, buildWhatsAppUrl } from "@/lib/crm-contact-links";
 import { calendarDateTimeDhaka } from "@/lib/utils";
 
 type FollowUp = {
   _id: string;
   leadId?: string;
   leadName?: string;
-  clientId?: string | { _id: string; name?: string; mobile?: string; contactId?: string; avatarUrl?: string };
+  clientId?: string | { _id: string; name?: string; mobile?: string; contactId?: string | { _id?: string; mobile?: string; whatsapp?: string; avatarUrl?: string }; avatarUrl?: string };
   clientName?: string;
-  houseId?: string | { _id: string; name?: string; mobile?: string; location?: string; avatarUrl?: string };
+  houseId?: string | { _id: string; name?: string; mobile?: string; whatsapp?: string; location?: string; avatarUrl?: string };
   kind?: string;
   scheduledAt: string;
   status: string;
@@ -59,19 +60,41 @@ function houseName(row: FollowUp) {
 function houseIdOf(row: FollowUp) {
   if (row.houseId && typeof row.houseId === "object") return row.houseId._id;
   if (typeof row.houseId === "string" && row.houseId) return row.houseId;
-  if (row.clientId && typeof row.clientId === "object" && row.clientId.contactId) return row.clientId.contactId;
+  if (row.clientId && typeof row.clientId === "object" && row.clientId.contactId) {
+    return typeof row.clientId.contactId === "string"
+      ? row.clientId.contactId
+      : row.clientId.contactId._id || "";
+  }
   return "";
 }
 
 function houseMobile(row: FollowUp) {
-  if (row.houseId && typeof row.houseId === "object") return row.houseId.mobile || "";
-  if (row.clientId && typeof row.clientId === "object") return row.clientId.mobile || "";
+  if (row.houseId && typeof row.houseId === "object" && row.houseId.mobile) return row.houseId.mobile;
+  if (row.clientId && typeof row.clientId === "object") {
+    if (row.clientId.mobile) return row.clientId.mobile;
+    if (row.clientId.contactId && typeof row.clientId.contactId === "object" && row.clientId.contactId.mobile) {
+      return row.clientId.contactId.mobile;
+    }
+  }
   return "";
+}
+
+function houseWhatsApp(row: FollowUp) {
+  if (row.houseId && typeof row.houseId === "object" && row.houseId.whatsapp) return row.houseId.whatsapp;
+  if (row.clientId && typeof row.clientId === "object" && row.clientId.contactId && typeof row.clientId.contactId === "object" && row.clientId.contactId.whatsapp) {
+    return row.clientId.contactId.whatsapp;
+  }
+  return houseMobile(row);
 }
 
 function houseAvatar(row: FollowUp) {
   if (row.houseId && typeof row.houseId === "object" && row.houseId.avatarUrl) return row.houseId.avatarUrl;
-  if (row.clientId && typeof row.clientId === "object" && row.clientId.avatarUrl) return row.clientId.avatarUrl;
+  if (row.clientId && typeof row.clientId === "object") {
+    if (row.clientId.avatarUrl) return row.clientId.avatarUrl;
+    if (row.clientId.contactId && typeof row.clientId.contactId === "object" && row.clientId.contactId.avatarUrl) {
+      return row.clientId.contactId.avatarUrl;
+    }
+  }
   return "";
 }
 
@@ -104,6 +127,7 @@ function FollowupsInner() {
   const [view, setView] = useState("all");
   const [q, setQ] = useState("");
   const [msg, setMsg] = useState("");
+  const [actionToast, setActionToast] = useState("");
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({
@@ -198,24 +222,40 @@ function FollowupsInner() {
     await load();
   }
 
-  async function completeNext(id: string) {
+  async function quickMcpAction(payload: Record<string, unknown>, label: string) {
     setBusy(true);
     try {
       await fetch("/api/crm/mcp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "complete_followup", followupId: id, scheduleNextDays: 3 }),
+        body: JSON.stringify(payload),
       });
+      setActionToast(label);
       await load();
     } finally {
       setBusy(false);
     }
   }
 
+  function handleOutreach(row: FollowUp, via: "call" | "whatsapp", phone: string) {
+    const name = houseName(row);
+    if (via === "call" && phone) {
+      void navigator.clipboard?.writeText(phone);
+      setActionToast(`Dialing ${name} (${phone}) — copied & logged!`);
+    } else if (via === "whatsapp") {
+      setActionToast(`Opened direct WhatsApp chat with ${name}.`);
+    }
+    void fetch("/api/crm/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "log_outreach", followupId: row._id, via, phone }),
+    }).then(() => void load());
+  }
+
   return (
     <div className="gp-desk space-y-4">
       <section
-        className="relative overflow-hidden rounded-2xl border border-[#1E293B] px-5 py-4 text-white shadow-[0_18px_42px_rgba(11,17,32,0.28)]"
+        className="relative shrink-0 overflow-hidden rounded-2xl border border-[#1E293B] px-5 py-4 text-white shadow-[0_18px_42px_rgba(11,17,32,0.28)]"
         style={{ background: "linear-gradient(125deg, #0B1120 0%, #162447 50%, #0D3B4C 100%)" }}
       >
         <div className="relative flex flex-wrap items-center justify-between gap-3">
@@ -240,7 +280,7 @@ function FollowupsInner() {
               onClick={() => setOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#0EA5E9] to-[#10B981] px-4 py-2 text-xs font-extrabold text-white shadow-md hover:opacity-95 cursor-pointer"
             >
-              <Plus className="h-4 w-4" /> + Follow-up
+              <Plus className="h-4 w-4" /> Add Follow-up
             </button>
           </div>
         </div>
@@ -282,6 +322,18 @@ function FollowupsInner() {
         </div>
       </div>
 
+      {actionToast ? (
+        <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-800">
+          <span>
+            <Sparkles className="mr-1.5 inline h-3.5 w-3.5" />
+            {actionToast}
+          </span>
+          <button type="button" onClick={() => setActionToast("")} className="hover:underline cursor-pointer">
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+
       {msg ? <AlertBanner tone="error" message={msg} /> : null}
 
       {loading ? (
@@ -294,6 +346,9 @@ function FollowupsInner() {
             const name = houseName(row);
             const hid = houseIdOf(row);
             const mobile = houseMobile(row);
+            const whatsapp = houseWhatsApp(row);
+            const waUrl = buildWhatsAppUrl(whatsapp, buildFollowUpWhatsAppMessage({ partyName: name, notes: row.notes }));
+            const telUrl = buildTelUrl(mobile);
             const avatar = houseAvatar(row);
             const start = new Date();
             start.setHours(0, 0, 0, 0);
@@ -301,82 +356,147 @@ function FollowupsInner() {
             return (
               <div
                 key={row._id}
-                className={`rounded-2xl border bg-white p-4 shadow-sm space-y-3 ${
+                className={`flex flex-col justify-between rounded-2xl border bg-white p-4 shadow-sm space-y-3 ${
                   overdue ? "border-rose-300 bg-rose-50/20" : "border-[#E2E8F0]"
                 }`}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <ClientAvatar name={name} avatarUrl={avatar} size="md" />
-                    <div className="min-w-0">
-                      {hid ? (
-                        <Link href={`/crm/client-followups/${hid}`} className="block truncate text-sm font-extrabold text-[#0284C7] hover:underline">
-                          {name}
-                        </Link>
-                      ) : (
-                        <p className="truncate text-sm font-extrabold text-[#0F172A]">{name}</p>
-                      )}
-                      <p className="text-[11px] font-semibold text-[#64748B]">{whenLabel(row.scheduledAt, bn)}</p>
+                <div className="space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <ClientAvatar name={name} avatarUrl={avatar} size="md" />
+                      <div className="min-w-0">
+                        {hid ? (
+                          <Link href={`/crm/client-followups/${hid}`} className="block truncate text-sm font-extrabold text-[#0284C7] hover:underline">
+                            {name}
+                          </Link>
+                        ) : (
+                          <p className="truncate text-sm font-extrabold text-[#0F172A]">{name}</p>
+                        )}
+                        <p className="text-[11px] font-semibold text-[#64748B]">{whenLabel(row.scheduledAt, bn)}</p>
+                        {mobile ? (
+                          <p className="font-mono text-[11px] font-bold text-[#0284C7]">{mobile}</p>
+                        ) : null}
+                      </div>
                     </div>
+                    {overdue ? (
+                      <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-rose-100 border border-rose-200 px-2 py-0.5 text-[10px] font-extrabold text-rose-700">
+                        <AlertTriangle className="h-2.5 w-2.5" /> OVERDUE
+                      </span>
+                    ) : (
+                      <span className="shrink-0 rounded-full bg-[#F0F9FF] border border-[#BAE6FD] px-2 py-0.5 text-[10px] font-extrabold uppercase text-[#0284C7]">
+                        {statusLabel(row.status, bn)}
+                      </span>
+                    )}
                   </div>
-                  {overdue ? (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 border border-rose-200 px-2 py-0.5 text-[10px] font-extrabold text-rose-700">
-                      <AlertTriangle className="h-2.5 w-2.5" /> OVERDUE
-                    </span>
-                  ) : (
-                    <span className="rounded-full bg-[#F0F9FF] border border-[#BAE6FD] px-2 py-0.5 text-[10px] font-extrabold uppercase text-[#0284C7]">
-                      {statusLabel(row.status, bn)}
-                    </span>
-                  )}
+
+                  {row.notes ? (
+                    <p className="rounded-xl border border-[#F1F5F9] bg-[#F8FAFC] p-2.5 text-xs text-[#334155]">
+                      {row.notes}
+                    </p>
+                  ) : null}
+
+                  {row.conversations?.length ? (
+                    <ul className="space-y-1 border-l-2 border-[#BAE6FD] pl-2.5 text-[11px] text-[#475569]">
+                      {row.conversations.slice(-2).map((c, i) => (
+                        <li key={i}>
+                          <b>{whenLabel(c.at, bn)}:</b> {c.text}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
                 </div>
 
-                {row.notes ? (
-                  <p className="rounded-xl border border-[#F1F5F9] bg-[#F8FAFC] p-2.5 text-xs text-[#334155]">
-                    {row.notes}
-                  </p>
-                ) : null}
-
-                <div className="flex flex-wrap items-center gap-1.5 border-t border-[#F1F5F9] pt-2.5">
-                  <select
-                    className="gp-input w-auto py-1 text-xs font-bold"
-                    value={row.status}
-                    onChange={(e) => void patchStatus(row._id, e.target.value)}
-                  >
-                    {STATUSES.map((s) => (
-                      <option key={s.id} value={s.id}>{bn ? s.bn : s.en}</option>
-                    ))}
-                  </select>
-                  {row.status !== "completed" ? (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void completeNext(row._id)}
-                      className="gp-btn gp-btn-primary px-2 py-1 text-[11px]"
-                    >
-                      <CheckCircle2 className="h-3 w-3" /> Done +3d
-                    </button>
-                  ) : null}
-                  {mobile ? (
-                    <>
-                      <a href={`tel:${mobile}`} className="gp-btn gp-btn-ghost px-2 py-1 text-[11px]" title={`Call ${mobile}`}>
-                        <Phone className="h-3 w-3 text-[#0284C7]" />
-                      </a>
+                <div className="space-y-2 border-t border-[#F1F5F9] pt-2.5">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {telUrl ? (
                       <a
-                        href={`https://wa.me/${mobile.replace(/\D/g, "")}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="gp-btn gp-btn-ghost px-2 py-1 text-[11px]"
-                        title="WhatsApp"
+                        href={telUrl}
+                        onClick={() => handleOutreach(row, "call", mobile)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-sky-200 bg-[#F0F9FF] px-2.5 py-1.5 text-xs font-extrabold text-[#0284C7] transition hover:bg-sky-100 whitespace-nowrap"
                       >
-                        <MessageCircle className="h-3 w-3 text-emerald-600" />
+                        <Phone className="h-3.5 w-3.5 shrink-0" /> Call
                       </a>
-                    </>
-                  ) : null}
-                  {hid ? (
-                    <Link href={`/crm/client-followups/${hid}`} className="gp-btn gp-btn-ghost px-2 py-1 text-[11px]">
-                      <Pencil className="h-3 w-3" /> History
-                    </Link>
-                  ) : null}
+                    ) : (
+                      <span className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-1.5 text-[11px] font-semibold text-[#94A3B8]">
+                        No Phone
+                      </span>
+                    )}
+                    {waUrl ? (
+                      <a
+                        href={waUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => handleOutreach(row, "whatsapp", whatsapp)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-extrabold text-emerald-700 transition hover:bg-emerald-100 whitespace-nowrap"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5 shrink-0" /> WhatsApp
+                      </a>
+                    ) : (
+                      <span className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-1.5 text-[11px] font-semibold text-[#94A3B8]">
+                        No WhatsApp
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <select
+                      className="gp-input min-w-[96px] flex-1 !px-2 !py-1 text-xs font-bold"
+                      value={row.status}
+                      onChange={(e) => void patchStatus(row._id, e.target.value)}
+                    >
+                      {STATUSES.map((s) => (
+                        <option key={s.id} value={s.id}>{bn ? s.bn : s.en}</option>
+                      ))}
+                    </select>
+                    {row.status !== "completed" ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            void quickMcpAction(
+                              { action: "complete_followup", followupId: row._id, scheduleNextDays: 3 },
+                              `Completed ${name} & auto-scheduled next (+3 days).`,
+                            )
+                          }
+                          className="gp-btn gp-btn-primary whitespace-nowrap px-2 py-1 text-[11px]"
+                        >
+                          <CheckCircle2 className="h-3 w-3" /> Done +3d
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            void quickMcpAction(
+                              { action: "call_outcome", followupId: row._id, outcome: "no_answer" },
+                              `Marked no answer — auto-retry scheduled in 4 hours for ${name}.`,
+                            )
+                          }
+                          className="gp-btn gp-btn-ghost whitespace-nowrap px-2 py-1 text-[11px] text-amber-700"
+                        >
+                          <PhoneMissed className="h-3 w-3" /> +4h Retry
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            void quickMcpAction(
+                              { action: "snooze_followup", followupId: row._id, preset: "tomorrow" },
+                              `Rescheduled ${name} to tomorrow 10:30 AM.`,
+                            )
+                          }
+                          className="gp-btn gp-btn-ghost whitespace-nowrap px-2 py-1 text-[11px]"
+                        >
+                          <CalendarClock className="h-3 w-3" /> Tomorrow
+                        </button>
+                      </>
+                    ) : null}
+                    {hid ? (
+                      <Link href={`/crm/client-followups/${hid}`} className="gp-btn gp-btn-ghost whitespace-nowrap px-2 py-1 text-[11px]">
+                        <Pencil className="h-3 w-3" /> History
+                      </Link>
+                    ) : null}
+                  </div>
                 </div>
               </div>
             );

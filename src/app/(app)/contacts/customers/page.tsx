@@ -23,6 +23,7 @@ import {
 import { EmptyState, Modal } from "@/components/ui";
 import { ClientAvatar, ClientPhotoPicker } from "@/components/crm/ClientAvatar";
 import { McpAlertBar } from "@/components/crm/McpAlertBar";
+import { buildFollowUpWhatsAppMessage, buildTelUrl, buildWhatsAppUrl } from "@/lib/crm-contact-links";
 import { formatBDT } from "@/lib/utils";
 import { useDebouncedValue } from "@/lib/hooks";
 
@@ -454,12 +455,17 @@ export default function CustomersPage() {
                     <div className="flex items-center justify-between">
                       <span className="inline-flex items-center gap-1.5">
                         <Phone className="h-3.5 w-3.5 text-[#0EA5E9]" /> {c.mobile || "—"}
+                        {c.mobile ? (
+                          <a href={buildTelUrl(c.mobile)} className="font-bold text-[#0284C7] hover:underline" title={`Call ${c.mobile}`}>
+                            Call
+                          </a>
+                        ) : null}
                       </span>
-                      {c.whatsapp ? (
+                      {c.whatsapp || c.mobile ? (
                         <a
-                          href={`https://wa.me/${c.whatsapp.replace(/\D/g, "")}`}
+                          href={buildWhatsAppUrl(c.whatsapp || c.mobile, buildFollowUpWhatsAppMessage({ partyName: name }))}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 hover:underline"
                         >
                           <MessageCircle className="h-3 w-3" /> WhatsApp

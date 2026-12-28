@@ -8,20 +8,34 @@ import {
   AlertTriangle,
   CalendarClock,
   CheckCircle2,
+  MessageCircle,
   MessageSquare,
   Pencil,
   Phone,
+  PhoneMissed,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   Users,
 } from "lucide-react";
 import { AlertBanner, EmptyState, Field, Modal } from "@/components/ui";
 import { ClientAvatar } from "@/components/crm/ClientAvatar";
 import { McpAlertBar } from "@/components/crm/McpAlertBar";
+import { buildFollowUpWhatsAppMessage, buildTelUrl, buildWhatsAppUrl } from "@/lib/crm-contact-links";
 import { calendarDateTimeDhaka } from "@/lib/utils";
 
-type PartyRef = string | { _id: string; name?: string; mobile?: string; avatarUrl?: string } | null;
+type PartyRef =
+  | string
+  | {
+      _id: string;
+      name?: string;
+      mobile?: string;
+      whatsapp?: string;
+      avatarUrl?: string;
+      contactId?: { mobile?: string; whatsapp?: string; avatarUrl?: string } | string;
+    }
+  | null;
 
 type FollowUp = {
   _id: string;
@@ -47,16 +61,38 @@ function refId(value?: PartyRef) {
 
 function refAvatar(row: FollowUp) {
   for (const r of [row.houseId, row.clientId, row.leadId]) {
-    if (r && typeof r === "object" && r.avatarUrl) return r.avatarUrl;
+    if (r && typeof r === "object") {
+      if (r.avatarUrl) return r.avatarUrl;
+      if (r.contactId && typeof r.contactId === "object" && r.contactId.avatarUrl) {
+        return r.contactId.avatarUrl;
+      }
+    }
   }
   return "";
 }
 
 function refMobile(row: FollowUp) {
   for (const r of [row.houseId, row.clientId, row.leadId]) {
-    if (r && typeof r === "object" && r.mobile) return r.mobile;
+    if (r && typeof r === "object") {
+      if (r.mobile) return r.mobile;
+      if (r.contactId && typeof r.contactId === "object" && r.contactId.mobile) {
+        return r.contactId.mobile;
+      }
+    }
   }
   return "";
+}
+
+function refWhatsApp(row: FollowUp) {
+  for (const r of [row.houseId, row.clientId, row.leadId]) {
+    if (r && typeof r === "object") {
+      if (r.whatsapp) return r.whatsapp;
+      if (r.contactId && typeof r.contactId === "object" && r.contactId.whatsapp) {
+        return r.contactId.whatsapp;
+      }
+    }
+  }
+  return refMobile(row);
 }
 
 type Opt = { _id: string; name: string; mobile?: string };
@@ -152,6 +188,7 @@ function FollowupsInner() {
   const [editing, setEditing] = useState<FollowUp | null>(null);
   const [talk, setTalk] = useState<FollowUp | null>(null);
   const [talkText, setTalkText] = useState("");
+  const [actionToast, setActionToast] = useState("");
   const [busy, setBusy] = useState(false);
   const [formKind, setFormKind] = useState<"lead" | "client">(presetClientId ? "client" : "lead");
   const [form, setForm] = useState({
@@ -305,7 +342,7 @@ function FollowupsInner() {
     await load();
   }
 
-  async function quickMcpAction(payload: Record<string, unknown>) {
+  async function quickMcpAction(payload: Record<string, unknown>, label?: string) {
     setBusy(true);
     try {
       await fetch("/api/crm/mcp", {
@@ -313,10 +350,25 @@ function FollowupsInner() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+      if (label) setActionToast(label);
       await load();
     } finally {
       setBusy(false);
     }
+  }
+
+  function handleOutreach(row: FollowUp, via: "call" | "whatsapp", phone: string) {
+    if (via === "call" && phone) {
+      void navigator.clipboard?.writeText(phone);
+      setActionToast(`Dialing ${partyName(row)} (${phone}) — copied & logged!`);
+    } else if (via === "whatsapp") {
+      setActionToast(`Opened direct WhatsApp chat with ${partyName(row)}.`);
+    }
+    void fetch("/api/crm/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "log_outreach", followupId: row._id, via, phone }),
+    }).then(() => void load());
   }
 
   async function addConversation(e: FormEvent) {
@@ -359,7 +411,7 @@ function FollowupsInner() {
   return (
     <div className="gp-desk space-y-4">
       <section
-        className="relative overflow-hidden rounded-2xl border border-[#1E293B] px-5 py-4 text-white shadow-[0_18px_42px_rgba(11,17,32,0.28)]"
+        className="relative shrink-0 overflow-hidden rounded-2xl border border-[#1E293B] px-5 py-4 text-white shadow-[0_18px_42px_rgba(11,17,32,0.28)]"
         style={{ background: "linear-gradient(125deg, #0B1120 0%, #102542 50%, #1E293B 100%)" }}
       >
         <div className="relative flex flex-wrap items-center justify-between gap-3">
@@ -461,6 +513,18 @@ function FollowupsInner() {
         })}
       </div>
 
+      {actionToast ? (
+        <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-800">
+          <span>
+            <Sparkles className="mr-1.5 inline h-3.5 w-3.5" />
+            {actionToast}
+          </span>
+          <button type="button" onClick={() => setActionToast("")} className="hover:underline cursor-pointer">
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+
       {msg ? <AlertBanner tone="error" message={msg} /> : null}
 
       {loading ? (
@@ -472,104 +536,165 @@ function FollowupsInner() {
           {rows.map((row) => {
             const name = partyName(row);
             const mobile = refMobile(row);
-            const avatar = refAvatar(row);
+            const whatsapp = refWhatsApp(row);
+            const waUrl = buildWhatsAppUrl(whatsapp, buildFollowUpWhatsAppMessage({ partyName: name, notes: row.notes }));
+            const telUrl = buildTelUrl(mobile);
             const overdue = isRowOverdue(row);
             return (
               <div
                 key={row._id}
-                className={`rounded-2xl border bg-white p-4 shadow-sm transition hover:shadow-md space-y-3 ${
+                className={`flex flex-col justify-between rounded-2xl border bg-white p-4 shadow-sm transition hover:shadow-md space-y-3 ${
                   overdue ? "border-rose-300 bg-rose-50/20" : "border-[#E2E8F0]"
                 }`}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <ClientAvatar name={name} avatarUrl={avatar} size="md" />
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-extrabold text-[#0F172A]">{name}</p>
-                      <p className="text-[11px] font-semibold text-[#64748B]">
-                        {partyKind(row, bn)} · {whenLabel(row.scheduledAt, bn)}
-                      </p>
+                <div className="space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <ClientAvatar name={name} avatarUrl={refAvatar(row)} size="md" />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-extrabold text-[#0F172A]">{name}</p>
+                        <p className="text-[11px] font-semibold text-[#64748B]">
+                          {partyKind(row, bn)} · {whenLabel(row.scheduledAt, bn)}
+                        </p>
+                        {mobile ? (
+                          <p className="font-mono text-[11px] font-bold text-[#0284C7]">{mobile}</p>
+                        ) : null}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      {overdue ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 border border-rose-200 px-2 py-0.5 text-[10px] font-extrabold text-rose-700">
+                          <AlertTriangle className="h-2.5 w-2.5" /> OVERDUE
+                        </span>
+                      ) : (
+                        <span className={`rounded-full border px-2 py-0.5 text-[10px] font-extrabold uppercase ${priorityStyle(row.priority)}`}>
+                          {row.priority || "normal"}
+                        </span>
+                      )}
+                      <span className="text-[10px] font-bold uppercase text-[#64748B]">
+                        {row.channel || "call"}
+                      </span>
                     </div>
                   </div>
-                  <div className="flex flex-col items-end gap-1">
-                    {overdue ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 border border-rose-200 px-2 py-0.5 text-[10px] font-extrabold text-rose-700">
-                        <AlertTriangle className="h-2.5 w-2.5" /> OVERDUE
-                      </span>
-                    ) : (
-                      <span className={`rounded-full border px-2 py-0.5 text-[10px] font-extrabold uppercase ${priorityStyle(row.priority)}`}>
-                        {row.priority || "normal"}
-                      </span>
-                    )}
-                    <span className="text-[10px] font-bold uppercase text-[#64748B]">
-                      {row.channel || "call"}
-                    </span>
-                  </div>
+
+                  {row.notes ? (
+                    <p className="rounded-xl border border-[#F1F5F9] bg-[#F8FAFC] p-2.5 text-xs text-[#334155]">
+                      {row.notes}
+                    </p>
+                  ) : null}
+
+                  {row.conversations?.length ? (
+                    <ul className="space-y-1 border-l-2 border-[#BAE6FD] pl-2.5 text-[11px] text-[#475569]">
+                      {row.conversations.slice(-2).map((c, i) => (
+                        <li key={i}>
+                          <b>{whenLabel(c.at, bn)}:</b> {c.text}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
                 </div>
 
-                {row.notes ? (
-                  <p className="rounded-xl border border-[#F1F5F9] bg-[#F8FAFC] p-2.5 text-xs text-[#334155]">
-                    {row.notes}
-                  </p>
-                ) : null}
-
-                {row.conversations?.length ? (
-                  <ul className="space-y-1 border-l-2 border-[#BAE6FD] pl-2.5 text-[11px] text-[#475569]">
-                    {row.conversations.slice(-2).map((c, i) => (
-                      <li key={i}>
-                        <b>{whenLabel(c.at, bn)}:</b> {c.text}
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-
-                <div className="flex flex-wrap items-center gap-1.5 border-t border-[#F1F5F9] pt-2.5">
-                  <select
-                    className="gp-input w-auto py-1 text-xs font-bold"
-                    value={row.status}
-                    onChange={(e) => void setStatus(row, e.target.value)}
-                  >
-                    {ACTIONS.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {bn ? a.bn : a.en}
-                      </option>
-                    ))}
-                  </select>
-                  {row.status !== "completed" ? (
-                    <>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void quickMcpAction({ action: "complete_followup", followupId: row._id, scheduleNextDays: 3 })}
-                        className="gp-btn gp-btn-primary px-2 py-1 text-[11px]"
-                        title="Complete & Schedule +3 Days"
+                <div className="space-y-2 border-t border-[#F1F5F9] pt-2.5">
+                  {/* Direct Call & WhatsApp Chat Row */}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {telUrl ? (
+                      <a
+                        href={telUrl}
+                        onClick={() => handleOutreach(row, "call", mobile)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-sky-200 bg-[#F0F9FF] px-2.5 py-1.5 text-xs font-extrabold text-[#0284C7] transition hover:bg-sky-100 whitespace-nowrap"
                       >
-                        <CheckCircle2 className="h-3 w-3" /> Done +3d
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void quickMcpAction({ action: "snooze_followup", followupId: row._id, preset: "tomorrow" })}
-                        className="gp-btn gp-btn-ghost px-2 py-1 text-[11px]"
+                        <Phone className="h-3.5 w-3.5 shrink-0" /> Call
+                      </a>
+                    ) : (
+                      <span className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-1.5 text-[11px] font-semibold text-[#94A3B8]">
+                        No Phone
+                      </span>
+                    )}
+                    {waUrl ? (
+                      <a
+                        href={waUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => handleOutreach(row, "whatsapp", whatsapp)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-extrabold text-emerald-700 transition hover:bg-emerald-100 whitespace-nowrap"
                       >
-                        <CalendarClock className="h-3 w-3" /> Tomorrow
-                      </button>
-                    </>
-                  ) : null}
-                  {mobile ? (
-                    <a href={`tel:${mobile}`} className="gp-btn gp-btn-ghost px-2 py-1 text-[11px]" title={`Call ${mobile}`}>
-                      <Phone className="h-3 w-3 text-[#0284C7]" />
-                    </a>
-                  ) : null}
-                  <button type="button" className="gp-btn gp-btn-ghost px-2 py-1 text-[11px]" onClick={() => setTalk(row)}>
-                    <MessageSquare className="h-3 w-3" /> Note
-                  </button>
-                  <button type="button" className="gp-btn gp-btn-ghost px-2 py-1 text-[11px]" onClick={() => openEdit(row)}>
-                    <Pencil className="h-3 w-3" />
-                  </button>
-                  <button type="button" className="gp-btn gp-btn-ghost px-2 py-1 text-[11px] text-rose-600" onClick={() => void onDelete(row._id)}>
-                    <Trash2 className="h-3 w-3" />
-                  </button>
+                        <MessageCircle className="h-3.5 w-3.5 shrink-0" /> WhatsApp
+                      </a>
+                    ) : (
+                      <span className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-1.5 text-[11px] font-semibold text-[#94A3B8]">
+                        No WhatsApp
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Smart Automated Follow-up Controls */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <select
+                      className="gp-input min-w-[96px] flex-1 !px-2 !py-1 text-xs font-bold"
+                      value={row.status}
+                      onChange={(e) => void setStatus(row, e.target.value)}
+                    >
+                      {ACTIONS.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {bn ? a.bn : a.en}
+                        </option>
+                      ))}
+                    </select>
+                    {row.status !== "completed" ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            void quickMcpAction(
+                              { action: "complete_followup", followupId: row._id, scheduleNextDays: 3 },
+                              `Completed ${name} & auto-scheduled next (+3 days).`,
+                            )
+                          }
+                          className="gp-btn gp-btn-primary whitespace-nowrap px-2 py-1 text-[11px]"
+                          title="Complete & Auto-Schedule +3 Days"
+                        >
+                          <CheckCircle2 className="h-3 w-3" /> Done +3d
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            void quickMcpAction(
+                              { action: "call_outcome", followupId: row._id, outcome: "no_answer" },
+                              `Marked no answer — auto-retry scheduled in 4 hours for ${name}.`,
+                            )
+                          }
+                          className="gp-btn gp-btn-ghost whitespace-nowrap px-2 py-1 text-[11px] text-amber-700"
+                          title="No Answer — Auto-Retry +4h"
+                        >
+                          <PhoneMissed className="h-3 w-3" /> +4h Retry
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            void quickMcpAction(
+                              { action: "snooze_followup", followupId: row._id, preset: "tomorrow" },
+                              `Rescheduled ${name} to tomorrow 10:30 AM.`,
+                            )
+                          }
+                          className="gp-btn gp-btn-ghost whitespace-nowrap px-2 py-1 text-[11px]"
+                        >
+                          <CalendarClock className="h-3 w-3" /> Tomorrow
+                        </button>
+                      </>
+                    ) : null}
+                    <button type="button" className="gp-btn gp-btn-ghost px-2 py-1 text-[11px]" onClick={() => setTalk(row)} title="Add Note">
+                      <MessageSquare className="h-3 w-3" /> Note
+                    </button>
+                    <button type="button" className="gp-btn gp-btn-ghost px-2 py-1 text-[11px]" onClick={() => openEdit(row)} title="Edit">
+                      <Pencil className="h-3 w-3" />
+                    </button>
+                    <button type="button" className="gp-btn gp-btn-ghost px-2 py-1 text-[11px] text-rose-600" onClick={() => void onDelete(row._id)} title="Delete">
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
                 </div>
               </div>
             );
