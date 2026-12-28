@@ -45,7 +45,7 @@ export async function seedAirTicketSmartDemoData(actorId: string, actorName: str
   for (const v of vendorDefs) {
     let doc = await TravelVendor.findOne({ name: v.name, isDeleted: false }).lean();
     if (!doc) {
-      const code = await nextSafeCode(TravelVendor, "vendorCode", "vendor", "VND");
+      const code = await nextSafeCode(TravelVendor, "vendorCode", "travel_vendor_code", "VND");
       doc = (
         await TravelVendor.create({
           vendorCode: code,
@@ -73,7 +73,7 @@ export async function seedAirTicketSmartDemoData(actorId: string, actorName: str
   for (const a of agentDefs) {
     let doc = await TravelAgent.findOne({ name: a.name, isDeleted: false }).lean();
     if (!doc) {
-      const code = await nextSafeCode(TravelAgent, "agentCode", "agent", "AGT");
+      const code = await nextSafeCode(TravelAgent, "agentCode", "travel_agent_code", "AGT");
       doc = (
         await TravelAgent.create({
           agentCode: code,
@@ -189,7 +189,7 @@ export async function seedAirTicketSmartDemoData(actorId: string, actorName: str
   for (const p of paxDefs) {
     let doc = await Passenger.findOne({ passportNumber: p.passportNumber, isDeleted: false }).lean();
     if (!doc) {
-      const paxCode = await nextSafeCode(Passenger, "paxCode", "passenger", "PAX");
+      const paxCode = await nextSafeCode(Passenger, "paxCode", "travel_pax_code", "PAX");
       doc = (
         await Passenger.create({
           paxCode,
@@ -473,7 +473,7 @@ export async function seedAirTicketSmartDemoData(actorId: string, actorName: str
     const pax = passengers[spec.paxIdx];
     const vendor = vendors[spec.vendorIdx];
     const agent = pax.agentIdx >= 0 ? agents[pax.agentIdx] : null;
-    const ticketCode = await nextSafeCode(AirTicket, "ticketCode", "air_ticket", "TKT");
+    const ticketCode = await nextSafeCode(AirTicket, "ticketCode", "travel_air_ticket_no", "TKT");
     const flightDate = addDays(now, spec.dayOffset, 22, 0);
     const isConfirmed = ["confirmed", "issued", "re_issued"].includes(spec.status);
     const isIssued = ["issued", "re_issued"].includes(spec.status);
@@ -538,7 +538,7 @@ export async function seedAirTicketSmartDemoData(actorId: string, actorName: str
 
     const addTx = async (side: "customer" | "vendor", txType: "payment" | "refund", amount: number, note: string) => {
       if (amount <= 0) return;
-      const txNo = await nextSafeCode(AirTicketTransaction, "txNo", "air_ticket_tx", "TTX");
+      const txNo = await nextSafeCode(AirTicketTransaction, "txNo", "travel_air_ticket_tx_no", "TTX");
       await AirTicketTransaction.create({
         txNo,
         ticketId: doc._id,

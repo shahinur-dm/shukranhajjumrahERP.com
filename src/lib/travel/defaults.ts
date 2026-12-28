@@ -288,6 +288,29 @@ export async function nextTravelCode(
   return `${prefix}-${String(seq).padStart(4, "0")}`;
 }
 
+export async function nextUniqueTravelCode(
+  model: {
+    findOne: (
+      filter: Record<string, unknown>,
+      projection?: Record<string, number>,
+      options?: Record<string, unknown>,
+    ) => { lean: () => Promise<unknown> };
+  },
+  field: string,
+  counterKey: string,
+  prefix: string,
+  session?: ClientSession,
+): Promise<string> {
+  for (let i = 0; i < 60; i++) {
+    const code = await nextTravelCode(counterKey, prefix, session);
+    const exists = await model
+      .findOne({ [field]: code }, { _id: 1 }, session ? { session } : undefined)
+      .lean();
+    if (!exists) return code;
+  }
+  return `${prefix}-${Date.now().toString().slice(-6)}`;
+}
+
 export async function recordTravelAudit(opts: {
   module: string;
   entityType: string;

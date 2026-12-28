@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { postTravelJournal } from "@/lib/travel/accounting";
-import { ensureTravelDefaults, nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
+import { ensureTravelDefaults, nextUniqueTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
 import { roundMoney } from "@/lib/travel/money";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { cleanupUnusedVendorCategory, resolveVendorCategory } from "@/lib/travel/vendor-category-store";
@@ -156,7 +156,7 @@ export async function POST(req: NextRequest) {
         `VOB-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}`
       : "";
 
-  const vendorCode = await nextTravelCode("travel_vendor_code", "VND");
+  const vendorCode = await nextUniqueTravelCode(TravelVendor, "vendorCode", "travel_vendor_code", "VND");
   let created;
   try {
     created = await TravelVendor.create({

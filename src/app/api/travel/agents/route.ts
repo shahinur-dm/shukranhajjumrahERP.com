@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { validateAgentDocumentInput, type ValidatedAgentDocument } from "@/lib/travel/agent-documents";
-import { ensureTravelDefaults, nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
+import { ensureTravelDefaults, nextUniqueTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
 import { computeAgentReceivablesMap } from "@/lib/travel/agent-balance";
 import { postTravelJournal } from "@/lib/travel/accounting";
 import { roundMoney } from "@/lib/travel/money";
@@ -258,7 +258,7 @@ export async function POST(req: NextRequest) {
   }
 
   const agentType = body.agentType === "foreign" ? "foreign" : "local";
-  const agentCode = await nextTravelCode("travel_agent_code", "AGT");
+  const agentCode = await nextUniqueTravelCode(TravelAgent, "agentCode", "travel_agent_code", "AGT");
 
   const created = await TravelAgent.create({
     agentCode,

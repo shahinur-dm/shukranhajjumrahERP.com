@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectDB, runInTransaction } from "@/lib/db";
-import { ensureTravelDefaults, nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
+import { ensureTravelDefaults, nextUniqueTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
 import { canonicalDestination } from "@/lib/travel/country-utils";
 import { passportExpiryStatus, resolveAgeCategory } from "@/lib/travel/money";
 import { extractOptionalPassportPayload } from "@/lib/travel/passport-ocr/payload";
@@ -220,7 +220,7 @@ export async function POST(req: NextRequest) {
   const ageCategory = resolveAgeCategory(dob, settings || undefined);
 
   const created = await runInTransaction(async (txSession) => {
-    const paxCode = await nextTravelCode("travel_pax_code", "PAX", txSession);
+    const paxCode = await nextUniqueTravelCode(Passenger, "paxCode", "travel_pax_code", "PAX", txSession);
     const optionalFields = extractOptionalPassportPayload(body, { partial: false });
     const [pax] = await Passenger.create(
       [
