@@ -352,42 +352,42 @@ export default function CrmLeadsPage() {
 
       {msg ? <p className="text-sm font-semibold text-rose-600">{msg}</p> : null}
 
-      {/* Filter & View Switch */}
-      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#E2E8F0] bg-white p-3 shadow-sm">
-        <div className="relative min-w-[200px] flex-1">
+      {/* Compact 1-Line Search, Filter & View Bar */}
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(190px,2fr)_repeat(4,minmax(0,1fr))_auto] items-center rounded-2xl border border-[#E2E8F0] bg-white p-2.5 shadow-sm">
+        <div className="relative min-w-0">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]" />
           <input
             className="gp-input gp-input-icon-left"
-            placeholder="Search name, mobile, email, location..."
+            placeholder="Search name, mobile, email..."
             value={q}
             onChange={(e) => setQ(e.target.value)}
           />
         </div>
-        <select className="gp-input w-auto" value={status} onChange={(e) => setStatus(e.target.value)}>
+        <select className="gp-input text-xs" value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="all">All statuses</option>
           <option value="open">Open</option>
           <option value="won">Won</option>
           <option value="lost">Lost</option>
         </select>
-        <select className="gp-input w-auto" value={rating} onChange={(e) => setRating(e.target.value)}>
+        <select className="gp-input text-xs" value={rating} onChange={(e) => setRating(e.target.value)}>
           <option value="all">All ratings</option>
           <option value="hot">Hot</option>
           <option value="warm">Warm</option>
           <option value="cold">Cold</option>
         </select>
-        <select className="gp-input w-auto" value={source} onChange={(e) => setSource(e.target.value)}>
+        <select className="gp-input text-xs" value={source} onChange={(e) => setSource(e.target.value)}>
           <option value="all">All sources</option>
           {sources.map((s) => (
             <option key={s} value={s}>{s}</option>
           ))}
         </select>
-        <select className="gp-input w-auto" value={product} onChange={(e) => setProduct(e.target.value)}>
+        <select className="gp-input text-xs" value={product} onChange={(e) => setProduct(e.target.value)}>
           <option value="all">All packages</option>
           {products.map((s) => (
             <option key={s} value={s}>{s}</option>
           ))}
         </select>
-        <div className="flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-1">
+        <div className="flex items-center justify-self-end gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-1">
           <button
             type="button"
             onClick={() => setViewMode("table")}
@@ -490,7 +490,7 @@ export default function CrmLeadsPage() {
 
       {!loading && rows.length > 0 && viewMode === "table" ? (
         <div className="gp-table-wrap">
-          <table className="gp-table">
+          <table className="gp-table w-full [&_th]:!px-2 [&_td]:!px-2 xl:[&_th]:!px-2.5 xl:[&_td]:!px-2.5">
             <thead>
               <tr>
                 <th>Lead</th>
@@ -509,14 +509,18 @@ export default function CrmLeadsPage() {
                 const unscheduledHot = row.status === "open" && row.rating === "hot" && !row.nextFollowUp;
                 return (
                   <tr key={row._id}>
-                    <td>
+                    <td className="min-w-[185px]">
                       <div className="flex items-center gap-2.5">
                         <ClientAvatar name={row.name} avatarUrl={row.avatarUrl} size="sm" />
-                        <div className="min-w-0">
-                          <button type="button" className="font-bold text-[#0284C7] hover:underline cursor-pointer" onClick={() => void openView(row)}>
+                        <div className="min-w-0 text-left">
+                          <button
+                            type="button"
+                            className="block text-left font-bold leading-snug text-[#0284C7] hover:underline cursor-pointer"
+                            onClick={() => void openView(row)}
+                          >
                             {row.name}
                           </button>
-                          <div className="text-[11px] text-[#64748B]">
+                          <div className="text-[11px] leading-tight text-[#64748B]">
                             {[row.company, row.source].filter(Boolean).join(" · ") || "Direct"}
                           </div>
                         </div>
@@ -569,14 +573,22 @@ export default function CrmLeadsPage() {
                       </div>
                     </td>
                     <td>
-                      <select className="gp-input w-auto py-1 text-xs font-bold" value={row.rating || "warm"} onChange={(e) => void patchRating(row, e.target.value)}>
+                      <select
+                        className="gp-input min-w-[84px] !px-2 !py-1 text-xs font-bold"
+                        value={row.rating || "warm"}
+                        onChange={(e) => void patchRating(row, e.target.value)}
+                      >
                         <option value="hot">Hot</option>
                         <option value="warm">Warm</option>
                         <option value="cold">Cold</option>
                       </select>
                     </td>
                     <td>
-                      <select className="gp-input w-auto py-1 text-xs font-bold" value={row.status || "open"} onChange={(e) => void patchStatus(row, e.target.value)}>
+                      <select
+                        className="gp-input min-w-[82px] !px-2 !py-1 text-xs font-bold"
+                        value={row.status || "open"}
+                        onChange={(e) => void patchStatus(row, e.target.value)}
+                      >
                         <option value="open">Open</option>
                         <option value="won">Won</option>
                         <option value="lost">Lost</option>
