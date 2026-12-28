@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { validateAgentDocumentInput, type ValidatedAgentDocument } from "@/lib/travel/agent-documents";
 import { ensureTravelDefaults, nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
+import { computeAgentReceivablesMap } from "@/lib/travel/agent-balance";
 import { postTravelJournal } from "@/lib/travel/accounting";
 import { roundMoney } from "@/lib/travel/money";
 import { requireTravelPermission } from "@/lib/travel/rbac";
-import { AgentDocument, AgentLedgerEntry, Passenger, TravelAgent, TravelCommission, TravelInvoice, TravelReceipt } from "@/models/travel";
+import { AgentDocument, AgentLedgerEntry, Passenger, TravelAgent, TravelCommission, TravelReceipt } from "@/models/travel";
 
 export async function GET(req: NextRequest) {
   const { error } = await requireTravelPermission("travel:agents.view");
@@ -33,25 +34,14 @@ export async function GET(req: NextRequest) {
   const agents = await TravelAgent.find(filter).sort({ createdAt: -1 }).lean();
   const agentIds = agents.map((a) => a._id);
 
-  const [paxCounts, ledgerAgg, docAgg, invoiceAgg, advanceAgg, commissionAgg] = await Promise.all([
+  const [paxCounts, receivableMapById, docAgg, advanceAgg, commissionAgg] = await Promise.all([
     agentIds.length
       ? Passenger.aggregate([
           { $match: { isDeleted: false, agentId: { $in: agentIds } } },
           { $group: { _id: "$agentId", count: { $sum: 1 } } },
         ])
       : [],
-    agentIds.length
-      ? AgentLedgerEntry.aggregate([
-          { $match: { agentId: { $in: agentIds }, isReversed: { $ne: true } } },
-          {
-            $group: {
-              _id: "$agentId",
-              totalBill: { $sum: "$debit" },
-              totalCollected: { $sum: "$credit" },
-            },
-          },
-        ])
-      : [],
+    computeAgentReceivablesMap(agentIds as Array<string>),
     agentIds.length
       ? AgentDocument.aggregate([
           { $match: { agentId: { $in: agentIds } } },
@@ -62,12 +52,6 @@ export async function GET(req: NextRequest) {
               types: { $addToSet: "$documentType" },
             },
           },
-        ])
-      : [],
-    agentIds.length
-      ? TravelInvoice.aggregate([
-          { $match: { isVoided: false, clientType: "agent", agentId: { $in: agentIds } } },
-          { $group: { _id: "$agentId", outstanding: { $sum: "$outstandingAmount" } } },
         ])
       : [],
     agentIds.length
@@ -101,26 +85,16 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  const ledgerMap = new Map<string, { totalBill: number; totalCollected: number }>();
-  for (const row of ledgerAgg) {
-    ledgerMap.set(String(row._id), {
-      totalBill: roundMoney(row.totalBill || 0),
-      totalCollected: roundMoney(row.totalCollected || 0),
-    });
-  }
-
-  const receivableMap = new Map<string, number>();
-  for (const row of invoiceAgg) receivableMap.set(String(row._id), roundMoney(row.outstanding || 0));
   const advanceMap = new Map<string, number>();
   for (const row of advanceAgg) advanceMap.set(String(row._id), roundMoney(row.advance || 0));
   const commissionMap = new Map<string, number>();
   for (const row of commissionAgg) commissionMap.set(String(row._id), roundMoney(row.commissionPayable || 0));
 
   const data = agents.map((agent) => {
-    const agg = ledgerMap.get(String(agent._id)) || { totalBill: 0, totalCollected: 0 };
+    const snap = receivableMapById.get(String(agent._id));
     const opening = roundMoney(agent.openingBalance || 0);
-    const totalBilling = roundMoney(opening + agg.totalBill);
-    const net = roundMoney(totalBilling - agg.totalCollected);
+    const totalBilling = snap?.totalBilling ?? opening;
+    const totalCollected = snap?.totalCollected ?? 0;
     const docSummary = docSummaryMap.get(String(agent._id)) || {
       totalCount: 0,
       hasPhoto: false,
@@ -131,11 +105,12 @@ export async function GET(req: NextRequest) {
       ...agent,
       totalPassengers: paxMap.get(String(agent._id)) || 0,
       totalBilling,
-      totalCollected: agg.totalCollected,
+      totalCollected,
       /** Open invoice balance billed to this agent (opening balance kept separate below). */
-      invoiceReceivable: receivableMap.get(String(agent._id)) || 0,
-      outstandingBalance: net > 0 ? net : 0,
-      advanceBalance: net < 0 ? Math.abs(net) : 0,
+      invoiceReceivable: snap?.invoiceReceivable || 0,
+      airTicketDue: snap?.airTicketDue || 0,
+      outstandingBalance: snap?.outstandingBalance ?? (opening > 0 ? opening : 0),
+      advanceBalance: snap?.advanceBalance ?? (opening < 0 ? Math.abs(opening) : 0),
       unallocatedAdvance: advanceMap.get(String(agent._id)) || 0,
       commissionPayable: commissionMap.get(String(agent._id)) || 0,
       openingBalanceClass: agent.openingBalanceType || (opening !== 0 ? (opening > 0 ? "legacy_agent_owes" : "legacy_advance_held") : "none"),

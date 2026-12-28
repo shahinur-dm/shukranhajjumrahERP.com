@@ -40,6 +40,7 @@ import FlightFormModal, {
 } from "@/components/travel/flight/FlightFormModal";
 import FlightAssignModal from "@/components/travel/flight/FlightAssignModal";
 import FlightDetailModal from "@/components/travel/flight/FlightDetailModal";
+import FlightSheetPanel from "@/components/travel/flight/FlightSheetPanel";
 import { FLIGHT_AIRPORTS, FLIGHT_AIRPORT_COUNTRIES } from "@/lib/travel/flight-airports";
 import { FLIGHT_SERVICE_TYPES, FLIGHT_STATUSES } from "@/lib/travel/flight-constants";
 
@@ -142,7 +143,7 @@ export default function FlightListPage() {
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   const [appliedQ, setAppliedQ] = useState("");
   const [banner, setBanner] = useState<{ tone: "success" | "error"; message: string } | null>(null);
-  const [view, setView] = useState<"table" | "cards" | "calendar">("table");
+  const [view, setView] = useState<"sheet" | "table" | "cards" | "calendar">("sheet");
   const [version, setVersion] = useState(0);
 
   const [vendors, setVendors] = useState<VendorLite[]>([]);
@@ -613,7 +614,7 @@ export default function FlightListPage() {
               ) : null}
             </span>
             <div className="flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-0.5 text-[11px] font-bold">
-              {(["table", "cards", "calendar"] as const).map((v) => (
+              {(["sheet", "table", "cards", "calendar"] as const).map((v) => (
                 <button
                   key={v}
                   type="button"
@@ -622,7 +623,7 @@ export default function FlightListPage() {
                     view === v ? "bg-[#0B1120] text-white" : "text-[#475569] hover:bg-white"
                   }`}
                 >
-                  {v === "table" ? "Table" : v === "cards" ? "Cards" : "Calendar"}
+                  {v === "sheet" ? "Flight Sheet (Auto)" : v === "table" ? "Flights Table" : v === "cards" ? "Cards" : "Calendar"}
                 </button>
               ))}
             </div>
@@ -746,7 +747,19 @@ export default function FlightListPage() {
         </div>
 
         {/* Content */}
-        {view === "calendar" ? (
+        {view === "sheet" ? (
+          <FlightSheetPanel
+            q={appliedQ}
+            from={filters.from}
+            to={filters.to}
+            sortDir={filters.sortDir}
+            version={version}
+            onPaidRefresh={(msg) => {
+              setBanner({ tone: "success", message: msg });
+              setVersion((v) => v + 1);
+            }}
+          />
+        ) : view === "calendar" ? (
           <div className="rounded-xl border border-[#E2E8F0] bg-white p-3 shadow-sm">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">

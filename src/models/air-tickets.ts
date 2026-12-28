@@ -42,6 +42,9 @@ const AirTicketSchema = new Schema(
     terminal: { type: String, default: "", trim: true },
     travelClass: { type: String, default: "Economy", trim: true },
     pnr: { type: String, required: true, trim: true, uppercase: true, index: true },
+    gdsPnr: { type: String, default: "", trim: true, uppercase: true },
+    airlinesPnr: { type: String, default: "", trim: true, uppercase: true },
+    issuedBy: { type: String, default: "", trim: true },
     ticketNumber: { type: String, default: "", trim: true, index: true },
     flightSegmentId: { type: Schema.Types.ObjectId, ref: "FlightSegment", default: null, index: true },
 

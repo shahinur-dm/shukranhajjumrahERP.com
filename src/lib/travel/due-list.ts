@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import { roundMoney } from "@/lib/travel/money";
 import { dueCategoryLabel, DUE_CATEGORIES, classifyDueCategory, type DueCategoryKey } from "@/lib/travel/due-categories";
 import { businessDateString } from "@/lib/travel/flights";
+import { AirTicket } from "@/models/air-tickets";
 import {
   FlightPassenger,
   FlightSegment,
@@ -368,12 +369,26 @@ export async function buildDueList(query: DueQuery) {
     upcoming7Count: new Set(upcoming7.map((r) => r.passengerId)).size,
   };
 
-  // ---------- reconciliation: Hajj registrations with no open invoice (flagged, not counted) ----------
+  // ---------- reconciliation: Hajj registrations with no open invoice & standalone Air Tickets ----------
   const openInvoiceIds = new Set(allRows.map((r) => r.invoiceId));
-  const hajjRegs = (await HajjRegistration.find({ remainingAmount: { $gt: 0.004 } })
-    .select("remainingAmount invoiceId")
-    .lean()) as Array<{ remainingAmount?: number; invoiceId?: unknown }>;
+  const [hajjRegs, standaloneTickets] = await Promise.all([
+    HajjRegistration.find({ remainingAmount: { $gt: 0.004 } })
+      .select("remainingAmount invoiceId")
+      .lean() as Promise<Array<{ remainingAmount?: number; invoiceId?: unknown }>>,
+    AirTicket.find({
+      isDeleted: false,
+      billingMode: { $ne: "package_included" },
+      status: { $nin: ["cancelled", "refunded"] },
+      customerDueAmount: { $gt: 0.004 },
+    })
+      .select("customerDueAmount")
+      .lean() as Promise<Array<{ customerDueAmount?: number }>>,
+  ]);
   const unbilledHajj = hajjRegs.filter((r) => !r.invoiceId || !openInvoiceIds.has(String(r.invoiceId)));
+  const standaloneTicketDueCount = standaloneTickets.length;
+  const standaloneTicketDueAmount = roundMoney(
+    standaloneTickets.reduce((s, r) => s + Number(r.customerDueAmount || 0), 0),
+  );
 
   // ---------- filters (used for rows, groups and filtered totals) ----------
   const q = String(query.q || "").trim().toLowerCase();
@@ -510,6 +525,8 @@ export async function buildDueList(query: DueQuery) {
       openInvoiceOutstanding: totalOutstanding,
       hajjUnbilledCount: unbilledHajj.length,
       hajjUnbilledAmount: roundMoney(unbilledHajj.reduce((s, r) => s + Number(r.remainingAmount || 0), 0)),
+      standaloneTicketDueCount,
+      standaloneTicketDueAmount,
       asOf: new Date().toISOString(),
       businessDate: todayKey,
       source: "travel_invoices (isVoided=false, outstandingAmount>0)",

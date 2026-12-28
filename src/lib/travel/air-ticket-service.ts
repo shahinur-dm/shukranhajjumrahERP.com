@@ -180,6 +180,9 @@ export type AirTicketCreateInput = {
   terminal?: string;
   travelClass?: string;
   pnr: string;
+  gdsPnr?: string;
+  airlinesPnr?: string;
+  issuedBy?: string;
   ticketNumber?: string;
   flightSegmentId?: string;
   billingMode?: AirTicketBillingMode;
@@ -250,7 +253,10 @@ export async function createAirTicket(input: AirTicketCreateInput) {
   const dstAirport = String(input.destinationAirport || "").trim().toUpperCase();
   const airline = String(input.airline || "").trim();
   const flightNumber = String(input.flightNumber || "").trim().toUpperCase();
-  const pnr = String(input.pnr || "").trim().toUpperCase();
+  const gdsPnr = String(input.gdsPnr || "").trim().toUpperCase();
+  const airlinesPnr = String(input.airlinesPnr || "").trim().toUpperCase();
+  const pnr = String(input.pnr || airlinesPnr || gdsPnr || "").trim().toUpperCase();
+  const issuedBy = String(input.issuedBy || "").trim();
   const flightDate = parseValidDateStrict(input.flightDate);
 
   const billingMode: AirTicketBillingMode =
@@ -365,6 +371,9 @@ export async function createAirTicket(input: AirTicketCreateInput) {
             terminal: String(input.terminal || "").trim(),
             travelClass: String(input.travelClass || "Economy").trim(),
             pnr,
+            gdsPnr,
+            airlinesPnr: airlinesPnr || pnr,
+            issuedBy: issuedBy || vendor.name,
             ticketNumber: String(input.ticketNumber || "").trim(),
             flightSegmentId:
               input.flightSegmentId && mongoose.isValidObjectId(input.flightSegmentId)
@@ -557,6 +566,9 @@ export type AirTicketUpdateInput = {
   terminal?: string;
   travelClass?: string;
   pnr?: string;
+  gdsPnr?: string;
+  airlinesPnr?: string;
+  issuedBy?: string;
   ticketNumber?: string;
   billingMode?: AirTicketBillingMode;
   linkedInvoiceId?: string | null;
@@ -603,7 +615,13 @@ export async function updateAirTicket(input: AirTicketUpdateInput) {
     if (input.arrivalTime !== undefined) ticket.arrivalTime = String(input.arrivalTime).trim();
     if (input.terminal !== undefined) ticket.terminal = String(input.terminal).trim();
     if (input.travelClass !== undefined) ticket.travelClass = String(input.travelClass).trim();
-    if (input.pnr !== undefined) ticket.pnr = String(input.pnr).trim().toUpperCase();
+    if (input.gdsPnr !== undefined) ticket.gdsPnr = String(input.gdsPnr).trim().toUpperCase();
+    if (input.airlinesPnr !== undefined) ticket.airlinesPnr = String(input.airlinesPnr).trim().toUpperCase();
+    if (input.issuedBy !== undefined) ticket.issuedBy = String(input.issuedBy).trim();
+    if (input.pnr !== undefined) {
+      ticket.pnr = String(input.pnr).trim().toUpperCase();
+      if (input.airlinesPnr === undefined) ticket.airlinesPnr = ticket.pnr;
+    }
     if (input.ticketNumber !== undefined) ticket.ticketNumber = String(input.ticketNumber).trim();
     if (input.notes !== undefined) ticket.notes = String(input.notes).trim();
     if (input.cancellationReason !== undefined) ticket.cancellationReason = String(input.cancellationReason).trim();

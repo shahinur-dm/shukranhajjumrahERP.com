@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { recordTravelAudit } from "@/lib/travel/defaults";
+import { computeAgentReceivablesMap } from "@/lib/travel/agent-balance";
 import { roundMoney } from "@/lib/travel/money";
 import { hasTravelPermission, requireTravelPermission } from "@/lib/travel/rbac";
+import { AirTicket } from "@/models/air-tickets";
 import { AgentDocument, AgentLedgerEntry, Passenger, TravelAgent, TravelCommission, TravelCommissionPayout, TravelInvoice, TravelReceipt } from "@/models/travel";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -32,7 +34,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     ledgerFilter.entryDate = range;
   }
 
-  const [passengers, invoices, ledgerEntries, documents, receipts, commissions, commissionPayouts] = await Promise.all([
+  const [passengers, invoices, ledgerEntries, documents, receipts, commissions, commissionPayouts, receivablesMap, airTickets] = await Promise.all([
     Passenger.find({ agentId: id, isDeleted: false })
       .select("-photoDataUrl -passportCopyDataUrl")
       .sort({ createdAt: -1 })
@@ -61,6 +63,11 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       .sort({ createdAt: -1 })
       .lean(),
     TravelCommissionPayout.find({ agentId: id }).sort({ paymentDate: -1 }).lean(),
+    computeAgentReceivablesMap([id]),
+    AirTicket.find({ agentId: id, isDeleted: false, status: { $nin: ["cancelled", "refunded"] } })
+      .select("ticketCode passengerId passengerName passportNumber route airline flightNumber flightDate pnr gdsPnr airlinesPnr billingMode customerTotalAmount customerPaidAmount customerDueAmount customerPaymentStatus status")
+      .sort({ flightDate: 1 })
+      .lean(),
   ]);
 
   let running = roundMoney(agent.openingBalance || 0);
@@ -69,17 +76,10 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     return { ...row, runningBalance: running };
   });
 
-  const totalBilling = roundMoney(
-    roundMoney(agent.openingBalance || 0) +
-      ledgerEntries.reduce((s, r) => s + roundMoney(r.debit), 0),
-  );
-  const totalCollected = roundMoney(
-    ledgerEntries.reduce((s, r) => s + roundMoney(r.credit), 0),
-  );
-  const net = roundMoney(totalBilling - totalCollected);
-  const invoiceReceivable = roundMoney(
-    invoices.reduce((sum, inv) => sum + roundMoney((inv as { outstandingAmount?: number }).outstandingAmount || 0), 0),
-  );
+  const snap = receivablesMap.get(String(id));
+  const totalBilling = snap?.totalBilling ?? roundMoney(roundMoney(agent.openingBalance || 0) + ledgerEntries.reduce((s, r) => s + roundMoney(r.debit), 0));
+  const totalCollected = snap?.totalCollected ?? roundMoney(ledgerEntries.reduce((s, r) => s + roundMoney(r.credit), 0));
+  const invoiceReceivable = snap?.invoiceReceivable ?? roundMoney(invoices.reduce((sum, inv) => sum + roundMoney((inv as { outstandingAmount?: number }).outstandingAmount || 0), 0));
   const opening = roundMoney(agent.openingBalance || 0);
   const unallocatedAdvance = roundMoney(
     receipts
@@ -105,8 +105,9 @@ export async function GET(req: NextRequest, ctx: Ctx) {
         totalBilling,
         totalCollected,
         invoiceReceivable,
-        outstandingBalance: net > 0 ? net : 0,
-        advanceBalance: net < 0 ? Math.abs(net) : 0,
+        airTicketDue: snap?.airTicketDue || 0,
+        outstandingBalance: snap?.outstandingBalance ?? 0,
+        advanceBalance: snap?.advanceBalance ?? 0,
         unallocatedAdvance,
         commissionPayable,
         commissionPaid,
@@ -130,6 +131,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       receipts,
       commissions,
       commissionPayouts,
+      airTickets,
       canManageDocuments: hasTravelPermission(session.role, "travel:agents.manage"),
       canManageFinance: hasTravelPermission(session.role, "travel:finance.manage"),
     },

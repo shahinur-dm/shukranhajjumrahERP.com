@@ -49,6 +49,9 @@ export function TicketFormModal({ open, mode, initial, options, onClose, onSaved
   const [terminal, setTerminal] = useState(initial?.terminal || "Terminal 1");
   const [travelClass, setTravelClass] = useState(initial?.travelClass || "Economy");
   const [pnr, setPnr] = useState(initial?.pnr || "");
+  const [gdsPnr, setGdsPnr] = useState(initial?.gdsPnr || "");
+  const [airlinesPnr, setAirlinesPnr] = useState(initial?.airlinesPnr || initial?.pnr || "");
+  const [issuedBy, setIssuedBy] = useState(initial?.issuedBy || "");
   const [ticketNumber, setTicketNumber] = useState(initial?.ticketNumber || "");
   const [vendorId, setVendorId] = useState(initial?.vendorId || options.vendors[0]?.id || "");
   const [billingMode, setBillingMode] = useState<AirTicketBillingMode>(initial?.billingMode || "standalone");
@@ -119,7 +122,10 @@ export function TicketFormModal({ open, mode, initial, options, onClose, onSaved
         arrivalTime,
         terminal,
         travelClass,
-        pnr,
+        pnr: pnr || airlinesPnr || gdsPnr,
+        gdsPnr,
+        airlinesPnr: airlinesPnr || pnr,
+        issuedBy,
         ticketNumber,
         vendorId,
         billingMode,
@@ -355,13 +361,33 @@ export function TicketFormModal({ open, mode, initial, options, onClose, onSaved
                 placeholder="02:15 LT"
               />
             </Field>
-            <Field label="PNR *">
+            <Field label="Airlines PNR *">
               <input
                 className="gp-input uppercase font-mono"
                 required
-                value={pnr}
-                onChange={(e) => setPnr(e.target.value.toUpperCase())}
-                placeholder="W47K9L"
+                value={airlinesPnr || pnr}
+                onChange={(e) => {
+                  const val = e.target.value.toUpperCase();
+                  setAirlinesPnr(val);
+                  setPnr(val);
+                }}
+                placeholder="0AUBQ1"
+              />
+            </Field>
+            <Field label="GDS PNR">
+              <input
+                className="gp-input uppercase font-mono"
+                value={gdsPnr}
+                onChange={(e) => setGdsPnr(e.target.value.toUpperCase())}
+                placeholder="Optional GDS PNR"
+              />
+            </Field>
+            <Field label="Issued By">
+              <input
+                className="gp-input"
+                value={issuedBy}
+                onChange={(e) => setIssuedBy(e.target.value)}
+                placeholder="Vendor / Staff / Desk"
               />
             </Field>
             <Field label="Ticket Number">

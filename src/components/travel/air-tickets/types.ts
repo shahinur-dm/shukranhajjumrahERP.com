@@ -37,6 +37,9 @@ export type AirTicketRow = {
   terminal: string;
   travelClass: string;
   pnr: string;
+  gdsPnr?: string;
+  airlinesPnr?: string;
+  issuedBy?: string;
   ticketNumber: string;
   vendorId: string;
   vendorName: string;

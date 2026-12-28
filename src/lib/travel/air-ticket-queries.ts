@@ -35,6 +35,9 @@ export type AirTicketLean = {
   terminal?: string;
   travelClass?: string;
   pnr: string;
+  gdsPnr?: string;
+  airlinesPnr?: string;
+  issuedBy?: string;
   ticketNumber?: string;
   flightSegmentId?: unknown;
   vendorId: unknown;
@@ -113,6 +116,9 @@ function serializeTicket(t: AirTicketLean, clearanceStatus?: string) {
     terminal: t.terminal || "",
     travelClass: t.travelClass || "Economy",
     pnr: t.pnr,
+    gdsPnr: t.gdsPnr || "",
+    airlinesPnr: t.airlinesPnr || t.pnr,
+    issuedBy: t.issuedBy || t.vendorName || "",
     ticketNumber: t.ticketNumber || "",
     vendorId: String(t.vendorId),
     vendorName: t.vendorName,

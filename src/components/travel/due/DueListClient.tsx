@@ -52,6 +52,8 @@ type ApiPayload = {
     openInvoiceOutstanding: number;
     hajjUnbilledCount: number;
     hajjUnbilledAmount: number;
+    standaloneTicketDueCount?: number;
+    standaloneTicketDueAmount?: number;
     asOf: string;
     businessDate: string;
     source: string;
@@ -202,12 +204,32 @@ function DueRowsTable({
             data.map((r) => (
               <tr key={r.invoiceId} className={rowIsUrgent(r) ? "bg-[#FEF2F2] hover:bg-[#FEE2E2]" : "hover:bg-[#F8FAFC]"}>
                 <td>
-                  <button type="button" onClick={() => onDetail(r)} className="text-left font-bold text-[#0F172A] hover:text-[#0284C7]">
-                    {r.debtorName}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button type="button" onClick={() => onDetail(r)} className="text-left font-bold text-[#0F172A] hover:text-[#0284C7]">
+                      {r.debtorName}
+                    </button>
+                    {r.debtorType === "agent" && r.agentId ? (
+                      <Link href={`/travel/agents/${r.agentId}`} className="text-[10px] font-bold text-[#6D28D9] hover:underline" title="Open agent ledger">
+                        Ledger
+                      </Link>
+                    ) : (
+                      <Link href={`/travel/passengers/${r.passengerId}`} className="text-[10px] font-bold text-[#0284C7] hover:underline" title="Open passenger ledger">
+                        Ledger
+                      </Link>
+                    )}
+                  </div>
                   <div className="text-[11px] text-[#64748B]">
-                    {r.debtorType === "agent" ? `Agent ${r.agentCode}` : `${r.passengerName}${r.paxCode ? ` · ${r.paxCode}` : ""}`}
-                    {r.agentName ? ` · Agent: ${r.agentName}` : ""}
+                    {r.debtorType === "agent" ? (
+                      <>
+                        Agent {r.agentCode} ·{" "}
+                        <Link href={`/travel/passengers/${r.passengerId}`} className="hover:text-[#0284C7] hover:underline">
+                          {r.passengerName}
+                        </Link>
+                      </>
+                    ) : (
+                      `${r.passengerName}${r.paxCode ? ` · ${r.paxCode}` : ""}`
+                    )}
+                    {r.agentName && r.debtorType !== "agent" ? ` · Agent: ${r.agentName}` : ""}
                   </div>
                 </td>
                 <td>
@@ -253,6 +275,9 @@ function DueRowsTable({
                 </td>
                 <td className="sticky right-0 z-10 bg-white">
                   <div className="flex items-center gap-1">
+                    <Link href={r.debtorType === "agent" && r.agentId ? `/travel/agents/${r.agentId}` : `/travel/passengers/${r.passengerId}`} className="gp-btn gp-btn-ghost" title="Open ledger">
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </Link>
                     <button type="button" className="gp-btn gp-btn-ghost" title="View due details" onClick={() => onDetail(r)}>
                       <Eye className="h-3.5 w-3.5" />
                     </button>
@@ -689,6 +714,20 @@ export default function DueListClient() {
           <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-800">
             <AlertTriangle className="mr-1 inline h-3.5 w-3.5" />
             Review: {reconciliation.hajjUnbilledCount} Hajj registration(s) worth {money(reconciliation.hajjUnbilledAmount)} have no open linked invoice and are <b>not</b> included in the dues above.
+          </div>
+        ) : null}
+
+        {reconciliation && (reconciliation.standaloneTicketDueAmount || 0) > 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] font-semibold text-sky-900">
+            <span>
+              <Ticket className="mr-1 inline h-3.5 w-3.5" />
+              Standalone Air Tickets Due: {reconciliation.standaloneTicketDueCount || 0} ticket(s) worth <b>{money(reconciliation.standaloneTicketDueAmount)}</b>{" "}
+              · Combined Customer Receivable (Invoices + Standalone Tickets):{" "}
+              <b>{money((reconciliation.openInvoiceOutstanding || 0) + (reconciliation.standaloneTicketDueAmount || 0))}</b>
+            </span>
+            <Link href="/travel/air-tickets?unsettledDueOnly=1" className="font-bold text-[#0369A1] underline">
+              Open Air Tickets Due
+            </Link>
           </div>
         ) : null}
 
