@@ -363,7 +363,8 @@ export default function AirTicketsManifestPage() {
               onClick={() => setActiveTab("upcoming")}
               className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-extrabold text-rose-700 hover:bg-rose-100 cursor-pointer"
             >
-              <AlertTriangle className="h-3 w-3" /> {smartStats.urgent72hDueCount} Pre-Flight Due (&le;72h)
+              <AlertTriangle className="h-3 w-3 shrink-0" />
+              <span>{smartStats.urgent72hDueCount} Pre-Flight Due (&le;72h)</span>
             </button>
           ) : null}
           {permissions?.canEdit && smartStats.bookedCount > 0 ? (
@@ -516,9 +517,9 @@ export default function AirTicketsManifestPage() {
 
             <div className="grid grid-cols-2 gap-1.5 lg:grid-cols-12">
               <div className="relative col-span-2 lg:col-span-3">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-[#64748B]" />
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]" />
                 <input
-                  className="gp-input !h-8 w-full pl-7 !text-[11px]"
+                  className="gp-input gp-input-icon-left !h-8 w-full !pl-8 !text-[11px]"
                   value={q}
                   onChange={(e) => {
                     setQ(e.target.value);
@@ -609,16 +610,16 @@ export default function AirTicketsManifestPage() {
                 <table className="gp-table w-full lg:table-fixed [&_th]:!px-1.5 [&_th]:!py-1.5 [&_th]:!text-[9.5px] [&_td]:!px-1.5 [&_td]:!py-1.5 text-[10.5px] leading-tight">
                   <thead>
                     <tr>
-                      <th className="w-[17%]">Passenger &amp; Passport</th>
-                      <th className="w-[10%]">Route</th>
-                      <th className="w-[12%]">Airline</th>
-                      <th className="w-[11%]">Flight Date</th>
-                      <th className="w-[12%]">PNR / Ticket</th>
-                      <th className="w-[12%]">Vendor / Agent</th>
-                      <th className="w-[8%] text-right">Sale</th>
-                      <th className="w-[7%] text-right">Due</th>
-                      <th className="w-[7%]">Status</th>
-                      <th className="w-[12%] text-right no-print">Actions</th>
+                      <th className="w-[15%]">Passenger &amp; Passport</th>
+                      <th className="w-[8%]">Route</th>
+                      <th className="w-[11%]">Airline</th>
+                      <th className="w-[10%]">Flight Date</th>
+                      <th className="w-[11%]">PNR / Ticket</th>
+                      <th className="w-[11%]">Vendor / Agent</th>
+                      <th className="w-[7.5%] text-right">Sale</th>
+                      <th className="w-[8.5%] text-right">Due</th>
+                      <th className="w-[8%]">Status</th>
+                      <th className="w-[10%] text-right no-print">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -665,15 +666,15 @@ export default function AirTicketsManifestPage() {
                             <p className="truncate font-mono text-[9.5px] text-[#475569]">{r.flightNumber} · {r.travelClass}</p>
                           </td>
                           <td className="min-w-0">
-                            <div className="flex items-center gap-1">
-                              <span className="font-bold text-[#0F172A] whitespace-nowrap">{fmtDate(r.flightDate)}</span>
+                            <p className="font-bold text-[#0F172A] whitespace-nowrap">{fmtDate(r.flightDate)}</p>
+                            <div className="mt-0.5 flex items-center gap-1 min-w-0">
+                              <span className="truncate text-[9.5px] text-[#64748B]">{r.departureTime || "—"}</span>
                               {cd ? (
-                                <span className={`rounded px-1 py-0.5 text-[8.5px] font-extrabold ${cd.cls}`}>
+                                <span className={`shrink-0 rounded px-1 py-0.5 text-[8.5px] font-extrabold ${cd.cls}`}>
                                   {cd.label}
                                 </span>
                               ) : null}
                             </div>
-                            <p className="truncate text-[9.5px] text-[#64748B]">{r.departureTime || "—"}</p>
                           </td>
                           <td className="min-w-0">
                             <p className="truncate font-mono font-bold text-[#0F172A]">{r.pnr}</p>
@@ -710,42 +711,41 @@ export default function AirTicketsManifestPage() {
                               </div>
                             ) : null}
                           </td>
-                          <td>
+                          <td className="min-w-0">
                             <span className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9.5px] font-bold whitespace-nowrap ${stMeta.badgeClass}`}>
                               <span className={`h-1.5 w-1.5 rounded-full ${stMeta.dotClass}`} />
                               {stMeta.label}
                             </span>
+                            {permissions?.canEdit && r.status === "booked" ? (
+                              <button
+                                type="button"
+                                disabled={smartBusy}
+                                onClick={() => void runSmartAction("quick_status", { ticketId: r.id, status: "confirmed" })}
+                                className="mt-0.5 block rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[8.5px] font-extrabold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                                title="Confirm PNR"
+                              >
+                                → Confirm
+                              </button>
+                            ) : permissions?.canEdit && r.status === "confirmed" ? (
+                              <button
+                                type="button"
+                                disabled={smartBusy}
+                                onClick={() => void runSmartAction("quick_status", { ticketId: r.id, status: "issued" })}
+                                className="mt-0.5 block rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[8.5px] font-extrabold text-sky-700 hover:bg-sky-100 cursor-pointer"
+                                title="Mark Issued"
+                              >
+                                → Issue
+                              </button>
+                            ) : null}
                           </td>
                           <td className="no-print">
-                            <div className="flex items-center justify-end gap-0.5">
-                              {permissions?.canEdit && r.status === "booked" ? (
-                                <button
-                                  type="button"
-                                  disabled={smartBusy}
-                                  onClick={() => void runSmartAction("quick_status", { ticketId: r.id, status: "confirmed" })}
-                                  className="rounded bg-emerald-50 border border-emerald-200 px-1 py-0.5 text-[9px] font-extrabold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
-                                  title="Confirm PNR"
-                                >
-                                  Cfm
-                                </button>
-                              ) : null}
-                              {permissions?.canEdit && r.status === "confirmed" ? (
-                                <button
-                                  type="button"
-                                  disabled={smartBusy}
-                                  onClick={() => void runSmartAction("quick_status", { ticketId: r.id, status: "issued" })}
-                                  className="rounded bg-sky-50 border border-sky-200 px-1 py-0.5 text-[9px] font-extrabold text-sky-700 hover:bg-sky-100 cursor-pointer"
-                                  title="Mark Issued"
-                                >
-                                  Iss
-                                </button>
-                              ) : null}
+                            <div className="flex items-center justify-end gap-0.5 whitespace-nowrap">
                               {waHref ? (
                                 <a
                                   href={waHref}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex h-6 w-6 items-center justify-center rounded border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
                                   title="WhatsApp"
                                 >
                                   <MessageCircle className="h-3 w-3" />
@@ -757,7 +757,7 @@ export default function AirTicketsManifestPage() {
                               (r.billingMode !== "package_included" || r.vendorDueAmount > 0) ? (
                                 <button
                                   type="button"
-                                  className="inline-flex h-6 items-center gap-0.5 rounded bg-slate-900 px-1.5 text-[9.5px] font-bold text-white hover:bg-slate-800 cursor-pointer"
+                                  className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded bg-slate-900 px-1.5 text-[9.5px] font-bold text-white hover:bg-slate-800 cursor-pointer"
                                   title="Payment / Settlement"
                                   onClick={() =>
                                     setPaymentModal({
@@ -777,7 +777,7 @@ export default function AirTicketsManifestPage() {
                               ) : null}
                               <button
                                 type="button"
-                                className="inline-flex h-6 w-6 items-center justify-center rounded border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
+                                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
                                 title="View / Print E-Pass"
                                 onClick={() => setDetailId(r.id)}
                               >
@@ -786,7 +786,7 @@ export default function AirTicketsManifestPage() {
                               {permissions?.canEdit ? (
                                 <button
                                   type="button"
-                                  className="inline-flex h-6 w-6 items-center justify-center rounded border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
+                                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
                                   title="Edit"
                                   onClick={() => setFormState({ open: true, mode: "edit", row: r })}
                                 >
