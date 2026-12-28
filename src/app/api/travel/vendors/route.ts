@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
+import { postTravelJournal } from "@/lib/travel/accounting";
 import { ensureTravelDefaults, nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
 import { roundMoney } from "@/lib/travel/money";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { cleanupUnusedVendorCategory, resolveVendorCategory } from "@/lib/travel/vendor-category-store";
+import { computeVendorBalances, type VendorOpeningDirection } from "@/lib/travel/vendor-opening-balance";
 import { TravelVendor, VendorBill } from "@/models/travel";
 
 export async function GET(req: NextRequest) {
@@ -68,7 +70,17 @@ export async function GET(req: NextRequest) {
       outstandingBalance: 0,
       billCount: 0,
     };
-    return { ...v, ...agg };
+    const balances = computeVendorBalances({
+      openingBalance: Number((v as { openingBalance?: number }).openingBalance || 0),
+      billBilled: agg.totalBilled,
+      billPaid: agg.totalPaid,
+      billOutstanding: agg.outstandingBalance,
+    });
+    return {
+      ...v,
+      billCount: agg.billCount,
+      ...balances,
+    };
   });
 
   return NextResponse.json({ data });
@@ -110,6 +122,40 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const rawOpening = Number(body.openingBalance ?? 0);
+  if (!Number.isFinite(rawOpening) || rawOpening < 0) {
+    return NextResponse.json(
+      { error: "invalid_opening_balance", message: "Opening balance must be 0 or greater." },
+      { status: 400 },
+    );
+  }
+  const openingAmount = roundMoney(rawOpening);
+  const openingType: VendorOpeningDirection | undefined =
+    openingAmount > 0
+      ? body.openingBalanceType === "vendor_receivable"
+        ? "vendor_receivable"
+        : "vendor_payable"
+      : undefined;
+  const signedOpening =
+    openingAmount === 0 ? 0 : openingType === "vendor_payable" ? openingAmount : -openingAmount;
+  let openingDate: Date | null = null;
+  if (openingAmount > 0) {
+    openingDate = String(body.openingBalanceDate || "").trim()
+      ? new Date(String(body.openingBalanceDate))
+      : new Date();
+    if (Number.isNaN(openingDate.getTime())) {
+      return NextResponse.json(
+        { error: "invalid_opening_balance_date", message: "Enter a valid effective date for opening balance." },
+        { status: 400 },
+      );
+    }
+  }
+  const openingRef =
+    openingAmount > 0
+      ? String(body.openingBalanceRef || "").trim().slice(0, 120) ||
+        `VOB-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}`
+      : "";
+
   const vendorCode = await nextTravelCode("travel_vendor_code", "VND");
   let created;
   try {
@@ -124,6 +170,10 @@ export async function POST(req: NextRequest) {
       country: String(body.country || "Bangladesh").trim(),
       paymentTerms: String(body.paymentTerms || "").trim(),
       status: body.status === "inactive" ? "inactive" : "active",
+      openingBalance: signedOpening,
+      openingBalanceType: openingType || undefined,
+      openingBalanceDate: openingDate,
+      openingBalanceRef: openingRef,
       notes: String(body.notes || "").trim(),
       createdBy: session.id,
       updatedBy: session.id,
@@ -132,6 +182,38 @@ export async function POST(req: NextRequest) {
     // Failed vendor save must not leave a newly created category behind.
     if (resolvedCategory.created) await cleanupUnusedVendorCategory(resolvedCategory.value);
     throw err;
+  }
+
+  if (openingAmount > 0 && openingType) {
+    try {
+      await postTravelJournal({
+        postingKey: `vendor-opening:${String(created._id)}:opening`,
+        action: "opening_balance",
+        sourceType: "TravelVendor",
+        sourceId: String(created._id),
+        sourceNo: openingRef || vendorCode,
+        entryDate: openingDate || new Date(),
+        memo: `Opening balance for ${vendorCode} ${name} (${openingType})`,
+        lines:
+          openingType === "vendor_payable"
+            ? [
+                { role: "openingEquity", debit: openingAmount, memo: `Vendor opening payable ${vendorCode}` },
+                { role: "payable", credit: openingAmount, memo: `Opening payable ${vendorCode}` },
+              ]
+            : [
+                { role: "receivable", debit: openingAmount, memo: `Vendor opening receivable ${vendorCode}` },
+                { role: "openingEquity", credit: openingAmount, memo: `Vendor opening receivable equity ${vendorCode}` },
+              ],
+        meta: { vendorId: String(created._id), vendorCode, openingType, openingAmount, openingRef },
+        actorId: session.id,
+        actorName: session.name,
+        optional: true,
+      });
+    } catch (err) {
+      await TravelVendor.deleteOne({ _id: created._id });
+      if (resolvedCategory.created) await cleanupUnusedVendorCategory(resolvedCategory.value);
+      throw err;
+    }
   }
 
   await recordTravelAudit({

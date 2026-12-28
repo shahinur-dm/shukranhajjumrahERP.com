@@ -1,9 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
+import mongoose from "mongoose";
 import { connectDB } from "@/lib/db";
 import { recordTravelAudit } from "@/lib/travel/defaults";
 import { roundMoney } from "@/lib/travel/money";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { cleanupUnusedVendorCategory, resolveVendorCategory } from "@/lib/travel/vendor-category-store";
+import {
+  applyVendorOpeningBalanceDelta,
+  computeVendorBalances,
+  type VendorOpeningDirection,
+} from "@/lib/travel/vendor-opening-balance";
 import { TravelVendor, VendorBill, VendorPayment } from "@/models/travel";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -31,7 +37,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     payFilter.paymentDate = range;
   }
 
-  const [bills, payments] = await Promise.all([
+  const [bills, payments, allTimeAgg] = await Promise.all([
     VendorBill.find(billFilter)
       .populate("passengerId", "fullName passportNumber paxCode")
       .populate("invoiceId", "invoiceNo purposeName")
@@ -42,16 +48,31 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       .populate("passengerId", "fullName paxCode")
       .sort({ paymentDate: -1 })
       .lean(),
+    VendorBill.aggregate([
+      { $match: { vendorId: new mongoose.Types.ObjectId(id), isVoided: false } },
+      {
+        $group: {
+          _id: "$vendorId",
+          totalBilled: { $sum: "$totalCost" },
+          totalPaid: { $sum: "$paidAmount" },
+          outstandingBalance: { $sum: "$outstandingAmount" },
+        },
+      },
+    ]),
   ]);
 
-  const totalBilled = roundMoney(bills.reduce((s, b) => s + roundMoney(b.totalCost), 0));
-  const totalPaid = roundMoney(bills.reduce((s, b) => s + roundMoney(b.paidAmount), 0));
-  const outstandingBalance = roundMoney(bills.reduce((s, b) => s + roundMoney(b.outstandingAmount), 0));
+  const liveBill = allTimeAgg[0] || { totalBilled: 0, totalPaid: 0, outstandingBalance: 0 };
+  const balances = computeVendorBalances({
+    openingBalance: Number((vendor as { openingBalance?: number }).openingBalance || 0),
+    billBilled: Number(liveBill.totalBilled || 0),
+    billPaid: Number(liveBill.totalPaid || 0),
+    billOutstanding: Number(liveBill.outstandingBalance || 0),
+  });
 
   return NextResponse.json({
     data: {
       vendor,
-      summary: { totalBilled, totalPaid, outstandingBalance },
+      summary: balances,
       bills,
       payments,
     },
@@ -102,6 +123,45 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
     throw err;
   }
 
+  if (body.openingBalance !== undefined) {
+    const rawOpening = Number(body.openingBalance ?? 0);
+    if (!Number.isFinite(rawOpening) || rawOpening < 0) {
+      return NextResponse.json(
+        { error: "invalid_opening_balance", message: "Opening balance must be 0 or greater." },
+        { status: 400 },
+      );
+    }
+    const openingAmount = roundMoney(rawOpening);
+    const direction: VendorOpeningDirection =
+      body.openingBalanceType === "vendor_receivable" ? "vendor_receivable" : "vendor_payable";
+    const signedOpening =
+      openingAmount === 0 ? 0 : direction === "vendor_payable" ? openingAmount : -openingAmount;
+    const dateStr = String(body.openingBalanceDate || "").trim();
+    const effectiveDate = openingAmount === 0 ? null : dateStr ? new Date(dateStr) : new Date();
+    if (effectiveDate && Number.isNaN(effectiveDate.getTime())) {
+      return NextResponse.json(
+        { error: "invalid_opening_balance_date", message: "Enter a valid effective date for opening balance." },
+        { status: 400 },
+      );
+    }
+    const refNo =
+      openingAmount === 0
+        ? ""
+        : String(body.openingBalanceRef ?? "").trim().slice(0, 120) || existing.openingBalanceRef || "";
+
+    await applyVendorOpeningBalanceDelta({
+      vendorId: id,
+      targetSignedBalance: signedOpening,
+      effectiveDate,
+      referenceNo: refNo,
+      actorId: session.id,
+      actorName: session.name,
+      reasonMemo: `Updated opening balance for ${existing.vendorCode} ${existing.name}`,
+    });
+  }
+
+  const finalVendor = await TravelVendor.findById(id).lean();
+
   await recordTravelAudit({
     module: "vendors",
     entityType: "TravelVendor",
@@ -112,7 +172,7 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
     actorName: session.name,
   });
 
-  return NextResponse.json({ data: existing });
+  return NextResponse.json({ data: finalVendor || existing });
 }
 
 export async function DELETE(_req: NextRequest, ctx: Ctx) {

@@ -39,9 +39,15 @@ type VendorRow = {
   paymentTerms?: string;
   status: string;
   notes?: string;
+  openingBalance?: number;
+  openingBalanceType?: "vendor_payable" | "vendor_receivable" | null;
+  openingBalanceDate?: string | null;
+  openingBalanceRef?: string;
   totalBilled: number;
   totalPaid: number;
   outstandingBalance: number;
+  vendorPayable?: number;
+  adminReceivable?: number;
   billCount: number;
 };
 
@@ -55,6 +61,10 @@ const EMPTY_VENDOR = {
   country: "Bangladesh",
   paymentTerms: "",
   status: "active",
+  openingBalance: "",
+  openingBalanceType: "vendor_payable" as "vendor_payable" | "vendor_receivable",
+  openingBalanceDate: "",
+  openingBalanceRef: "",
   notes: "",
   isSystem: false,
 };
@@ -120,7 +130,10 @@ export default function TravelVendorsPage() {
       const res = await fetch(isEdit ? `/api/travel/vendors/${form._id}` : "/api/travel/vendors", {
         method: isEdit ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify({
+          ...form,
+          openingBalance: Number(form.openingBalance || 0),
+        }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.message || json.error || "Save failed");
@@ -154,7 +167,14 @@ export default function TravelVendorsPage() {
 
   const totalBilled = rows.reduce((s, r) => s + r.totalBilled, 0);
   const totalPaid = rows.reduce((s, r) => s + r.totalPaid, 0);
-  const totalPayable = rows.reduce((s, r) => s + r.outstandingBalance, 0);
+  const totalVendorPayable = rows.reduce(
+    (s, r) => s + Number(r.vendorPayable ?? (r.outstandingBalance > 0 ? r.outstandingBalance : 0)),
+    0,
+  );
+  const totalAdminReceivable = rows.reduce(
+    (s, r) => s + Number(r.adminReceivable ?? (r.outstandingBalance < 0 ? Math.abs(r.outstandingBalance) : 0)),
+    0,
+  );
 
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -166,38 +186,38 @@ export default function TravelVendorsPage() {
     {
       label: "Total Vendors",
       value: String(rows.length),
-      hint: `${allRows.length} in directory`,
+      hint: `${allRows.length} in directory · ${rows.reduce((s, r) => s + r.billCount, 0)} bills`,
       icon: Users,
       accent: "#0EA5E9",
       soft: "#F0F9FF",
       border: "#BAE6FD",
     },
     {
-      label: "Vendor Bills",
+      label: "Total Cost & Paid",
       value: moneyTk(totalBilled),
-      hint: `${rows.reduce((s, r) => s + r.billCount, 0)} bills recorded`,
+      hint: `Paid to vendors: ${moneyTk(totalPaid)}`,
       icon: FileText,
       accent: "#7C3AED",
       soft: "#F5F3FF",
       border: "#DDD6FE",
     },
     {
-      label: "Total Paid",
-      value: moneyTk(totalPaid),
-      hint: "Settled to vendors",
-      icon: Wallet,
-      accent: "#059669",
-      soft: "#ECFDF5",
-      border: "#A7F3D0",
-    },
-    {
-      label: "Total Payable",
-      value: moneyTk(totalPayable),
-      hint: "Outstanding balance",
+      label: "Vendor Pabe (Payable)",
+      value: moneyTk(totalVendorPayable),
+      hint: "Admin owes to vendors",
       icon: Banknote,
       accent: "#DC2626",
       soft: "#FEF2F2",
       border: "#FECACA",
+    },
+    {
+      label: "Admin Pabe (From Vendor)",
+      value: moneyTk(totalAdminReceivable),
+      hint: "Vendors owe / Advance with vendors",
+      icon: Wallet,
+      accent: "#059669",
+      soft: "#ECFDF5",
+      border: "#A7F3D0",
     },
   ];
 
@@ -235,8 +255,12 @@ export default function TravelVendorsPage() {
                 {rows.length} Vendors
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs font-bold text-[#E2E8F0]">
-                <Wallet className="h-3.5 w-3.5 text-[#34D399]" />
-                Payable {moneyTk(totalPayable)}
+                <Wallet className="h-3.5 w-3.5 text-rose-400" />
+                Vendor Pabe {moneyTk(totalVendorPayable)}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs font-bold text-[#E2E8F0]">
+                <Banknote className="h-3.5 w-3.5 text-[#34D399]" />
+                Admin Pabe {moneyTk(totalAdminReceivable)}
               </span>
               <button type="button" className="gp-btn gp-btn-ghost" onClick={() => window.print()}>
                 <Printer className="h-4 w-4" /> Print
@@ -408,13 +432,18 @@ export default function TravelVendorsPage() {
                   <th className="text-right">Bills</th>
                   <th className="text-right">Total Cost</th>
                   <th className="text-right">Paid</th>
-                  <th className="text-right">Outstanding</th>
+                  <th className="text-right">Vendor Pabe</th>
+                  <th className="text-right">Admin Pabe</th>
                   <th>Status</th>
                   <th className="no-print">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => (
+                {rows.map((r) => {
+                  const vPayable = Number(r.vendorPayable ?? (r.outstandingBalance > 0 ? r.outstandingBalance : 0));
+                  const aReceivable = Number(r.adminReceivable ?? (r.outstandingBalance < 0 ? Math.abs(r.outstandingBalance) : 0));
+                  const opening = Number(r.openingBalance || 0);
+                  return (
                   <tr key={r._id} className="transition-colors hover:bg-[#F8FAFC]">
                     <td>
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -430,7 +459,12 @@ export default function TravelVendorsPage() {
                           </span>
                         ) : null}
                       </div>
-                      <p className="font-mono text-xs text-[#64748B]">{r.vendorCode}</p>
+                      <p className="font-mono text-xs text-[#64748B]">
+                        {r.vendorCode}
+                        {opening !== 0
+                          ? ` · Opening ${moneyTk(Math.abs(opening))} (${opening > 0 ? "Vendor Pabe" : "Admin Pabe"})`
+                          : ""}
+                      </p>
                     </td>
                     <td>
                       <VendorCategoryBadge category={r.category} compact />
@@ -444,11 +478,19 @@ export default function TravelVendorsPage() {
                     <td className="gp-money text-right tabular-nums text-emerald-700">{moneyTk(r.totalPaid)}</td>
                     <td
                       className={cn(
-                        "gp-money text-right tabular-nums",
-                        r.outstandingBalance > 0 ? "text-rose-700" : "text-[#64748B]",
+                        "gp-money text-right font-bold tabular-nums",
+                        vPayable > 0 ? "text-rose-700" : "text-[#64748B]",
                       )}
                     >
-                      {moneyTk(r.outstandingBalance)}
+                      {moneyTk(vPayable)}
+                    </td>
+                    <td
+                      className={cn(
+                        "gp-money text-right font-bold tabular-nums",
+                        aReceivable > 0 ? "text-emerald-700" : "text-[#64748B]",
+                      )}
+                    >
+                      {moneyTk(aReceivable)}
                     </td>
                     <td>
                       <TravelStatusBadge status={r.status} />
@@ -482,6 +524,7 @@ export default function TravelVendorsPage() {
                                 notes: String(rate.notes || ""),
                               })));
                             });
+                            const openingVal = Number(r.openingBalance || 0);
                             setForm({
                               _id: r._id,
                               name: r.name,
@@ -492,6 +535,12 @@ export default function TravelVendorsPage() {
                               country: r.country || "Bangladesh",
                               paymentTerms: r.paymentTerms || "",
                               status: r.status || "active",
+                              openingBalance: openingVal !== 0 ? String(Math.abs(openingVal)) : "",
+                              openingBalanceType:
+                                r.openingBalanceType ||
+                                (openingVal < 0 ? "vendor_receivable" : "vendor_payable"),
+                              openingBalanceDate: r.openingBalanceDate ? String(r.openingBalanceDate).slice(0, 10) : "",
+                              openingBalanceRef: r.openingBalanceRef || "",
                               notes: r.notes || "",
                               isSystem: r.isSystem,
                             });
@@ -503,7 +552,8 @@ export default function TravelVendorsPage() {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -610,6 +660,60 @@ export default function TravelVendorsPage() {
               onChange={(e) => setForm({ ...form, notes: e.target.value })}
             />
           </Field>
+          <div className="sm:col-span-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-2.5">
+            <div>
+              <p className="text-xs font-extrabold uppercase tracking-wider text-[#0F172A]">
+                Opening Balance (Optional)
+              </p>
+              <p className="text-[11px] text-[#64748B]">
+                Record any previous balance — either how much the Vendor will get from Admin (Payable) or how much Admin will get from Vendor (Receivable).
+              </p>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Field label="Opening Balance Type">
+                <select
+                  className="gp-input"
+                  value={form.openingBalanceType}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      openingBalanceType: e.target.value as "vendor_payable" | "vendor_receivable",
+                    })
+                  }
+                >
+                  <option value="vendor_payable">Vendor Pabe (Admin Owes Vendor)</option>
+                  <option value="vendor_receivable">Admin Pabe (Vendor Owes Admin)</option>
+                </select>
+              </Field>
+              <Field label="Opening Amount (BDT)">
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  className="gp-input"
+                  placeholder="0"
+                  value={form.openingBalance}
+                  onChange={(e) => setForm({ ...form, openingBalance: e.target.value })}
+                />
+              </Field>
+              <Field label="Effective Date">
+                <input
+                  type="date"
+                  className="gp-input"
+                  value={form.openingBalanceDate}
+                  onChange={(e) => setForm({ ...form, openingBalanceDate: e.target.value })}
+                />
+              </Field>
+              <Field label="Opening Reference">
+                <input
+                  className="gp-input"
+                  placeholder="e.g. Prev Khata / Advance"
+                  value={form.openingBalanceRef}
+                  onChange={(e) => setForm({ ...form, openingBalanceRef: e.target.value })}
+                />
+              </Field>
+            </div>
+          </div>
           <VendorRatesEditor rates={vendorRates} onChange={setVendorRates} />
         </form>
       </VendorModal>

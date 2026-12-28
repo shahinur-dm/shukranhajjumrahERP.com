@@ -3,7 +3,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, CreditCard, Printer } from "lucide-react";
+import { ArrowLeft, CreditCard, Pencil, Printer } from "lucide-react";
 import { AlertBanner, Field, Modal, PageHeader } from "@/components/ui";
 import { VendorCategoryBadge } from "@/components/travel/VendorCategoryBadge";
 import { vendorCategoryLabel } from "@/lib/travel/vendor-categories";
@@ -37,8 +37,28 @@ type VendorPaymentRow = {
 };
 
 type VendorLedgerData = {
-  vendor: { _id: string; vendorCode: string; name: string; category: string; phone?: string; contactPerson?: string };
-  summary: { totalBilled: number; totalPaid: number; outstandingBalance: number };
+  vendor: {
+    _id: string;
+    vendorCode: string;
+    name: string;
+    category: string;
+    phone?: string;
+    contactPerson?: string;
+    openingBalance?: number;
+    openingBalanceType?: "vendor_payable" | "vendor_receivable" | null;
+    openingBalanceDate?: string | null;
+    openingBalanceRef?: string;
+  };
+  summary: {
+    openingBalance?: number;
+    billBilled?: number;
+    billOutstanding?: number;
+    totalBilled: number;
+    totalPaid: number;
+    outstandingBalance: number;
+    vendorPayable?: number;
+    adminReceivable?: number;
+  };
   bills: VendorBillRow[];
   payments: VendorPaymentRow[];
 };
@@ -55,6 +75,15 @@ export default function VendorLedgerPage() {
   const [payForm, setPayForm] = useState({ amount: "", method: "cash" as "cash" | "bank" | "bkash" | "nagad" | "rocket", bankAccountId: "", transactionRef: "", note: "" });
   const [payKey, setPayKey] = useState("");
   const [paying, setPaying] = useState(false);
+
+  const [openingOpen, setOpeningOpen] = useState(false);
+  const [openingForm, setOpeningForm] = useState({
+    openingBalanceType: "vendor_payable" as "vendor_payable" | "vendor_receivable",
+    openingBalance: "",
+    openingBalanceDate: "",
+    openingBalanceRef: "",
+  });
+  const [openingSaving, setOpeningSaving] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -79,6 +108,47 @@ export default function VendorLedgerPage() {
     }, 0);
     return () => clearTimeout(timer);
   }, [load]);
+
+  function openOpeningModal() {
+    if (!data) return;
+    const ob = Number(data.vendor.openingBalance || 0);
+    setOpeningForm({
+      openingBalanceType:
+        data.vendor.openingBalanceType || (ob < 0 ? "vendor_receivable" : "vendor_payable"),
+      openingBalance: ob !== 0 ? String(Math.abs(ob)) : "",
+      openingBalanceDate: data.vendor.openingBalanceDate
+        ? String(data.vendor.openingBalanceDate).slice(0, 10)
+        : new Date().toISOString().slice(0, 10),
+      openingBalanceRef: data.vendor.openingBalanceRef || "",
+    });
+    setOpeningOpen(true);
+  }
+
+  async function saveOpeningBalance(e: FormEvent) {
+    e.preventDefault();
+    setOpeningSaving(true);
+    try {
+      const res = await fetch(`/api/travel/vendors/${params.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          openingBalance: Number(openingForm.openingBalance || 0),
+          openingBalanceType: openingForm.openingBalanceType,
+          openingBalanceDate: openingForm.openingBalanceDate,
+          openingBalanceRef: openingForm.openingBalanceRef,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || json.error || "Failed to update opening balance");
+      setOpeningOpen(false);
+      setBanner({ tone: "success", message: "Vendor opening balance updated." });
+      await load();
+    } catch (err) {
+      setBanner({ tone: "error", message: err instanceof Error ? err.message : "Update failed" });
+    } finally {
+      setOpeningSaving(false);
+    }
+  }
 
   async function submitPayment(e: FormEvent) {
     e.preventDefault();
@@ -113,6 +183,16 @@ export default function VendorLedgerPage() {
   if (loading) return <div className="gp-desk p-6 text-sm text-[#64748B]">Loading vendor ledger...</div>;
   if (!data) return <AlertBanner tone="error" message="Vendor not found" />;
 
+  const openingSigned = Number(data.summary.openingBalance ?? data.vendor.openingBalance ?? 0);
+  const vendorPayable = Number(
+    data.summary.vendorPayable ?? (data.summary.outstandingBalance > 0 ? data.summary.outstandingBalance : 0),
+  );
+  const adminReceivable = Number(
+    data.summary.adminReceivable ??
+      (data.summary.outstandingBalance < 0 ? Math.abs(data.summary.outstandingBalance) : 0),
+  );
+  const billOutstanding = Number(data.summary.billOutstanding ?? 0);
+
   return (
     <div className="gp-desk">
       <TravelPrintLetterhead title={`Vendor Ledger — ${data.vendor.name}`} subtitle={`${data.vendor.vendorCode} · ${vendorCategoryLabel(data.vendor.category)}`} />
@@ -124,6 +204,9 @@ export default function VendorLedgerPage() {
           actions={
             <>
               <Link href="/travel/vendors" className="gp-btn gp-btn-ghost"><ArrowLeft className="h-4 w-4" /> Back</Link>
+              <button type="button" className="gp-btn gp-btn-ghost" onClick={openOpeningModal}>
+                <Pencil className="h-4 w-4" /> Opening Balance
+              </button>
               <button type="button" className="gp-btn gp-btn-primary" onClick={() => window.print()}><Printer className="h-4 w-4" /> Print A4</button>
             </>
           }
@@ -135,11 +218,56 @@ export default function VendorLedgerPage() {
 
       {banner ? <AlertBanner tone={banner.tone} message={banner.message} onClose={() => setBanner(null)} /> : null}
 
-      <div className="gp-kpi-grid">
-        <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-[#64748B]">Total Billed</span><p className="gp-money mt-1 text-xl">{moneyTk(data.summary.totalBilled)}</p></div>
-        <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-emerald-700">Total Paid</span><p className="gp-money mt-1 text-xl text-emerald-700">{moneyTk(data.summary.totalPaid)}</p></div>
-        <div className="gp-card p-3.5 border-l-4 border-l-rose-600"><span className="text-xs font-bold uppercase text-rose-700">Outstanding Payable</span><p className="gp-money mt-1 text-xl text-rose-700">{moneyTk(data.summary.outstandingBalance)}</p></div>
-        <div className="gp-card p-3.5"><span className="text-xs font-bold uppercase text-[#64748B]">Total Bills / Payments</span><p className="gp-money mt-1 text-xl">{data.bills.length} / {data.payments.length}</p></div>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <button
+          type="button"
+          onClick={openOpeningModal}
+          className="gp-card cursor-pointer border-l-4 border-l-[#0F172A] p-3.5 text-left transition hover:border-[#0EA5E9] hover:shadow-md"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold uppercase text-[#475569]">Opening Balance</span>
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                openingSigned > 0
+                  ? "border border-rose-200 bg-rose-50 text-rose-700"
+                  : openingSigned < 0
+                    ? "border border-emerald-200 bg-emerald-50 text-emerald-700"
+                    : "border border-slate-200 bg-slate-100 text-slate-600"
+              }`}
+            >
+              {openingSigned > 0 ? "Vendor Pabe" : openingSigned < 0 ? "Admin Pabe" : "None"}
+            </span>
+          </div>
+          <p className="gp-money mt-1 text-xl">{moneyTk(Math.abs(openingSigned))}</p>
+          <p className="mt-1 text-[11px] text-[#64748B]">
+            {data.vendor.openingBalanceRef ? `Ref: ${data.vendor.openingBalanceRef}` : "Click to set or update"}
+            {data.vendor.openingBalanceDate ? ` · ${fmtDate(data.vendor.openingBalanceDate)}` : ""}
+          </p>
+        </button>
+
+        <div className="gp-card border-l-4 border-l-rose-600 p-3.5">
+          <span className="text-xs font-bold uppercase text-rose-700">Vendor Pabe (Payable)</span>
+          <p className="gp-money mt-1 text-xl text-rose-700">{moneyTk(vendorPayable)}</p>
+          <p className="mt-1 text-[11px] text-[#64748B]">
+            Opening {moneyTk(openingSigned > 0 ? openingSigned : 0)} · Bills Due {moneyTk(billOutstanding)}
+          </p>
+        </div>
+
+        <div className="gp-card border-l-4 border-l-emerald-600 p-3.5">
+          <span className="text-xs font-bold uppercase text-emerald-700">Admin Pabe (From Vendor)</span>
+          <p className="gp-money mt-1 text-xl text-emerald-700">{moneyTk(adminReceivable)}</p>
+          <p className="mt-1 text-[11px] text-[#64748B]">
+            Vendor owes / Advance held by vendor
+          </p>
+        </div>
+
+        <div className="gp-card p-3.5">
+          <span className="text-xs font-bold uppercase text-[#64748B]">Total Billed &amp; Paid</span>
+          <p className="gp-money mt-1 text-xl">{moneyTk(data.summary.totalBilled)}</p>
+          <p className="mt-1 text-[11px] text-[#64748B]">
+            Paid: <strong className="text-emerald-700">{moneyTk(data.summary.totalPaid)}</strong> · {data.bills.length} Bills / {data.payments.length} Pays
+          </p>
+        </div>
       </div>
 
       <div className="dash-panel grid gap-2 p-3 sm:grid-cols-3 sm:items-end no-print">
@@ -213,6 +341,59 @@ export default function VendorLedgerPage() {
           </table>
         </div>
       </div>
+
+      <Modal open={openingOpen} title={`Opening Balance — ${data.vendor.name}`} onClose={() => setOpeningOpen(false)} compact>
+        <form onSubmit={saveOpeningBalance} className="space-y-3">
+          <Field label="Balance Type">
+            <select
+              className="gp-input"
+              value={openingForm.openingBalanceType}
+              onChange={(e) =>
+                setOpeningForm({
+                  ...openingForm,
+                  openingBalanceType: e.target.value as "vendor_payable" | "vendor_receivable",
+                })
+              }
+            >
+              <option value="vendor_payable">Vendor Pabe (Admin Owes Vendor)</option>
+              <option value="vendor_receivable">Admin Pabe (Vendor Owes Admin)</option>
+            </select>
+          </Field>
+          <Field label="Opening Amount (BDT)">
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              className="gp-input"
+              placeholder="0"
+              value={openingForm.openingBalance}
+              onChange={(e) => setOpeningForm({ ...openingForm, openingBalance: e.target.value })}
+            />
+          </Field>
+          <Field label="Effective Date">
+            <input
+              type="date"
+              className="gp-input"
+              value={openingForm.openingBalanceDate}
+              onChange={(e) => setOpeningForm({ ...openingForm, openingBalanceDate: e.target.value })}
+            />
+          </Field>
+          <Field label="Reference / Note">
+            <input
+              className="gp-input"
+              placeholder="e.g. Old Khata / Advance"
+              value={openingForm.openingBalanceRef}
+              onChange={(e) => setOpeningForm({ ...openingForm, openingBalanceRef: e.target.value })}
+            />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setOpeningOpen(false)}>Cancel</button>
+            <button type="submit" disabled={openingSaving} className="gp-btn gp-btn-primary">
+              {openingSaving ? "Saving..." : "Save Opening Balance"}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       <Modal open={Boolean(payBill)} title={payBill ? `Pay Vendor Bill ${payBill.billNo}` : ""} onClose={() => setPayBill(null)} compact>
         {payBill ? (
