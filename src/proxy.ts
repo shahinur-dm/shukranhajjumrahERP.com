@@ -4,7 +4,16 @@ import { seedBootstrapHeaderOk } from "@/lib/seed-guard";
 import { accessAllows, resolveUserAccess } from "@/lib/access/server";
 import { apiRequirement, pageRequirement } from "@/lib/access/registry";
 
-const PUBLIC = ["/login", "/api/auth/login", "/api/locale", "/api/favicon"];
+const PUBLIC = [
+  "/login",
+  "/inquiry",
+  "/api/auth/login",
+  "/api/locale",
+  "/api/favicon",
+  "/api/crm/webhooks/facebook",
+  "/api/crm/webhooks/website",
+  "/api/crm/public-inquiry",
+];
 
 function unauthorized(req: NextRequest) {
   const { pathname } = req.nextUrl;

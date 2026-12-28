@@ -18,6 +18,7 @@ import {
   Sparkles,
   Trash2,
   UserCheck,
+  Webhook,
   Zap,
 } from "lucide-react";
 import { EmptyState, Field, Modal } from "@/components/ui";
@@ -297,6 +298,12 @@ export default function CrmLeadsPage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/crm/integrations"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#38BDF8]/40 bg-[#0EA5E9]/20 px-3 py-2 text-xs font-bold text-[#BAE6FD] hover:bg-[#0EA5E9]/30"
+            >
+              <Webhook className="h-3.5 w-3.5" /> FB &amp; Web Webhooks
+            </Link>
             <button
               type="button"
               onClick={exportCsv}

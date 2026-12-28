@@ -69,6 +69,7 @@ export const NAV_TREE: NavItem[] = [
       { href: "/crm/leads", labelKey: "nav.allLeads", moduleId: "crm-leads" },
       { href: "/crm/followups", labelKey: "crm.followups", moduleId: "crm-followups" },
       { href: "/crm/client-followups", labelKey: "nav.clientFollowups", moduleId: "crm-followups" },
+      { href: "/crm/integrations", labelKey: "nav.crmIntegrations", icon: Globe, moduleId: "crm-leads" },
       { href: "/pos?mode=quotation", labelKey: "nav.pos", icon: FileText, moduleId: "pos" },
       { href: "/pos", labelKey: "nav.newOrder", icon: ShoppingCart, moduleId: "sales" },
       { href: "/sales/proposals", labelKey: "nav.listProposals", icon: ScrollText, moduleId: "sales-proposals" },

@@ -195,7 +195,7 @@ export function allActions(): ActionKey[] {
 /** Modules that grant access to a page path (any one of them is sufficient). */
 export function pageRequirement(pathname: string): string[] | null {
   const p = (pathname || "/").split("?")[0].replace(/\/+$/, "") || "/";
-  if (p === "/" || p === "/access-denied" || p.startsWith("/login") || p.startsWith("/api/")) return null;
+  if (p === "/" || p === "/access-denied" || p.startsWith("/login") || p.startsWith("/inquiry") || p.startsWith("/api/")) return null;
   if (p === "/profile" || p.startsWith("/profile/")) return ["profile"];
   if (p === "/settings" || p.startsWith("/settings/")) {
     return ["business-settings", "theme-background", "user-management", "power-separator"];
@@ -221,7 +221,7 @@ export function pageRequirement(pathname: string): string[] | null {
   if (p.startsWith("/contacts/employees")) return ["employees"];
   if (p.startsWith("/contacts/payslips")) return ["payroll"];
   if (p.startsWith("/contacts/suppliers") || p.startsWith("/purchases")) return ["purchases"];
-  if (p.startsWith("/crm/leads")) return ["leads"];
+  if (p.startsWith("/crm/leads") || p.startsWith("/crm/integrations")) return ["leads"];
   if (p.startsWith("/crm/client-followups")) return ["client-followups"];
   if (p.startsWith("/crm/followups")) return ["follow-ups"];
   if (p.startsWith("/crm/clients")) return ["customers"];
@@ -273,7 +273,9 @@ export function apiRequirement(method: string, pathname: string, search: URLSear
     rest.startsWith("/settings/appearance") ||
     rest === "/settings/appearance" ||
     rest === "/travel/sms/cron" ||
-    rest === "/seed"
+    rest === "/seed" ||
+    rest.startsWith("/crm/webhooks/") ||
+    rest === "/crm/public-inquiry"
   ) {
     return null;
   }
@@ -443,6 +445,8 @@ export function apiRequirement(method: string, pathname: string, search: URLSear
     const resource = rest.slice("/crm/".length).split("/")[0];
     const map: Record<string, string> = {
       leads: "leads",
+      integrations: "leads",
+      mcp: "leads",
       followups: "follow-ups",
       "client-followups": "client-followups",
       clients: "customers",

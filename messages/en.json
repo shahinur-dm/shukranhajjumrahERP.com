@@ -143,6 +143,7 @@
     "hrAccount": "Account",
     "arm": "ARM",
     "crmDashboard": "MCP CRM Hub",
+    "crmIntegrations": "Webhooks & Leads API",
     "allLeads": "All Leads",
     "clients": "Clients",
     "dealsPipeline": "Deals Pipeline",

@@ -775,6 +775,16 @@ const LeadSchema = new Schema(
     estimatedBudget: { type: Number, default: 0 },
     mcpScore: { type: Number, default: 60 },
     urgencyLevel: { type: String, enum: ["critical", "high", "normal"], default: "normal" },
+    externalLeadId: { type: String, sparse: true, index: true },
+    sourceDetails: {
+      channel: String,
+      formId: String,
+      formName: String,
+      adId: String,
+      adName: String,
+      campaignName: String,
+      pageUrl: String,
+    },
     isCrmDemo: { type: Boolean, default: false },
     customerId: { type: Schema.Types.ObjectId, ref: "Contact" },
   },
@@ -863,6 +873,49 @@ const CrmCampaignSchema = new Schema(
   },
   { timestamps: true },
 );
+
+const CrmIntegrationConfigSchema = new Schema(
+  {
+    key: { type: String, required: true, unique: true, default: "default" },
+    websiteEnabled: { type: Boolean, default: true },
+    websiteSecret: { type: String, required: true },
+    websiteDefaultRating: { type: String, enum: ["hot", "warm", "cold"], default: "warm" },
+    websiteAutoFollowUpHours: { type: Number, default: 2 },
+    websiteOwnerName: { type: String, default: "Sales Desk" },
+    allowedOrigins: { type: String, default: "*" },
+
+    facebookEnabled: { type: Boolean, default: true },
+    fbVerifyToken: { type: String, required: true },
+    fbAppSecret: { type: String, default: "" },
+    fbPageAccessToken: { type: String, default: "" },
+    fbDefaultRating: { type: String, enum: ["hot", "warm", "cold"], default: "hot" },
+    fbAutoFollowUpHours: { type: Number, default: 1 },
+    fbOwnerName: { type: String, default: "Shukran Admin" },
+
+    autoScoreEnabled: { type: Boolean, default: true },
+    autoScheduleFollowUp: { type: Boolean, default: true },
+    autoCreateDeal: { type: Boolean, default: true },
+    urgentScoreThreshold: { type: Number, default: 75 },
+    updatedBy: String,
+  },
+  { timestamps: true },
+);
+
+const CrmWebhookLogSchema = new Schema(
+  {
+    channel: { type: String, enum: ["facebook", "website", "public_form", "test"], required: true },
+    status: { type: String, enum: ["processed", "duplicate", "ignored", "error"], default: "processed" },
+    externalLeadId: String,
+    leadId: { type: Schema.Types.ObjectId, ref: "Lead" },
+    leadName: String,
+    mobile: String,
+    sourceLabel: String,
+    mcpScore: Number,
+    summary: String,
+  },
+  { timestamps: true },
+);
+CrmWebhookLogSchema.index({ createdAt: -1 });
 
 const RecipeSchema = new Schema(
   {
@@ -1371,6 +1424,10 @@ export const CrmFollowUp = models.CrmFollowUp || model("CrmFollowUp", CrmFollowU
 export const CrmClient = models.CrmClient || model("CrmClient", CrmClientSchema);
 export const CrmDeal = models.CrmDeal || model("CrmDeal", CrmDealSchema);
 export const CrmCampaign = models.CrmCampaign || model("CrmCampaign", CrmCampaignSchema);
+export const CrmIntegrationConfig =
+  models.CrmIntegrationConfig || model("CrmIntegrationConfig", CrmIntegrationConfigSchema);
+export const CrmWebhookLog =
+  models.CrmWebhookLog || model("CrmWebhookLog", CrmWebhookLogSchema);
 export const Recipe = models.Recipe || model("Recipe", RecipeSchema);
 export const Counter = models.Counter || model("Counter", CounterSchema);
 export const Role = models.Role || model("Role", RoleSchema);
