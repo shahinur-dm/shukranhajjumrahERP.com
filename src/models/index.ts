@@ -438,6 +438,8 @@ const ExpenseSchema = new Schema(
     passengerRef: { type: String, default: "" },
     recurring: { type: String, enum: ["none", "daily", "weekly", "monthly", "yearly"], default: "none" },
     attachmentName: { type: String, default: "" },
+    isDemoData: { type: Boolean, default: false, index: true },
+    demoSeedTag: { type: String, default: "", index: true },
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
   },
   { timestamps: true },

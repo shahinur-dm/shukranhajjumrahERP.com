@@ -11,17 +11,24 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
   const { id } = await ctx.params;
   await connectDB();
   const body = await req.json();
+  const amt = Number(body.amount || 0);
+  const paidAmt = body.paidAmount === undefined || body.paidAmount === "" ? amt : Number(body.paidAmount);
+  const outAmt = Math.max(0, amt - paidAmt);
+  const payStatus = paidAmt <= 0 ? "unpaid" : paidAmt + 0.001 >= amt ? "paid" : "partial";
+
   const updated = await Expense.findByIdAndUpdate(
     id,
     {
       category: body.category,
       title: body.title,
-      amount: Number(body.amount || 0),
+      amount: amt,
       paymentMethod: body.paymentMethod,
       note: body.note,
       expenseDate: body.expenseDate ? new Date(body.expenseDate) : undefined,
       costClass: body.costClass === "trip_direct" ? "trip_direct" : body.costClass === "operating" ? "operating" : undefined,
-      paidAmount: body.paidAmount === undefined ? undefined : Number(body.paidAmount),
+      paidAmount: paidAmt,
+      outstandingAmount: outAmt,
+      paymentStatus: payStatus,
       referenceNo: body.referenceNo,
       packageRef: body.packageRef,
       passengerRef: body.passengerRef,

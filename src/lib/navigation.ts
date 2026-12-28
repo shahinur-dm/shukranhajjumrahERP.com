@@ -107,7 +107,6 @@ export const NAV_TREE: NavItem[] = [
     icon: BarChart3,
     children: [
       { href: "/reports/profit-loss", labelKey: "reports.profitLoss", moduleId: "report-profit-loss" },
-      { href: "/reports/stock", labelKey: "reports.stock", moduleId: "report-stock" },
     ],
   },
   {
@@ -139,7 +138,6 @@ const VIEWER_HREFS = new Set([
   "/contacts/customers",
   "/hr/arm",
   "/reports/profit-loss",
-  "/reports/stock",
   "/profile",
 ]);
 
@@ -185,7 +183,6 @@ const ACCOUNTANT_HREFS = new Set([
   "/purchases",
   "/expenses",
   "/reports/profit-loss",
-  "/reports/stock",
   "/settings",
   "/profile",
 ]);
