@@ -35,6 +35,8 @@ const AGING_LABELS: Record<AgingKey, string> = {
 };
 
 export type DueRow = {
+  entrySource?: "invoice" | "air_ticket";
+  airTicketId?: string;
   invoiceId: string;
   invoiceNo: string;
   invoiceDate: string;
@@ -293,6 +295,7 @@ export async function buildDueList(query: DueQuery) {
         : "";
 
     return {
+      entrySource: "invoice",
       invoiceId: String(inv._id),
       invoiceNo: String(inv.invoiceNo || ""),
       invoiceDate: inv.invoiceDate ? new Date(String(inv.invoiceDate)).toISOString() : "",
@@ -335,6 +338,93 @@ export async function buildDueList(query: DueQuery) {
     } satisfies DueRow;
   });
 
+  // ---------- standalone Air Tickets with open customer receivables ----------
+  const standaloneTickets = (await AirTicket.find({
+    isDeleted: false,
+    billingMode: { $ne: "package_included" },
+    status: { $nin: ["cancelled", "refunded"] },
+    customerDueAmount: { $gt: 0.004 },
+  })
+    .select(
+      "ticketCode passengerId passengerName passportNumber contactNumber paxCode clientType agentId agentName route airline flightNumber flightDate pnr ticketNumber customerTotalAmount customerPaidAmount customerDueAmount customerPaymentStatus issueDate dueDate createdAt",
+    )
+    .lean()) as Array<Record<string, unknown>>;
+
+  const ticketAgentIds = [
+    ...new Set(
+      standaloneTickets
+        .map((t) => (t.agentId ? String(t.agentId) : ""))
+        .filter((id) => id && !agentMap.has(id)),
+    ),
+  ];
+  if (ticketAgentIds.length) {
+    const extraAgents = (await TravelAgent.find({ _id: { $in: ticketAgentIds } })
+      .select("name agentCode")
+      .lean()) as Array<Record<string, unknown>>;
+    for (const a of extraAgents) agentMap.set(String(a._id), a);
+  }
+
+  for (const t of standaloneTickets) {
+    const tId = String(t._id);
+    const paxId = t.passengerId ? String(t.passengerId) : "";
+    const agentId = t.agentId ? String(t.agentId) : "";
+    const agent = agentId ? agentMap.get(agentId) : undefined;
+    const isAgentDebtor = String(t.clientType) === "agent" && Boolean(agentId);
+    const dueDate = t.dueDate ? new Date(String(t.dueDate)) : t.flightDate ? new Date(String(t.flightDate)) : null;
+    const aging = agingFor(dueDate, todayKey);
+    const depDate = t.flightDate ? new Date(String(t.flightDate)) : null;
+    const depKey = depDate ? dhakaDateOf(depDate) : null;
+    const daysToDeparture = depKey
+      ? Math.round((Date.parse(`${depKey}T00:00:00Z`) - Date.parse(`${todayKey}T00:00:00Z`)) / 86_400_000)
+      : null;
+
+    allRows.push({
+      entrySource: "air_ticket",
+      airTicketId: tId,
+      invoiceId: `airticket:${tId}`,
+      invoiceNo: String(t.ticketCode || t.pnr || "AIR-TKT"),
+      invoiceDate: t.issueDate
+        ? new Date(String(t.issueDate)).toISOString()
+        : t.createdAt
+          ? new Date(String(t.createdAt)).toISOString()
+          : "",
+      dueDate: dueDate ? dueDate.toISOString() : null,
+      purposeCode: "AIR-TICKET",
+      purposeName: `Air Ticket (${String(t.airline || "Airline")})`,
+      category: "ticket",
+      categoryLabel: "Ticket",
+      debtorType: isAgentDebtor ? "agent" : "direct",
+      debtorKey: isAgentDebtor ? `agent:${agentId}` : `passenger:${paxId || tId}`,
+      debtorName: isAgentDebtor ? String(agent?.name || t.agentName || "Agent") : String(t.passengerName || "Passenger"),
+      debtorCode: isAgentDebtor ? String(agent?.agentCode || "") : String(t.paxCode || t.passportNumber || ""),
+      agentId: isAgentDebtor ? agentId : null,
+      agentName: isAgentDebtor ? String(agent?.name || t.agentName || "") : String(t.agentName || ""),
+      agentCode: agent ? String(agent.agentCode || "") : "",
+      passengerId: paxId,
+      passengerName: String(t.passengerName || ""),
+      paxCode: String(t.paxCode || ""),
+      passportNumber: String(t.passportNumber || ""),
+      mobile: String(t.contactNumber || ""),
+      pnrNumber: String(t.pnr || ""),
+      ticketNumber: String(t.ticketNumber || ""),
+      groupName: `${String(t.route || "")}${t.flightNumber ? ` · ${String(t.flightNumber)}` : ""}${t.pnr ? ` · PNR ${String(t.pnr)}` : ""}`.trim(),
+      groupCode: String(t.pnr || ""),
+      hajjSeasonId: null,
+      umrahGroupId: null,
+      hajjRegistrationId: null,
+      totalAmount: roundMoney(Number(t.customerTotalAmount || 0)),
+      paidAmount: roundMoney(Number(t.customerPaidAmount || 0)),
+      outstandingAmount: roundMoney(Number(t.customerDueAmount || 0)),
+      paymentStatus: String(t.customerPaymentStatus || "unpaid"),
+      daysOverdue: aging.daysOverdue,
+      aging: aging.aging,
+      agingLabel: AGING_LABELS[aging.aging],
+      overdue: aging.overdue,
+      nextDepartureAt: depDate ? depDate.toISOString() : null,
+      daysToDeparture,
+    });
+  }
+
   // ---------- global KPIs (unfiltered, authorized set) ----------
   const totalOutstanding = roundMoney(allRows.reduce((s, r) => s + r.outstandingAmount, 0));
   const byCategory = DUE_CATEGORIES.map((c) => {
@@ -370,24 +460,18 @@ export async function buildDueList(query: DueQuery) {
   };
 
   // ---------- reconciliation: Hajj registrations with no open invoice & standalone Air Tickets ----------
-  const openInvoiceIds = new Set(allRows.map((r) => r.invoiceId));
-  const [hajjRegs, standaloneTickets] = await Promise.all([
-    HajjRegistration.find({ remainingAmount: { $gt: 0.004 } })
-      .select("remainingAmount invoiceId")
-      .lean() as Promise<Array<{ remainingAmount?: number; invoiceId?: unknown }>>,
-    AirTicket.find({
-      isDeleted: false,
-      billingMode: { $ne: "package_included" },
-      status: { $nin: ["cancelled", "refunded"] },
-      customerDueAmount: { $gt: 0.004 },
-    })
-      .select("customerDueAmount")
-      .lean() as Promise<Array<{ customerDueAmount?: number }>>,
-  ]);
+  const invoiceOnlyRows = allRows.filter((r) => r.entrySource !== "air_ticket");
+  const openInvoiceIds = new Set(invoiceOnlyRows.map((r) => r.invoiceId));
+  const hajjRegs = (await HajjRegistration.find({ remainingAmount: { $gt: 0.004 } })
+    .select("remainingAmount invoiceId")
+    .lean()) as Array<{ remainingAmount?: number; invoiceId?: unknown }>;
   const unbilledHajj = hajjRegs.filter((r) => !r.invoiceId || !openInvoiceIds.has(String(r.invoiceId)));
   const standaloneTicketDueCount = standaloneTickets.length;
   const standaloneTicketDueAmount = roundMoney(
     standaloneTickets.reduce((s, r) => s + Number(r.customerDueAmount || 0), 0),
+  );
+  const openInvoiceOutstanding = roundMoney(
+    invoiceOnlyRows.reduce((s, r) => s + r.outstandingAmount, 0),
   );
 
   // ---------- filters (used for rows, groups and filtered totals) ----------
@@ -521,15 +605,15 @@ export async function buildDueList(query: DueQuery) {
     filteredSummary: { rowCount: total, debtorCount: filteredDebtors, outstanding: filteredOutstanding },
     groups,
     reconciliation: {
-      openInvoiceCount: allRows.length,
-      openInvoiceOutstanding: totalOutstanding,
+      openInvoiceCount: invoiceOnlyRows.length,
+      openInvoiceOutstanding,
       hajjUnbilledCount: unbilledHajj.length,
       hajjUnbilledAmount: roundMoney(unbilledHajj.reduce((s, r) => s + Number(r.remainingAmount || 0), 0)),
       standaloneTicketDueCount,
       standaloneTicketDueAmount,
       asOf: new Date().toISOString(),
       businessDate: todayKey,
-      source: "travel_invoices (isVoided=false, outstandingAmount>0)",
+      source: "travel_invoices + air_tickets (active receivables > 0)",
     },
     options: {
       agents: [...new Map(agentRows.map((r) => [r.agentId || "", { id: r.agentId || "", name: r.agentName, code: r.agentCode }])).values()].filter((a) => a.id),
