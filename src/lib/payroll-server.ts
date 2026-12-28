@@ -2,6 +2,11 @@ import mongoose from "mongoose";
 import { Contact, Expense, Payslip, nextSeq } from "@/models";
 import { generateDocNo } from "@/lib/utils";
 import {
+  computeAttendancePayrollAdjustment,
+  getHrRules,
+  getMonthlyAttendanceMap,
+} from "@/lib/hr-smart";
+import {
   applyDeductionPercent,
   componentsFromBody,
   computePayrollTotals,
@@ -25,6 +30,12 @@ export type PayslipInput = Partial<SalaryComponents> & {
   status?: string;
   paymentMethod?: string;
   updateEmployeeSalary?: unknown;
+  presentDays?: number;
+  absentDays?: number;
+  leaveDaysCount?: number;
+  lateCount?: number;
+  overtimeHours?: number;
+  attendanceDeduction?: number;
 };
 
 export function isDuplicateKeyError(err: unknown) {
@@ -85,6 +96,12 @@ export async function createPayslipDoc(
     createdBy,
     status: "draft",
     paymentMethod: body.paymentMethod || "cash",
+    presentDays: Number(body.presentDays || 0),
+    absentDays: Number(body.absentDays || 0),
+    leaveDaysCount: Number(body.leaveDaysCount || 0),
+    lateCount: Number(body.lateCount || 0),
+    overtimeHours: Number(body.overtimeHours || 0),
+    attendanceDeduction: Number(body.attendanceDeduction || 0),
     ...fields,
   });
 
@@ -148,10 +165,24 @@ export async function payPayslip(
   return updated;
 }
 
-export async function generatePeriodSlips(periodKey: string, createdBy: string, deductionPercent = 0) {
+export async function generatePeriodSlips(
+  periodKey: string,
+  createdBy: string,
+  deductionPercent = 0,
+  options?: { syncAttendance?: boolean },
+) {
   const employees = await Contact.find({ type: "employee", isActive: true }).lean();
   const existing = await Payslip.find({ periodKey }).select("employeeId").lean();
   const have = new Set(existing.map((s) => String(s.employeeId)));
+  const syncAttendance = options?.syncAttendance !== false;
+
+  const [rules, attendanceMap] = await Promise.all([
+    getHrRules(),
+    getMonthlyAttendanceMap(
+      employees.map((e) => String(e._id)),
+      periodKey,
+    ),
+  ]);
 
   const created = [];
   const skipped = { already: 0, noSalary: 0 };
@@ -164,8 +195,34 @@ export async function generatePeriodSlips(periodKey: string, createdBy: string, 
       skipped.noSalary += 1;
       continue;
     }
-    const withTax = applyDeductionPercent(snapshotFromEmployee(emp), deductionPercent);
-    const result = await createPayslipDoc(emp, { periodKey, ...withTax }, createdBy);
+    const stat = attendanceMap.get(String(emp._id));
+    let comp = snapshotFromEmployee(emp);
+    let attendanceDeduction = 0;
+    if (syncAttendance && stat) {
+      const adj = computeAttendancePayrollAdjustment(comp.basicSalary, stat, rules);
+      attendanceDeduction = adj.attendanceDeduction;
+      if (comp.overtime === 0 && adj.overtimePay > 0) {
+        comp = { ...comp, overtime: adj.overtimePay };
+      }
+      if (attendanceDeduction > 0) {
+        comp = { ...comp, otherDeduction: comp.otherDeduction + attendanceDeduction };
+      }
+    }
+    const withTax = applyDeductionPercent(comp, deductionPercent);
+    const result = await createPayslipDoc(
+      emp,
+      {
+        periodKey,
+        ...withTax,
+        presentDays: stat?.presentDays || 0,
+        absentDays: stat?.absentDays || 0,
+        leaveDaysCount: stat?.leaveDaysCount || 0,
+        lateCount: stat?.lateCount || 0,
+        overtimeHours: stat?.overtimeHours || 0,
+        attendanceDeduction,
+      },
+      createdBy,
+    );
     if (result.error) {
       skipped.already += 1;
       continue;

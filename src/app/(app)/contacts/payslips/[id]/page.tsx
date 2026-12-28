@@ -1,22 +1,30 @@
 "use client";
 
-import { FormEvent, useCallback, useMemo, useState } from "react";
-import { useEffect } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useLocale, useTranslations } from "next-intl";
-import { ArrowLeft, Printer } from "lucide-react";
+import {
+  ArrowLeft,
+  CalendarCheck2,
+  CheckCircle2,
+  MessageCircle,
+  Printer,
+  ShieldCheck,
+  Wallet,
+} from "lucide-react";
 import { EmptyState, Field } from "@/components/ui";
-import { amountInWords, formatBDT, formatDateBD } from "@/lib/utils";
-import { BrandLogo } from "@/components/BrandLogo";
+import { DualBrandLogos } from "@/components/BrandLogo";
+import { buildWhatsAppUrl } from "@/lib/crm-contact-links";
 import { BRAND } from "@/lib/brand";
 import {
   componentsFromBody,
   computePayrollTotals,
   EMPTY_COMPONENTS,
+  formatTk,
   PAYROLL_PAYMENT_METHODS,
   snapshotFromEmployee,
 } from "@/lib/payroll";
+import { amountInWords, cn, formatBDT, formatDateBD } from "@/lib/utils";
 
 type Slip = {
   _id: string;
@@ -42,6 +50,12 @@ type Slip = {
   allowances: number;
   deductions: number;
   netPay: number;
+  presentDays?: number;
+  absentDays?: number;
+  leaveDaysCount?: number;
+  lateCount?: number;
+  overtimeHours?: number;
+  attendanceDeduction?: number;
   status: string;
   paymentMethod?: string;
   note?: string;
@@ -53,17 +67,30 @@ type Employee = {
   name: string;
   nameBn?: string;
   mobile?: string;
+  whatsapp?: string;
+  email?: string;
   designation?: string;
   department?: string;
+  nid?: string;
+  bankName?: string;
+  bankAccount?: string;
+  joinDate?: string;
+  workType?: string;
 };
+
+type AttendanceStat = {
+  presentDays?: number;
+  absentDays?: number;
+  leaveDaysCount?: number;
+  lateCount?: number;
+  overtimeHours?: number;
+} | null;
 
 export default function PayslipPrintPage() {
   const { id } = useParams<{ id: string }>();
-  const t = useTranslations();
-  const locale = useLocale();
-  const bn = locale === "bn";
   const [slip, setSlip] = useState<Slip | null>(null);
   const [employee, setEmployee] = useState<Employee | null>(null);
+  const [attendance, setAttendance] = useState<AttendanceStat>(null);
   const [canManage, setCanManage] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -79,8 +106,8 @@ export default function PayslipPrintPage() {
       if (!res.ok) throw new Error(json.error || "fail");
       setSlip(json.data);
       setEmployee(json.employee);
+      setAttendance(json.attendance || null);
       setCanManage(Boolean(json.access?.canManage));
-      setEdit(snapshotFromEmployee(json.data));
       setEdit({
         ...snapshotFromEmployee(json.data),
         overtime: Number(json.data?.overtime || 0),
@@ -92,14 +119,15 @@ export default function PayslipPrintPage() {
       });
       setPayMethod(json.data?.paymentMethod || "bank");
     } catch {
-      setMsg(t("common.error"));
+      setMsg("Could not load payslip.");
     } finally {
       setLoading(false);
     }
-  }, [id, t]);
+  }, [id]);
 
   useEffect(() => {
-    void load();
+    const t = window.setTimeout(() => void load(), 0);
+    return () => window.clearTimeout(t);
   }, [load]);
 
   const live = useMemo(() => computePayrollTotals(edit), [edit]);
@@ -118,9 +146,9 @@ export default function PayslipPrintPage() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "fail");
       setSlip(json.data);
-      setMsg(bn ? "ড্রাফট আপডেট হয়েছে" : "Draft updated");
+      setMsg("Payslip draft updated.");
     } catch {
-      setMsg(t("common.error"));
+      setMsg("Could not update draft.");
     } finally {
       setBusy(false);
     }
@@ -139,204 +167,337 @@ export default function PayslipPrintPage() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "fail");
       setSlip(json.data);
-      setMsg(bn ? "পেইড — স্যালারি খরচ পোস্ট হয়েছে" : "Paid — salary expense posted");
+      setMsg(`Payslip paid via ${payMethod.toUpperCase()} — Salary expense posted to Accounting.`);
     } catch {
-      setMsg(t("common.error"));
+      setMsg("Payment failed.");
     } finally {
       setBusy(false);
     }
   }
 
-  if (loading) return <EmptyState message={t("app.loading")} />;
-  if (!slip) return <EmptyState message={t("common.noData")} />;
+  if (loading) return <EmptyState message="Loading smart payslip..." />;
+  if (!slip) return <EmptyState message="Payslip not found." />;
+
+  const empName = employee?.name || slip.employeeName || "Employee";
+  const presentDays = slip.presentDays || attendance?.presentDays || 0;
+  const leaveDays = slip.leaveDaysCount || attendance?.leaveDaysCount || 0;
+  const absentDays = slip.absentDays || attendance?.absentDays || 0;
+  const lateCount = slip.lateCount || attendance?.lateCount || 0;
+  const overtimeHours = slip.overtimeHours || attendance?.overtimeHours || 0;
 
   const earnings = [
-    { label: bn ? "বেসিক" : "Basic", value: edit.basicSalary },
-    { label: bn ? "বাড়ি ভাড়া" : "House rent", value: edit.houseRent },
-    { label: bn ? "মেডিকেল" : "Medical", value: edit.medical },
-    { label: bn ? "যাতায়াত" : "Conveyance", value: edit.conveyance },
-    { label: bn ? "ইনসেন্টিভ" : "Incentive", value: edit.incentive },
-    { label: bn ? "ক্যাম্পেইন" : "Campaign", value: edit.campaign },
-    { label: bn ? "ইয়ারলি কালেকশন" : "Yearly collection", value: edit.yearlyCollection },
-    { label: bn ? "ওভারটাইম" : "Overtime", value: edit.overtime },
-    { label: bn ? "বোনাস" : "Bonus", value: edit.bonus },
-    { label: bn ? "অন্যান্য" : "Other allowance", value: edit.otherAllowance },
-  ].filter((r) => r.value > 0 || ["Basic", "বেসিক"].includes(r.label));
+    { label: "Basic Salary", value: edit.basicSalary },
+    { label: "House Rent Allowance", value: edit.houseRent },
+    { label: "Medical Allowance", value: edit.medical },
+    { label: "Conveyance Allowance", value: edit.conveyance },
+    { label: "Performance Incentive", value: edit.incentive },
+    { label: "Campaign Bonus", value: edit.campaign },
+    { label: "Yearly Collection", value: edit.yearlyCollection },
+    { label: "Overtime Pay", value: edit.overtime },
+    { label: "Special Bonus", value: edit.bonus },
+    { label: "Other Allowance", value: edit.otherAllowance },
+  ].filter((r) => r.value > 0 || r.label === "Basic Salary");
 
   const deductions = [
-    { label: bn ? "অ্যাডভান্স" : "Advance", value: edit.advanceDeduction },
-    { label: bn ? "ট্যাক্স" : "Tax", value: edit.tax },
-    { label: bn ? "অন্যান্য কর্তন" : "Other deduction", value: edit.otherDeduction },
+    { label: "Advance Recovery", value: edit.advanceDeduction },
+    { label: "Income Tax / TDS", value: edit.tax },
+    { label: "Attendance / Other Deduction", value: edit.otherDeduction },
   ].filter((r) => r.value > 0);
 
+  const earnPct = live.grossPay > 0 ? Math.min(100, Math.round((live.netPay / live.grossPay) * 100)) : 100;
+  const dedPct = 100 - earnPct;
+
+  const waHref = buildWhatsAppUrl(
+    employee?.whatsapp || employee?.mobile,
+    `Assalamu Alaikum ${empName}, here is your official Salary Payslip (${slip.slipNo}) for ${slip.periodLabel || slip.periodKey}:
+- Gross Pay: ${formatTk(live.grossPay)}
+- Deductions: ${formatTk(live.deductions)}
+- Net Payable: ${formatTk(live.netPay)}
+- Status: ${slip.status === "paid" ? `PAID (${(slip.paymentMethod || payMethod).toUpperCase()})` : "DRAFT / PENDING"}
+Thank you — Shukran Air International / Separa Overseas`,
+  );
+
   return (
-    <div className="gp-desk">
-      <div className="gp-page-header print:hidden">
-        <Link href="/hr/payroll" className="gp-btn gp-btn-ghost">
-          <ArrowLeft className="h-4 w-4" />
-          {bn ? "পে-রোল" : "Payroll"}
-        </Link>
-        <div className="flex flex-wrap gap-2">
+    <div className="gp-desk space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm print:hidden">
+        <div className="flex items-center gap-2">
+          <Link href="/hr/payroll" className="gp-btn gp-btn-ghost">
+            <ArrowLeft className="h-4 w-4" /> Payroll
+          </Link>
+          <Link href="/contacts/payslips" className="gp-btn gp-btn-ghost">
+            All Slips
+          </Link>
           {employee?._id ? (
             <Link href={`/contacts/employees/${employee._id}`} className="gp-btn gp-btn-ghost">
-              {bn ? "কর্মচারী" : "Employee"}
+              Employee Profile
             </Link>
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {waHref ? (
+            <a
+              href={waHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
+            >
+              <MessageCircle className="h-4 w-4" /> Send WhatsApp
+            </a>
           ) : null}
           {canManage && slip.status === "draft" ? (
             <>
-              <select className="gp-input w-32" value={payMethod} onChange={(e) => setPayMethod(e.target.value)}>
+              <select className="gp-input !h-10 !w-28" value={payMethod} onChange={(e) => setPayMethod(e.target.value)}>
                 {PAYROLL_PAYMENT_METHODS.map((m) => (
                   <option key={m} value={m}>
-                    {m}
+                    {m.toUpperCase()}
                   </option>
                 ))}
               </select>
-              <button type="button" className="gp-btn gp-btn-primary" disabled={busy} onClick={() => void pay()}>
-                {bn ? "পে করুন" : "Mark paid"}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void pay()}
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
+              >
+                <Wallet className="h-4 w-4" /> Pay Now
               </button>
             </>
           ) : null}
-          <button type="button" className="gp-btn gp-btn-primary" onClick={() => window.print()}>
-            <Printer className="h-4 w-4" />
-            {bn ? "প্রিন্ট" : "Print"}
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-slate-900 px-4 text-xs font-bold text-white hover:bg-slate-800 cursor-pointer"
+          >
+            <Printer className="h-4 w-4" /> Print / Save A4 PDF
           </button>
         </div>
       </div>
 
       {msg ? (
-        <p className="mb-4 rounded-xl border border-line bg-[var(--gp-primary-soft)] px-3 py-2 text-sm font-semibold text-primary print:hidden">
-          {msg}
+        <p className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-800 print:hidden">
+          <CheckCircle2 className="h-4 w-4 shrink-0" /> {msg}
         </p>
       ) : null}
 
-      <article className="mx-auto max-w-3xl rounded-2xl border border-line bg-white p-6 shadow-sm print:border-0 print:shadow-none">
-        <header className="mb-6 flex items-start justify-between gap-4 border-b border-line pb-4">
-          <div className="flex items-center gap-3">
-            <BrandLogo variant="mark" className="h-11 w-11 border border-[var(--gp-line)]" />
-            <div>
-              <p className="text-xs font-bold uppercase tracking-widest text-[var(--gp-primary-ink)]">{BRAND.company}</p>
-              <h1 className="text-2xl font-bold">{bn ? "স্যালারি পেস্লিপ" : "Salary payslip"}</h1>
-              <p className="text-sm text-muted">{slip.periodLabel || slip.periodKey}</p>
+      {/* Official Dual-Branded Smart Payslip Document */}
+      <article className="mx-auto max-w-4xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-lg print:max-w-none print:rounded-none print:border-0 print:shadow-none">
+        {/* Top Brand & Slip Header */}
+        <div className="border-b border-slate-200 bg-gradient-to-r from-slate-50 via-white to-sky-50/60 px-6 py-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <DualBrandLogos size="invoice" className="h-12 w-48 rounded-xl border border-slate-200 px-2 py-1 shadow-xs" />
+              <div>
+                <p className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-sky-700">
+                  {BRAND.company} · OFFICIAL SALARY STATEMENT
+                </p>
+                <h1 className="text-xl font-extrabold text-slate-900">Employee Salary Payslip</h1>
+                <p className="text-xs font-semibold text-slate-500">
+                  Pay Period: <span className="text-slate-800">{slip.periodLabel || slip.periodKey}</span>
+                </p>
+              </div>
+            </div>
+
+            <div className="text-right">
+              <span className="inline-block rounded-xl border border-slate-200 bg-white px-3 py-1 font-mono text-sm font-extrabold text-slate-900">
+                {slip.slipNo}
+              </span>
+              <div className="mt-1.5 flex items-center justify-end gap-2">
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full px-3 py-0.5 text-xs font-extrabold uppercase",
+                    slip.status === "paid"
+                      ? "bg-emerald-100 text-emerald-800"
+                      : "bg-amber-100 text-amber-800",
+                  )}
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  {slip.status === "paid" ? "PAID & VERIFIED" : "DRAFT"}
+                </span>
+              </div>
+              {slip.paidAt ? (
+                <p className="mt-1 text-[11px] font-semibold text-slate-500">
+                  Paid: {formatDateBD(slip.paidAt, "en")} via {(slip.paymentMethod || "bank").toUpperCase()}
+                </p>
+              ) : null}
             </div>
           </div>
-          <div className="text-right text-sm">
-            <p className="font-bold">{slip.slipNo}</p>
-            <p className="capitalize">{slip.status === "paid" ? (bn ? "পেইড" : "Paid") : bn ? "ড্রাফট" : "Draft"}</p>
-            {slip.paidAt ? <p>{formatDateBD(slip.paidAt, locale)}</p> : null}
+        </div>
+
+        <div className="space-y-5 p-6">
+          {/* Employee & Bank Card + Attendance Snapshot */}
+          <div className="grid gap-4 md:grid-cols-3">
+            <div className="md:col-span-2 grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-xs">
+              <div>
+                <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Employee Name</p>
+                <p className="mt-0.5 text-sm font-extrabold text-slate-900">{empName}</p>
+              </div>
+              <div>
+                <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Designation / Dept</p>
+                <p className="mt-0.5 font-bold text-slate-800">
+                  {employee?.designation || "—"} {employee?.department ? `· ${employee.department}` : ""}
+                </p>
+              </div>
+              <div>
+                <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">NID & Mobile</p>
+                <p className="mt-0.5 font-mono font-bold text-slate-700">
+                  {employee?.nid || "—"} · {employee?.mobile || "—"}
+                </p>
+              </div>
+              <div>
+                <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Bank / Disbursement</p>
+                <p className="mt-0.5 font-bold text-slate-800">
+                  {employee?.bankName ? `${employee.bankName} (${employee.bankAccount || "A/C"})` : (slip.paymentMethod || "Bank").toUpperCase()}
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-sky-200 bg-sky-50/60 p-4 text-xs">
+              <p className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-sky-800">
+                <CalendarCheck2 className="h-3.5 w-3.5" /> Monthly Attendance
+              </p>
+              <div className="mt-2 grid grid-cols-2 gap-y-1.5 font-bold text-slate-700">
+                <span>Present: <strong className="text-emerald-700">{presentDays}d</strong></span>
+                <span>Leaves: <strong className="text-sky-700">{leaveDays}d</strong></span>
+                <span>Absent: <strong className="text-rose-600">{absentDays}d</strong></span>
+                <span>Late: <strong className="text-amber-700">{lateCount}x</strong></span>
+                <span className="col-span-2">Overtime Worked: <strong className="text-violet-700">{overtimeHours} hrs</strong></span>
+              </div>
+            </div>
           </div>
-        </header>
 
-        <div className="mb-5 grid gap-3 sm:grid-cols-2 text-sm">
-          <p>
-            <span className="text-muted">{bn ? "কর্মচারী" : "Employee"}: </span>
-            <strong>{employee ? (bn && employee.nameBn ? employee.nameBn : employee.name) : slip.employeeName}</strong>
-          </p>
-          <p>
-            <span className="text-muted">{bn ? "মোবাইল" : "Mobile"}: </span>
-            {employee?.mobile || "—"}
-          </p>
-          <p>
-            <span className="text-muted">{bn ? "পদবি" : "Designation"}: </span>
-            {employee?.designation || "—"}
-          </p>
-          <p>
-            <span className="text-muted">{bn ? "বিভাগ" : "Department"}: </span>
-            {employee?.department || "—"}
-          </p>
-        </div>
+          {/* Visual Earnings vs Deductions Ratio Bar */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+            <div className="mb-1.5 flex items-center justify-between text-xs font-bold">
+              <span className="text-emerald-700">Take-Home Ratio: {earnPct}% ({formatTk(live.netPay)})</span>
+              <span className="text-rose-600">Deductions: {dedPct}% ({formatTk(live.deductions)})</span>
+            </div>
+            <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-slate-200">
+              <div className="bg-gradient-to-r from-emerald-500 to-teal-500" style={{ width: `${earnPct}%` }} />
+              <div className="bg-rose-500" style={{ width: `${dedPct}%` }} />
+            </div>
+          </div>
 
-        <div className="grid gap-4 sm:grid-cols-2">
-          <table className="gp-table">
-            <thead>
-              <tr>
-                <th>{bn ? "আয়" : "Earnings"}</th>
-                <th className="text-right">{bn ? "টাকা" : "Amount"}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {earnings.map((r) => (
-                <tr key={r.label}>
-                  <td>{r.label}</td>
-                  <td className="gp-money">{formatBDT(r.value, locale)}</td>
-                </tr>
-              ))}
-              <tr>
-                <td className="font-semibold">{bn ? "মোট আয়" : "Gross"}</td>
-                <td className="gp-money font-semibold">{formatBDT(live.grossPay, locale)}</td>
-              </tr>
-            </tbody>
-          </table>
-          <table className="gp-table">
-            <thead>
-              <tr>
-                <th>{bn ? "কর্তন" : "Deductions"}</th>
-                <th className="text-right">{bn ? "টাকা" : "Amount"}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {deductions.length === 0 ? (
-                <tr>
-                  <td colSpan={2} className="text-muted">
-                    —
-                  </td>
-                </tr>
-              ) : (
-                deductions.map((r) => (
-                  <tr key={r.label}>
-                    <td>{r.label}</td>
-                    <td className="gp-money">{formatBDT(r.value, locale)}</td>
+          {/* Earnings & Deductions Itemized Tables */}
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="overflow-hidden rounded-xl border border-emerald-200">
+              <div className="bg-emerald-50 px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-emerald-800">
+                Earnings & Allowances
+              </div>
+              <table className="gp-table gp-table-compact">
+                <tbody>
+                  {earnings.map((r) => (
+                    <tr key={r.label}>
+                      <td className="font-medium text-slate-700">{r.label}</td>
+                      <td className="gp-money text-right font-bold text-slate-900">{formatBDT(r.value, "en")}</td>
+                    </tr>
+                  ))}
+                  <tr className="bg-emerald-50/50">
+                    <td className="font-extrabold text-emerald-900">Total Gross Earnings</td>
+                    <td className="gp-money text-right font-extrabold text-emerald-800">{formatBDT(live.grossPay, "en")}</td>
                   </tr>
-                ))
-              )}
-              <tr>
-                <td className="font-semibold">{bn ? "মোট কর্তন" : "Total deductions"}</td>
-                <td className="gp-money font-semibold">{formatBDT(live.deductions, locale)}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+                </tbody>
+              </table>
+            </div>
 
-        <p className="mt-5 rounded-xl bg-[var(--gp-primary-soft)] px-4 py-3 text-lg font-bold">
-          {bn ? "নেট পে" : "Net pay"}: {formatBDT(live.netPay, locale)}
-        </p>
-        <p className="mt-2 text-sm text-muted">
-          {amountInWords(live.netPay, bn ? "bn" : "en")}
-        </p>
-        {slip.note ? <p className="mt-3 text-sm">{slip.note}</p> : null}
+            <div className="overflow-hidden rounded-xl border border-rose-200">
+              <div className="bg-rose-50 px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-rose-800">
+                Deductions & Recoveries
+              </div>
+              <table className="gp-table gp-table-compact">
+                <tbody>
+                  {deductions.length === 0 ? (
+                    <tr>
+                      <td className="text-slate-500">No deductions for this period</td>
+                      <td className="gp-money text-right text-slate-500">৳0.00</td>
+                    </tr>
+                  ) : (
+                    deductions.map((r) => (
+                      <tr key={r.label}>
+                        <td className="font-medium text-slate-700">{r.label}</td>
+                        <td className="gp-money text-right font-bold text-rose-600">{formatBDT(r.value, "en")}</td>
+                      </tr>
+                    ))
+                  )}
+                  <tr className="bg-rose-50/50">
+                    <td className="font-extrabold text-rose-900">Total Deductions</td>
+                    <td className="gp-money text-right font-extrabold text-rose-700">{formatBDT(live.deductions, "en")}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Highlighted Net Payable Box */}
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-gradient-to-r from-[#0B1120] via-[#122645] to-[#0E3854] px-6 py-4 text-white">
+            <div>
+              <p className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-[#38BDF8]">NET SALARY PAYABLE</p>
+              <p className="mt-0.5 text-xs text-slate-300">{amountInWords(live.netPay, "en")}</p>
+              {slip.note ? <p className="mt-1 text-[11px] text-sky-200">Note: {slip.note}</p> : null}
+            </div>
+            <div className="text-right">
+              <p className="gp-money text-3xl font-extrabold text-emerald-300">{formatTk(live.netPay)}</p>
+              <p className="font-mono text-[10px] text-slate-400">REF: SHU-{slip.periodKey || "PAY"}-{slip.slipNo}</p>
+            </div>
+          </div>
+
+          {/* Signatures */}
+          <div className="grid grid-cols-3 gap-6 pt-8 text-center text-xs text-slate-600">
+            <div>
+              <div className="mx-auto mb-1.5 w-36 border-t border-slate-300" />
+              <p className="font-bold text-slate-800">Prepared By (HR)</p>
+            </div>
+            <div>
+              <div className="mx-auto mb-1.5 w-36 border-t border-slate-300" />
+              <p className="font-bold text-slate-800">Authorized Signatory</p>
+            </div>
+            <div>
+              <div className="mx-auto mb-1.5 w-36 border-t border-slate-300" />
+              <p className="font-bold text-slate-800">Employee Signature</p>
+            </div>
+          </div>
+        </div>
       </article>
 
+      {/* Draft Inline Editor */}
       {canManage && slip.status === "draft" ? (
-        <form onSubmit={saveDraft} className="mt-6 grid grid-cols-2 gap-2.5 print:hidden sm:grid-cols-4">
-          {(
-            [
-              ["basicSalary", bn ? "বেসিক" : "Basic"],
-              ["houseRent", bn ? "বাড়ি ভাড়া" : "House rent"],
-              ["medical", bn ? "মেডিকেল" : "Medical"],
-              ["conveyance", bn ? "যাতায়াত" : "Conveyance"],
-              ["incentive", bn ? "ইনসেন্টিভ" : "Incentive"],
-              ["campaign", bn ? "ক্যাম্পেইন" : "Campaign"],
-              ["yearlyCollection", bn ? "ইয়ারলি কালেকশন" : "Yearly collection"],
-              ["overtime", bn ? "ওভারটাইম" : "Overtime"],
-              ["bonus", bn ? "বোনাস" : "Bonus"],
-              ["otherAllowance", bn ? "অন্যান্য আয়" : "Other allowance"],
-              ["advanceDeduction", bn ? "অ্যাডভান্স" : "Advance"],
-              ["tax", bn ? "ট্যাক্স" : "Tax"],
-              ["otherDeduction", bn ? "অন্যান্য কর্তন" : "Other deduction"],
-            ] as const
-          ).map(([key, label]) => (
-            <Field key={key} label={label}>
-              <input
-                type="number"
-                min={0}
-                className="gp-input"
-                value={edit[key]}
-                onChange={(e) => setEdit((f) => componentsFromBody({ ...f, [key]: e.target.value }, f))}
-              />
-            </Field>
-          ))}
-          <div className="col-span-2 flex items-end sm:col-span-4">
+        <form onSubmit={saveDraft} className="mx-auto max-w-4xl rounded-2xl border border-slate-200 bg-white p-5 shadow-sm print:hidden">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-sm font-extrabold text-slate-900">Adjust Draft Payslip Components</h2>
+            <span className="text-xs font-bold text-slate-500">Live Net Preview: {formatTk(live.netPay)}</span>
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {(
+              [
+                ["basicSalary", "Basic Salary"],
+                ["houseRent", "House Rent"],
+                ["medical", "Medical"],
+                ["conveyance", "Conveyance"],
+                ["incentive", "Incentive"],
+                ["campaign", "Campaign"],
+                ["yearlyCollection", "Yearly Collection"],
+                ["overtime", "Overtime"],
+                ["bonus", "Bonus"],
+                ["otherAllowance", "Other Allowance"],
+                ["advanceDeduction", "Advance"],
+                ["tax", "Tax / TDS"],
+                ["otherDeduction", "Other Deduction"],
+              ] as const
+            ).map(([key, label]) => (
+              <Field key={key} label={label}>
+                <input
+                  type="number"
+                  min={0}
+                  className="gp-input"
+                  value={edit[key]}
+                  onChange={(e) => setEdit((f) => componentsFromBody({ ...f, [key]: e.target.value }, f))}
+                />
+              </Field>
+            ))}
+          </div>
+          <div className="mt-4 flex justify-end">
             <button type="submit" className="gp-btn gp-btn-primary" disabled={busy}>
-              {t("common.save")}
+              {busy ? "Saving..." : "Save Draft Adjustments"}
             </button>
           </div>
         </form>

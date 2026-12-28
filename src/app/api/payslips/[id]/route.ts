@@ -9,6 +9,7 @@ import {
   findEmployee,
   payPayslip,
 } from "@/lib/payroll-server";
+import { getMonthlyAttendanceMap } from "@/lib/hr-smart";
 import { componentsFromBody, snapshotFromEmployee, normalizePeriodKey } from "@/lib/payroll";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -24,16 +25,29 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
   const slip = await Payslip.findById(id).lean();
   if (!slip) return NextResponse.json({ error: "not_found" }, { status: 404 });
   const employee = await findEmployee(String(slip.employeeId));
+  const attMap = employee && slip.periodKey
+    ? await getMonthlyAttendanceMap([String(employee._id)], String(slip.periodKey))
+    : null;
+  const attStat = employee && attMap ? attMap.get(String(employee._id)) || null : null;
   return NextResponse.json({
     data: slip,
+    attendance: attStat,
     employee: employee
       ? {
           _id: employee._id,
           name: employee.name,
           nameBn: employee.nameBn,
           mobile: employee.mobile,
+          whatsapp: employee.whatsapp || employee.mobile,
+          email: employee.email,
           designation: employee.designation,
           department: employee.department,
+          nid: employee.nid,
+          bankName: employee.bankName,
+          bankAccount: employee.bankAccount,
+          joinDate: employee.joinDate,
+          workType: employee.workType,
+          avatarUrl: employee.avatarUrl,
         }
       : null,
     access: { canManage: canManagePayroll(session.role), canDelete: canDelete(session.role) },

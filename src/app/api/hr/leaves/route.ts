@@ -3,6 +3,7 @@ import { connectDB } from "@/lib/db";
 import { requireSession, requireWrite } from "@/lib/rbac";
 import { Contact, EmployeeLeave } from "@/models";
 import { leaveDays } from "@/lib/hr-records";
+import { LEAVE_ANNUAL_QUOTAS, syncLeaveToAttendance } from "@/lib/hr-smart";
 import { findEmployee } from "@/lib/payroll-server";
 
 export async function GET(req: NextRequest) {
@@ -15,8 +16,44 @@ export async function GET(req: NextRequest) {
   const filter: Record<string, unknown> = {};
   if (employeeId) filter.employeeId = employeeId;
   if (status && status !== "all") filter.status = status;
-  const data = await EmployeeLeave.find(filter).sort({ from: -1 }).limit(300).lean();
-  return NextResponse.json({ data });
+
+  const yearStart = new Date(new Date().getFullYear(), 0, 1);
+  const [rows, employees, approvedYearLeaves] = await Promise.all([
+    EmployeeLeave.find(filter).sort({ from: -1, createdAt: -1 }).limit(300).lean(),
+    Contact.find({ type: "employee", isActive: true })
+      .select("_id name nameBn mobile whatsapp designation department avatarUrl")
+      .lean(),
+    EmployeeLeave.find({ status: "approved", from: { $gte: yearStart } })
+      .select("employeeId leaveType days")
+      .lean(),
+  ]);
+
+  const empMap = new Map(employees.map((e) => [String(e._id), e]));
+  const usedByEmp: Record<string, Record<string, number>> = {};
+  for (const lv of approvedYearLeaves) {
+    const eid = String(lv.employeeId);
+    if (!usedByEmp[eid]) usedByEmp[eid] = {};
+    const t = String(lv.leaveType || "casual");
+    usedByEmp[eid][t] = (usedByEmp[eid][t] || 0) + Number(lv.days || 0);
+  }
+
+  const data = rows.map((r) => {
+    const emp = empMap.get(String(r.employeeId));
+    return {
+      ...r,
+      mobile: emp?.mobile || "",
+      whatsapp: emp?.whatsapp || emp?.mobile || "",
+      designation: emp?.designation || "",
+      department: emp?.department || "",
+      avatarUrl: emp?.avatarUrl || "",
+    };
+  });
+
+  return NextResponse.json({
+    data,
+    quotas: LEAVE_ANNUAL_QUOTAS,
+    usedByEmp,
+  });
 }
 
 export async function POST(req: NextRequest) {
@@ -32,17 +69,31 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "invalid_dates" }, { status: 400 });
   }
   const days = Number(body.days || leaveDays(from, to));
+  const nextStatus = body.status === "approved" ? "approved" : "pending";
   const row = await EmployeeLeave.create({
     employeeId: employee._id,
-    employeeName: employee.nameBn || employee.name,
+    employeeName: employee.name || employee.nameBn,
     leaveType: body.leaveType || "casual",
     from,
     to,
     days,
     reason: body.reason,
-    status: body.status === "approved" ? "approved" : "pending",
+    status: nextStatus,
+    ...(nextStatus === "approved" ? { approvedBy: session.id, decidedAt: new Date() } : {}),
     createdBy: session.id,
   });
+
+  if (nextStatus === "approved") {
+    await syncLeaveToAttendance({
+      employeeId: row.employeeId,
+      employeeName: row.employeeName || undefined,
+      leaveType: row.leaveType || undefined,
+      from: row.from,
+      to: row.to,
+      status: "approved",
+    });
+  }
+
   return NextResponse.json({ data: row }, { status: 201 });
 }
 
@@ -54,12 +105,43 @@ export async function PUT(req: NextRequest) {
   const id = String(body.id || body._id || "");
   const row = await EmployeeLeave.findById(id);
   if (!row) return NextResponse.json({ error: "not_found" }, { status: 404 });
-  if (body.status === "approved" || body.status === "rejected") {
+  if (body.status === "approved" || body.status === "rejected" || body.status === "pending") {
     row.status = body.status;
     row.approvedBy = session.id as never;
     row.decidedAt = new Date();
   }
   if (body.reason != null) row.reason = String(body.reason);
   await row.save();
+
+  if (row.status === "approved" || row.status === "rejected") {
+    await syncLeaveToAttendance({
+      employeeId: row.employeeId,
+      employeeName: row.employeeName || undefined,
+      leaveType: row.leaveType || undefined,
+      from: row.from,
+      to: row.to,
+      status: row.status,
+      isHrDemo: Boolean(row.isHrDemo),
+    });
+  }
+
   return NextResponse.json({ data: row });
+}
+
+export async function DELETE(req: NextRequest) {
+  const { session, error } = await requireWrite();
+  if (error || !session) return error!;
+  await connectDB();
+  const id = new URL(req.url).searchParams.get("id") || "";
+  if (!id) return NextResponse.json({ error: "missing_id" }, { status: 400 });
+  const row = await EmployeeLeave.findById(id);
+  if (!row) return NextResponse.json({ error: "not_found" }, { status: 404 });
+  await syncLeaveToAttendance({
+    employeeId: row.employeeId,
+    from: row.from,
+    to: row.to,
+    status: "rejected",
+  });
+  await row.deleteOne();
+  return NextResponse.json({ ok: true });
 }

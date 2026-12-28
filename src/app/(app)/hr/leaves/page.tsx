@@ -2,62 +2,78 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useLocale } from "next-intl";
-import { Plus } from "lucide-react";
-import { EmptyState, Field, PageHeader } from "@/components/ui";
-import { calendarDateDhaka, formatDateBD } from "@/lib/utils";
+import {
+  CalendarCheck2,
+  CalendarClock,
+  Check,
+  CheckCircle2,
+  MessageCircle,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
+import { EmptyState, Field, Modal } from "@/components/ui";
+import { ClientAvatar } from "@/components/crm/ClientAvatar";
+import { HrNavRibbon } from "@/components/hr/HrNavRibbon";
+import { buildWhatsAppUrl } from "@/lib/crm-contact-links";
+import { calendarDateDhaka, cn, formatDateBD } from "@/lib/utils";
 
 type LeaveRow = {
   _id: string;
   employeeId: string;
   employeeName?: string;
+  designation?: string;
+  department?: string;
+  mobile?: string;
+  whatsapp?: string;
+  avatarUrl?: string;
   leaveType: string;
   from: string;
   to: string;
   days: number;
   reason?: string;
   status: string;
+  isHrDemo?: boolean;
 };
 
-type Employee = { _id: string; name: string; nameBn?: string; nid?: string };
+type Employee = {
+  _id: string;
+  name: string;
+  nameBn?: string;
+  nid?: string;
+  designation?: string;
+  isHrDemo?: boolean;
+};
 type StatusFilter = "all" | "pending" | "approved" | "rejected";
 
 const TYPES = ["casual", "sick", "annual", "unpaid", "maternity", "paternity"] as const;
 
-function initials(name: string) {
-  const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
-  return ((parts[0]?.[0] || "") + (parts[1]?.[0] || "")).toUpperCase() || "LV";
-}
+const TYPE_STYLE: Record<string, string> = {
+  casual: "bg-sky-50 text-sky-700 border-sky-200",
+  sick: "bg-rose-50 text-rose-700 border-rose-200",
+  annual: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  unpaid: "bg-amber-50 text-amber-800 border-amber-200",
+  maternity: "bg-pink-50 text-pink-700 border-pink-200",
+  paternity: "bg-indigo-50 text-indigo-700 border-indigo-200",
+};
 
-function typeLabel(type: string, bn: boolean) {
-  const map: Record<string, { bn: string; en: string }> = {
-    casual: { bn: "নৈমিত্তিক", en: "Casual" },
-    sick: { bn: "অসুস্থতা", en: "Sick" },
-    annual: { bn: "বার্ষিক", en: "Annual" },
-    unpaid: { bn: "বেতনহীন", en: "Unpaid" },
-    maternity: { bn: "মাতৃত্ব", en: "Maternity" },
-    paternity: { bn: "পিতৃত্ব", en: "Paternity" },
-  };
-  return map[type] ? (bn ? map[type].bn : map[type].en) : type;
-}
+const STATUS_BADGE: Record<string, string> = {
+  pending: "bg-amber-50 text-amber-700 border-amber-200",
+  approved: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  rejected: "bg-rose-50 text-rose-700 border-rose-200",
+};
 
-function statusLabel(status: string, bn: boolean) {
-  if (status === "approved") return bn ? "অ্যাপ্রুভড" : "Approved";
-  if (status === "rejected") return bn ? "রিজেক্টেড" : "Rejected";
-  return bn ? "পেন্ডিং" : "Pending";
-}
-
-function cardTone(status: string) {
-  if (status === "approved") return "is-ok";
-  if (status === "rejected") return "is-danger";
-  return "is-warn";
+function typeLabel(type: string) {
+  return type ? type[0].toUpperCase() + type.slice(1) : "Casual";
 }
 
 export default function HrLeavesPage() {
-  const locale = useLocale();
-  const bn = locale === "bn";
   const [rows, setRows] = useState<LeaveRow[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
+  const [quotas, setQuotas] = useState<Record<string, number>>({ casual: 10, sick: 14, annual: 15, unpaid: 30 });
+  const [usedByEmp, setUsedByEmp] = useState<Record<string, Record<string, number>>>({});
   const [status, setStatus] = useState<StatusFilter>("all");
   const [leaveType, setLeaveType] = useState("");
   const [q, setQ] = useState("");
@@ -75,6 +91,7 @@ export default function HrLeavesPage() {
     from: "",
     to: "",
     reason: "",
+    autoApprove: false,
   });
 
   const load = useCallback(async () => {
@@ -85,34 +102,37 @@ export default function HrLeavesPage() {
         fetch("/api/contacts?type=employee&limit=200").then((r) => r.json()),
       ]);
       setRows(l.data || []);
+      if (l.quotas) setQuotas(l.quotas);
+      if (l.usedByEmp) setUsedByEmp(l.usedByEmp);
       setEmployees(e.data || []);
       setError("");
     } catch {
       setRows([]);
-      setError(bn ? "ছুটি লোড হয়নি।" : "Could not load leaves.");
+      setError("Could not load leaves.");
     } finally {
       setLoading(false);
     }
-  }, [bn]);
+  }, []);
 
   useEffect(() => {
-    void load();
+    const t = window.setTimeout(() => void load(), 0);
     return () => {
+      window.clearTimeout(t);
       if (searchTimer.current) clearTimeout(searchTimer.current);
     };
   }, [load]);
 
   function openCreate() {
     const today = calendarDateDhaka();
-    setForm({ employeeId: "", leaveType: "casual", from: today, to: today, reason: "" });
-    setNotice("");
+    setForm({ employeeId: "", leaveType: "casual", from: today, to: today, reason: "", autoApprove: false });
+    setError("");
     setOpen(true);
   }
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     if (!form.employeeId || !form.from || !form.to) {
-      setError(bn ? "কর্মচারী ও তারিখ আবশ্যক।" : "Employee and dates are required.");
+      setError("Employee and dates are required.");
       return;
     }
     setBusy(true);
@@ -121,16 +141,26 @@ export default function HrLeavesPage() {
       const res = await fetch("/api/hr/leaves", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify({
+          employeeId: form.employeeId,
+          leaveType: form.leaveType,
+          from: form.from,
+          to: form.to,
+          reason: form.reason,
+          status: form.autoApprove ? "approved" : "pending",
+        }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "fail");
       setOpen(false);
-      setForm({ employeeId: "", leaveType: "casual", from: "", to: "", reason: "" });
-      setNotice(bn ? "ছুটি যোগ হয়েছে।" : "Leave added.");
+      setNotice(
+        form.autoApprove
+          ? "Leave approved & synced into Attendance automatically."
+          : "Leave request submitted for approval.",
+      );
       await load();
     } catch {
-      setError(bn ? "সেভ হয়নি।" : "Could not save.");
+      setError("Could not save leave request.");
     } finally {
       setBusy(false);
     }
@@ -138,6 +168,7 @@ export default function HrLeavesPage() {
 
   async function decide(id: string, next: "approved" | "rejected") {
     setDeciding(id);
+    setNotice("");
     try {
       const res = await fetch("/api/hr/leaves", {
         method: "PUT",
@@ -145,10 +176,46 @@ export default function HrLeavesPage() {
         body: JSON.stringify({ id, status: next }),
       });
       if (!res.ok) throw new Error("fail");
-      setNotice(next === "approved" ? (bn ? "অ্যাপ্রুভ হয়েছে।" : "Approved.") : bn ? "রিজেক্ট হয়েছে।" : "Rejected.");
+      setNotice(
+        next === "approved"
+          ? "Approved and synced to Attendance automatically."
+          : "Leave rejected and Attendance sync cleared.",
+      );
       await load();
     } catch {
-      setError(bn ? "আপডেট হয়নি।" : "Could not update.");
+      setError("Could not update leave status.");
+    } finally {
+      setDeciding("");
+    }
+  }
+
+  async function approveAllPending() {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/hr/smart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "approve_all_pending_leaves" }),
+      });
+      const json = await res.json();
+      if (res.ok) {
+        setNotice(`Approved ${json.approved || 0} pending leave(s) and synced all dates into Attendance.`);
+        await load();
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeLeave(id: string) {
+    if (!window.confirm("Delete this leave request?")) return;
+    setDeciding(id);
+    try {
+      const res = await fetch(`/api/hr/leaves?id=${id}`, { method: "DELETE" });
+      if (res.ok) {
+        setNotice("Leave record deleted.");
+        await load();
+      }
     } finally {
       setDeciding("");
     }
@@ -169,191 +236,363 @@ export default function HrLeavesPage() {
   const approvedN = rows.filter((r) => r.status === "approved").length;
   const rejectedN = rows.filter((r) => r.status === "rejected").length;
   const daysN = rows.reduce((n, r) => n + Number(r.days || 0), 0);
+  const hasDemoData = rows.some((r) => r.isHrDemo) || employees.some((e) => e.isHrDemo);
 
-  const pills: { id: StatusFilter; en: string; bn: string; n: number }[] = [
-    { id: "all", en: "All", bn: "সব", n: rows.length },
-    { id: "pending", en: "Pending", bn: "পেন্ডিং", n: pendingN },
-    { id: "approved", en: "Approved", bn: "অ্যাপ্রুভড", n: approvedN },
-    { id: "rejected", en: "Rejected", bn: "রিজেক্টেড", n: rejectedN },
+  const selectedBalance = useMemo(() => {
+    if (!form.employeeId) return null;
+    const used = usedByEmp[form.employeeId]?.[form.leaveType] || 0;
+    const quota = quotas[form.leaveType] || 10;
+    return { used, quota, remaining: Math.max(0, quota - used) };
+  }, [form.employeeId, form.leaveType, quotas, usedByEmp]);
+
+  const pills: { id: StatusFilter; label: string; n: number }[] = [
+    { id: "all", label: "All", n: rows.length },
+    { id: "pending", label: "Pending", n: pendingN },
+    { id: "approved", label: "Approved", n: approvedN },
+    { id: "rejected", label: "Rejected", n: rejectedN },
   ];
 
   return (
-    <div className="gp-desk quote-desk">
-      <PageHeader
-        kicker={bn ? "এইচআর ও পে-রোল" : "HR & payroll"}
-        title={bn ? "ছুটি" : "Leaves"}
-        subtitle={bn
-          ? "আবেদন, অনুমোদন ও হিস্ট্রি — এক স্ক্রিনে।"
-          : "Requests, approval and history — one screen."}
-        stats={[
-          { value: rows.length, label: bn ? "আবেদন" : "requests" },
-          { value: pendingN, label: bn ? "পেন্ডিং" : "pending" },
-          { value: approvedN, label: bn ? "অ্যাপ্রুভ" : "approved" },
-          { value: daysN, label: bn ? "দিন" : "days" },
-        ]}
-        actions={
-          <>
-            <input
-              className="gp-input desk-hero-search"
-              value={q}
-              onChange={(e) => {
-                const value = e.target.value;
-                setQ(value);
-                if (searchTimer.current) clearTimeout(searchTimer.current);
-                searchTimer.current = setTimeout(() => setSearch(value), 200);
-              }}
-              placeholder={bn ? "নাম / ধরন / কারণ" : "Name / type / reason"}
-            />
-            <button type="button" className="gp-btn gp-btn-primary" onClick={openCreate}>
-              <Plus className="h-4 w-4" />
-              {bn ? "নতুন" : "Add"}
+    <div className="gp-desk space-y-4">
+      <section
+        className="relative shrink-0 overflow-hidden rounded-2xl border border-[#1E293B] px-5 py-5 text-white shadow-[0_18px_40px_rgba(11,17,32,0.28)]"
+        style={{ background: "linear-gradient(125deg, #0B1120 0%, #241938 50%, #111D38 100%)" }}
+      >
+        <div
+          className="pointer-events-none absolute -right-20 -top-20 h-60 w-60 rounded-full opacity-35 blur-3xl"
+          style={{ background: "radial-gradient(circle, #F59E0B 0%, transparent 70%)" }}
+        />
+        <div className="relative flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.2em] text-amber-300">
+              <Sparkles className="h-3.5 w-3.5" /> SHUKRAN SMART HR · LEAVE & ATTENDANCE SYNC
+            </p>
+            <h1 className="mt-1 text-2xl font-extrabold tracking-tight">Leave Management</h1>
+            <p className="mt-1 text-xs text-slate-300">
+              Approving a leave automatically updates daily Attendance & unpaid leave payroll deductions.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                className="h-10 w-52 rounded-xl border border-white/15 bg-white/10 pl-9 pr-3 text-xs font-medium text-white placeholder:text-slate-300 focus:outline-none"
+                value={q}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setQ(value);
+                  if (searchTimer.current) clearTimeout(searchTimer.current);
+                  searchTimer.current = setTimeout(() => setSearch(value), 200);
+                }}
+                placeholder="Search employee / reason..."
+              />
+            </label>
+            {pendingN > 0 ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void approveAllPending()}
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 text-xs font-bold text-white shadow-md hover:bg-emerald-400 cursor-pointer"
+              >
+                <Check className="h-4 w-4" /> Approve All ({pendingN})
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={openCreate}
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#0EA5E9] to-[#2563EB] px-4 text-xs font-bold text-white shadow-lg shadow-sky-500/25 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" /> Request Leave
             </button>
-          </>
-        }
+          </div>
+        </div>
+      </section>
+
+      <HrNavRibbon
+        hasDemoData={hasDemoData}
+        onDemoChanged={(m) => {
+          setNotice(m);
+          void load();
+        }}
       />
 
-      <div className="dash-panel fu-toolbar">
-        <div className="fu-pills">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="rounded-2xl border border-sky-200 bg-gradient-to-br from-sky-50 to-white p-4 shadow-sm">
+          <p className="text-[11px] font-extrabold uppercase tracking-wider text-sky-700">Total Requests</p>
+          <p className="mt-1 text-2xl font-extrabold text-slate-900">{rows.length}</p>
+          <p className="text-xs text-slate-500">{daysN} total requested days</p>
+        </div>
+        <div className="rounded-2xl border border-amber-200 bg-gradient-to-br from-amber-50 to-white p-4 shadow-sm">
+          <p className="text-[11px] font-extrabold uppercase tracking-wider text-amber-700">Pending Approval</p>
+          <p className="mt-1 text-2xl font-extrabold text-amber-700">{pendingN}</p>
+          <p className="text-xs text-slate-500">Awaiting HR review</p>
+        </div>
+        <div className="rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-white p-4 shadow-sm">
+          <p className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700">Approved & Synced</p>
+          <p className="mt-1 text-2xl font-extrabold text-emerald-700">{approvedN}</p>
+          <p className="text-xs text-slate-500">Synced with Attendance</p>
+        </div>
+        <div className="rounded-2xl border border-rose-200 bg-gradient-to-br from-rose-50 to-white p-4 shadow-sm">
+          <p className="text-[11px] font-extrabold uppercase tracking-wider text-rose-700">Rejected</p>
+          <p className="mt-1 text-2xl font-extrabold text-rose-700">{rejectedN}</p>
+          <p className="text-xs text-slate-500">Declined requests</p>
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-3 py-2.5 shadow-sm">
+        <div className="flex flex-wrap items-center gap-1.5">
           {pills.map((pill) => (
-            <button key={pill.id} type="button" className={status === pill.id ? "on" : ""} onClick={() => setStatus(pill.id)}>
-              {bn ? pill.bn : pill.en} <em>({pill.n})</em>
+            <button
+              key={pill.id}
+              type="button"
+              onClick={() => setStatus(pill.id)}
+              className={cn(
+                "rounded-full px-3 py-1 text-xs font-bold transition cursor-pointer",
+                status === pill.id ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200",
+              )}
+            >
+              {pill.label} <span className="opacity-75">({pill.n})</span>
             </button>
           ))}
         </div>
-        <Link href="/contacts/employees" className="gp-btn gp-btn-ghost">{bn ? "কর্মচারী" : "Employees"}</Link>
-        <Link href="/hr/attendance" className="gp-btn gp-btn-ghost">{bn ? "হাজিরা" : "Attendance"}</Link>
-        <Link href="/hr/payroll" className="gp-btn gp-btn-ghost">{bn ? "পে-রোল" : "Payroll"}</Link>
-      </div>
 
-      <div className="fu-views">
-        <button type="button" className={leaveType === "" ? "on" : ""} onClick={() => setLeaveType("")}>
-          {bn ? "সব ধরন" : "All types"}
-        </button>
-        {TYPES.map((t) => {
-          const n = rows.filter((r) => r.leaveType === t).length;
-          return (
-            <button key={t} type="button" className={leaveType === t ? "on" : ""} onClick={() => setLeaveType(t)}>
-              {typeLabel(t, bn)}
-              {n ? <em>{n}</em> : null}
-            </button>
-          );
-        })}
-      </div>
-
-      {error ? <p className="fu-filter-note" style={{ color: "var(--gp-danger)" }}>{error}</p> : null}
-      {notice ? <p className="fu-filter-note">{notice}</p> : null}
-
-      <div className="quote-board">
-        {open ? (
-          <form onSubmit={onSubmit} className="eq-add-panel amc-new">
-            <b>{bn ? "নতুন ছুটি" : "New leave"}</b>
-            <div className="eq-add-fields">
-              <Field label={bn ? "কর্মচারী" : "Employee"}>
-                <select
-                  className="gp-input"
-                  required
-                  value={form.employeeId}
-                  onChange={(e) => setForm({ ...form, employeeId: e.target.value })}
-                >
-                  <option value="">{bn ? "বেছে নিন" : "Select"}</option>
-                  {employees.map((emp) => (
-                    <option key={emp._id} value={emp._id}>
-                      {bn && emp.nameBn ? emp.nameBn : emp.name}
-                      {emp.nid ? ` · NID ${emp.nid}` : ""}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label={bn ? "ধরন" : "Type"}>
-                <select className="gp-input" value={form.leaveType} onChange={(e) => setForm({ ...form, leaveType: e.target.value })}>
-                  {TYPES.map((t) => (
-                    <option key={t} value={t}>{typeLabel(t, bn)}</option>
-                  ))}
-                </select>
-              </Field>
-              <Field label={bn ? "থেকে" : "From"}>
-                <input type="date" required className="gp-input" value={form.from} onChange={(e) => setForm({ ...form, from: e.target.value })} />
-              </Field>
-              <Field label={bn ? "পর্যন্ত" : "To"}>
-                <input type="date" required className="gp-input" value={form.to} onChange={(e) => setForm({ ...form, to: e.target.value })} />
-              </Field>
-              <Field label={bn ? "কারণ" : "Reason"} className="span-2">
-                <textarea className="gp-input min-h-16" value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} />
-              </Field>
-            </div>
-            <div className="amc-new-actions">
-              <button type="button" className="gp-btn" onClick={() => setOpen(false)}>{bn ? "বাতিল" : "Cancel"}</button>
-              <button type="submit" disabled={busy} className="gp-btn gp-btn-primary">
-                {busy ? (bn ? "সেভ হচ্ছে..." : "Saving...") : bn ? "সেভ" : "Save"}
-              </button>
-            </div>
-          </form>
-        ) : null}
-
-        {loading ? <p className="text-muted">{bn ? "লোড হচ্ছে..." : "Loading..."}</p> : null}
-        {!loading && filtered.length === 0 ? (
-          <EmptyState
-            title={bn ? "ছুটি নেই" : "No leaves"}
-            message={
-              rows.length === 0
-                ? (bn ? "নতুন ছুটি আবেদন যোগ করুন।" : "Add a leave request.")
-                : (bn ? "এই ফিল্টারে কিছু নেই।" : "Nothing in this filter.")
-            }
-          />
-        ) : null}
-
-        <div className="fu-list">
-          {filtered.map((row) => {
-            const tone = cardTone(row.status);
-            const href = `/contacts/employees/${row.employeeId}`;
+        <div className="flex flex-wrap items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setLeaveType("")}
+            className={cn(
+              "rounded-full px-2.5 py-1 text-xs font-bold cursor-pointer",
+              leaveType === "" ? "bg-sky-600 text-white" : "bg-slate-100 text-slate-600",
+            )}
+          >
+            All Types
+          </button>
+          {TYPES.map((t) => {
+            const count = rows.filter((r) => r.leaveType === t).length;
             return (
-              <article key={row._id} className={`fu-card ${tone}`}>
-                <div className="fu-card-top">
-                  <span className="fu-avatar">{initials(row.employeeName || "")}</span>
-                  <div className="min-w-0 flex-1">
-                    <strong>
-                      <Link href={href}>{row.employeeName || "—"}</Link>
-                    </strong>
-                    <p>
-                      {typeLabel(row.leaveType, bn)}
-                      {` · ${row.days} ${bn ? "দিন" : row.days === 1 ? "day" : "days"}`}
-                    </p>
+              <button
+                key={t}
+                type="button"
+                onClick={() => setLeaveType(t)}
+                className={cn(
+                  "rounded-full px-2.5 py-1 text-xs font-bold cursor-pointer",
+                  leaveType === t ? "bg-sky-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200",
+                )}
+              >
+                {typeLabel(t)} {count ? `(${count})` : ""}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {error ? (
+        <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700">{error}</p>
+      ) : null}
+      {notice ? (
+        <p className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">
+          <CheckCircle2 className="h-4 w-4 shrink-0" /> {notice}
+        </p>
+      ) : null}
+
+      {loading ? (
+        <EmptyState message="Loading leave requests..." />
+      ) : filtered.length === 0 ? (
+        <EmptyState
+          title="No leave requests"
+          message={rows.length === 0 ? "Click 'Request Leave' or load HR demo data above." : "No leaves match this filter."}
+        />
+      ) : (
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {filtered.map((row) => {
+            const empQuota = quotas[row.leaveType] || 10;
+            const empUsed = usedByEmp[row.employeeId]?.[row.leaveType] || 0;
+            const waHref = buildWhatsAppUrl(
+              row.whatsapp || row.mobile,
+              `Assalamu Alaikum ${row.employeeName || ""}, your ${typeLabel(row.leaveType)} leave request (${formatDateBD(row.from, "en")} – ${formatDateBD(row.to, "en")}) is currently *${row.status.toUpperCase()}*.`,
+            );
+
+            return (
+              <article
+                key={row._id}
+                className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-sky-300"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <ClientAvatar name={row.employeeName || "Staff"} avatarUrl={row.avatarUrl} size="md" />
+                      <div className="min-w-0">
+                        <Link
+                          href={`/contacts/employees/${row.employeeId}`}
+                          className="block truncate text-sm font-extrabold text-slate-900 hover:text-sky-600"
+                        >
+                          {row.employeeName || "Employee"}
+                        </Link>
+                        <p className="truncate text-[11px] font-semibold text-slate-500">
+                          {row.designation || row.department || "Staff"}
+                        </p>
+                      </div>
+                    </div>
+                    <span
+                      className={cn(
+                        "shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold uppercase",
+                        STATUS_BADGE[row.status] || STATUS_BADGE.pending,
+                      )}
+                    >
+                      {row.status}
+                    </span>
                   </div>
-                  <span className={`fu-chip ${tone}`}>{statusLabel(row.status, bn)}</span>
+
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={cn(
+                        "rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold",
+                        TYPE_STYLE[row.leaveType] || TYPE_STYLE.casual,
+                      )}
+                    >
+                      {typeLabel(row.leaveType)}
+                    </span>
+                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700">
+                      {row.days} {row.days === 1 ? "day" : "days"}
+                    </span>
+                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
+                      Used {empUsed}/{empQuota}d
+                    </span>
+                    {row.status === "approved" ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                        <CalendarCheck2 className="h-3 w-3" /> Attendance Synced
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <div className="mt-2.5 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                    <p className="font-bold text-slate-800">
+                      <CalendarClock className="mr-1 inline h-3.5 w-3.5 text-sky-600" />
+                      {formatDateBD(row.from, "en")} → {formatDateBD(row.to, "en")}
+                    </p>
+                    {row.reason ? <p className="mt-1 text-slate-600">{row.reason}</p> : null}
+                  </div>
                 </div>
-                {row.reason ? <p className="fu-note">{row.reason}</p> : null}
-                <div className="fu-card-foot">
-                  <p className="fu-meta">
-                    {formatDateBD(row.from, locale)}
-                    {` → ${formatDateBD(row.to, locale)}`}
-                  </p>
-                  <Link className="fld-act" href={href}>{bn ? "প্রোফাইল" : "Profile"}</Link>
-                  {row.status === "pending" ? (
-                    <>
+
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-100 pt-2.5">
+                  <div className="flex items-center gap-1.5">
+                    {row.status !== "approved" ? (
                       <button
                         type="button"
-                        className="fld-act"
                         disabled={deciding === row._id}
                         onClick={() => void decide(row._id, "approved")}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
                       >
-                        {bn ? "অ্যাপ্রুভ" : "Approve"}
+                        <Check className="h-3.5 w-3.5" /> Approve
                       </button>
+                    ) : null}
+                    {row.status !== "rejected" ? (
                       <button
                         type="button"
-                        className="fld-act fu-del"
                         disabled={deciding === row._id}
                         onClick={() => void decide(row._id, "rejected")}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
                       >
-                        {bn ? "রিজেক্ট" : "Reject"}
+                        <X className="h-3.5 w-3.5" /> Reject
                       </button>
-                    </>
-                  ) : null}
+                    ) : null}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {waHref ? (
+                      <a
+                        href={waHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100"
+                      >
+                        <MessageCircle className="h-3 w-3" /> Notify
+                      </a>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={deciding === row._id}
+                      onClick={() => void removeLeave(row._id)}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                      title="Delete Leave Request"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
               </article>
             );
           })}
         </div>
-      </div>
+      )}
+
+      <Modal open={open} title="Request / Log Employee Leave" onClose={() => setOpen(false)}>
+        <form onSubmit={onSubmit} className="grid gap-3 sm:grid-cols-2">
+          <Field label="Employee *" className="sm:col-span-2">
+            <select
+              className="gp-input"
+              required
+              value={form.employeeId}
+              onChange={(e) => setForm({ ...form, employeeId: e.target.value })}
+            >
+              <option value="">Select employee...</option>
+              {employees.map((emp) => (
+                <option key={emp._id} value={emp._id}>
+                  {emp.name} {emp.designation ? `— ${emp.designation}` : ""}
+                </option>
+              ))}
+            </select>
+          </Field>
+
+          <Field label="Leave Type">
+            <select className="gp-input" value={form.leaveType} onChange={(e) => setForm({ ...form, leaveType: e.target.value })}>
+              {TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {typeLabel(t)} ({quotas[t] || 10}d/yr)
+                </option>
+              ))}
+            </select>
+          </Field>
+
+          <div className="flex items-end">
+            {selectedBalance ? (
+              <div className="w-full rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-bold text-sky-900">
+                Remaining Balance: <span className="text-sky-700">{selectedBalance.remaining}</span> / {selectedBalance.quota} days
+              </div>
+            ) : (
+              <div className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500">
+                Pick an employee to check quota balance
+              </div>
+            )}
+          </div>
+
+          <Field label="From Date *">
+            <input type="date" required className="gp-input" value={form.from} onChange={(e) => setForm({ ...form, from: e.target.value })} />
+          </Field>
+          <Field label="To Date *">
+            <input type="date" required className="gp-input" value={form.to} onChange={(e) => setForm({ ...form, to: e.target.value })} />
+          </Field>
+          <Field label="Reason" className="sm:col-span-2">
+            <textarea className="gp-input min-h-16" value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} placeholder="Reason or notes..." />
+          </Field>
+          <label className="sm:col-span-2 flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={form.autoApprove}
+              onChange={(e) => setForm({ ...form, autoApprove: e.target.checked })}
+            />
+            Approve immediately & auto-sync leave dates to Attendance
+          </label>
+          <div className="sm:col-span-2 flex justify-end gap-2 pt-1">
+            <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setOpen(false)}>
+              Cancel
+            </button>
+            <button type="submit" disabled={busy} className="gp-btn gp-btn-primary">
+              {busy ? "Saving..." : "Submit Leave"}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

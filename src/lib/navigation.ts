@@ -85,6 +85,7 @@ export const NAV_TREE: NavItem[] = [
       { href: "/hr/leaves", labelKey: "nav.leaves", moduleId: "payroll" },
       { href: "/hr/attendance", labelKey: "nav.attendance", moduleId: "payroll" },
       { href: "/hr/payroll", labelKey: "nav.payroll", icon: CalendarDays, moduleId: "payroll" },
+      { href: "/contacts/payslips", labelKey: "nav.payslips", icon: Receipt, moduleId: "payroll" },
     ],
   },
   {

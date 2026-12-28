@@ -20,6 +20,12 @@ import {
   periodLabelFromKey,
   snapshotFromEmployee,
 } from "@/lib/payroll";
+import {
+  computeAttendancePayrollAdjustment,
+  getMonthlyAttendanceMap,
+  normalizeHrRules,
+  type MonthlyAttendanceStats,
+} from "@/lib/hr-smart";
 import { employeeVisitStats, flaggedPayrollEmployees } from "@/lib/payroll-visits";
 import { writeAudit } from "@/lib/audit";
 
@@ -27,22 +33,41 @@ function displayRow(
   emp: Record<string, unknown>,
   slip: Record<string, unknown> | null,
   deductionPercent: number,
+  attStat: MonthlyAttendanceStats | undefined,
+  rules: ReturnType<typeof normalizeHrRules>,
 ) {
   const master = snapshotFromEmployee(emp);
-  const source = slip ? snapshotFromEmployee(slip) : applyDeductionPercent(master, slip ? 0 : deductionPercent);
+  const adj = computeAttendancePayrollAdjustment(master.basicSalary, attStat, rules);
+  let smartMaster = master;
+  if (!slip && attStat) {
+    if (smartMaster.overtime === 0 && adj.overtimePay > 0) {
+      smartMaster = { ...smartMaster, overtime: adj.overtimePay };
+    }
+    if (adj.attendanceDeduction > 0) {
+      smartMaster = { ...smartMaster, otherDeduction: smartMaster.otherDeduction + adj.attendanceDeduction };
+    }
+  }
+  const source = slip ? snapshotFromEmployee(slip) : applyDeductionPercent(smartMaster, deductionPercent);
   const totals = computePayrollTotals(source);
   const paid = slip?.status === "paid";
   const net = slip ? moneyNum(slip.netPay) : totals.netPay;
   const gross = slip ? moneyNum(source.basicSalary) + moneyNum(totals.allowances) : totals.grossPay;
   const deductions = slip ? moneyNum(slip.deductions) : totals.deductions;
+
   return {
     employee: {
       _id: emp._id,
       name: emp.name,
       nameBn: emp.nameBn,
       mobile: emp.mobile,
+      whatsapp: emp.whatsapp || emp.mobile,
       designation: emp.designation,
       department: emp.department,
+      avatarUrl: emp.avatarUrl,
+      bankName: emp.bankName,
+      bankAccount: emp.bankAccount,
+      nid: emp.nid,
+      workType: emp.workType,
     },
     basic: source.basicSalary,
     incentive: source.incentive,
@@ -51,18 +76,36 @@ function displayRow(
     houseRent: source.houseRent,
     medical: source.medical,
     conveyance: source.conveyance,
+    overtime: source.overtime,
+    bonus: source.bonus,
+    otherAllowance: source.otherAllowance,
+    advanceDeduction: source.advanceDeduction,
+    tax: source.tax,
+    otherDeduction: source.otherDeduction,
     gross,
     deductions,
     net,
     paid: paid ? net : 0,
     due: paid ? 0 : net,
     status: paid ? "paid" : "pending",
+    attendance: {
+      presentDays: slip ? Number(slip.presentDays ?? attStat?.presentDays ?? 0) : attStat?.presentDays || 0,
+      absentDays: slip ? Number(slip.absentDays ?? attStat?.absentDays ?? 0) : attStat?.absentDays || 0,
+      leaveDaysCount: slip ? Number(slip.leaveDaysCount ?? attStat?.leaveDaysCount ?? 0) : attStat?.leaveDaysCount || 0,
+      lateCount: slip ? Number(slip.lateCount ?? attStat?.lateCount ?? 0) : attStat?.lateCount || 0,
+      overtimeHours: slip ? Number(slip.overtimeHours ?? attStat?.overtimeHours ?? 0) : attStat?.overtimeHours || 0,
+      attendanceDeduction: slip ? Number(slip.attendanceDeduction ?? adj.attendanceDeduction) : adj.attendanceDeduction,
+      suggestedOvertimePay: adj.overtimePay,
+      attendanceRate: attStat?.attendanceRate ?? 100,
+    },
     slip: slip
       ? {
           _id: slip._id,
           slipNo: slip.slipNo,
           status: slip.status,
           netPay: slip.netPay,
+          paymentMethod: slip.paymentMethod,
+          paidAt: slip.paidAt,
         }
       : null,
   };
@@ -78,17 +121,28 @@ export async function GET(req: NextRequest) {
   const { from, to } = periodBounds(periodKey);
   const business = await Business.findOne().lean();
   const deductionPercent = moneyNum((business as { payrollDeductionPercent?: number } | null)?.payrollDeductionPercent);
+  const rules = normalizeHrRules((business as { hrRules?: Record<string, unknown> } | null)?.hrRules);
 
   const [employees, slips] = await Promise.all([
     Contact.find({ type: "employee", isActive: true }).sort({ name: 1 }).lean(),
     Payslip.find({ periodKey }).lean(),
   ]);
   const expectedPerDay = Number((business as { expectedVisitsPerDay?: number } | null)?.expectedVisitsPerDay || 3.5);
-  const visits = await employeeVisitStats(employees, periodKey, expectedPerDay);
+  const empIds = employees.map((e) => String(e._id));
+  const [visits, attendanceMap] = await Promise.all([
+    employeeVisitStats(employees, periodKey, expectedPerDay),
+    getMonthlyAttendanceMap(empIds, periodKey),
+  ]);
 
   const byEmployee = new Map(slips.map((s) => [String(s.employeeId), s]));
   let rows = employees.map((emp) => {
-    const base = displayRow(emp as Record<string, unknown>, (byEmployee.get(String(emp._id)) || null) as Record<string, unknown> | null, deductionPercent);
+    const base = displayRow(
+      emp as Record<string, unknown>,
+      (byEmployee.get(String(emp._id)) || null) as Record<string, unknown> | null,
+      deductionPercent,
+      attendanceMap.get(String(emp._id)),
+      rules,
+    );
     const stat = visits.get(String(emp._id));
     return {
       ...base,
@@ -114,6 +168,8 @@ export async function GET(req: NextRequest) {
     totalNet: rows.reduce((a, r) => a + r.net, 0),
     paidAmount: rows.reduce((a, r) => a + r.paid, 0),
     dueAmount: rows.reduce((a, r) => a + r.due, 0),
+    totalOvertime: rows.reduce((a, r) => a + r.overtime, 0),
+    totalDeductions: rows.reduce((a, r) => a + r.deductions, 0),
   };
 
   return NextResponse.json({
@@ -122,6 +178,7 @@ export async function GET(req: NextRequest) {
     periodFrom: from,
     periodTo: to,
     deductionPercent,
+    hrRules: rules,
     summary,
     rows,
     access: {
@@ -145,13 +202,19 @@ export async function POST(req: NextRequest) {
 
   if (action === "rules") {
     const percent = Math.max(0, Math.min(100, moneyNum(body.deductionPercent)));
+    const nextRules = body.hrRules ? normalizeHrRules(body.hrRules) : undefined;
     if (business) {
       business.set("payrollDeductionPercent", percent);
+      if (nextRules) business.set("hrRules", nextRules);
       await business.save();
     } else {
-      await Business.create({ name: "Royal Group", payrollDeductionPercent: percent });
+      await Business.create({
+        name: "Shukran Air International",
+        payrollDeductionPercent: percent,
+        ...(nextRules ? { hrRules: nextRules } : {}),
+      });
     }
-    return NextResponse.json({ ok: true, deductionPercent: percent });
+    return NextResponse.json({ ok: true, deductionPercent: percent, hrRules: nextRules });
   }
 
   if (action === "upsert_row") {
@@ -220,7 +283,9 @@ export async function POST(req: NextRequest) {
     if (blocked.length && body.confirmFlags !== true) {
       return NextResponse.json({ error: "pay_blocked", flags: blocked }, { status: 409 });
     }
-    const generated = await generatePeriodSlips(periodKey, session.id, deductionPercent);
+    const generated = await generatePeriodSlips(periodKey, session.id, deductionPercent, {
+      syncAttendance: body.syncAttendance !== false,
+    });
     const drafts = await Payslip.find({ periodKey, status: "draft", netPay: { $gt: 0 } });
     let paid = 0;
     for (const slip of drafts) {
@@ -237,7 +302,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, paid, generated: generated.created, periodKey });
   }
 
-  const result = await generatePeriodSlips(periodKey, session.id, deductionPercent);
+  const result = await generatePeriodSlips(periodKey, session.id, deductionPercent, {
+    syncAttendance: body.syncAttendance !== false,
+  });
   return NextResponse.json({ ok: true, ...result });
 }
-
