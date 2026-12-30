@@ -466,7 +466,7 @@ export default function ExpensesPage() {
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
-                className="gp-input pl-8"
+                className="gp-input gp-input-icon-left"
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 placeholder="Search title, category, ref..."
