@@ -3,7 +3,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, CreditCard, Pencil, Printer } from "lucide-react";
+import { ArrowLeft, CreditCard, Pencil, Plus, Printer } from "lucide-react";
 import { AlertBanner, Field, Modal, PageHeader } from "@/components/ui";
 import { VendorCategoryBadge } from "@/components/travel/VendorCategoryBadge";
 import { vendorCategoryLabel } from "@/lib/travel/vendor-categories";
@@ -27,11 +27,15 @@ type VendorBillRow = {
 type VendorPaymentRow = {
   _id: string;
   paymentNo: string;
+  paymentType?: "bill_payment" | "advance_deposit" | "advance_apply";
   amount: number;
+  appliedBillAmount?: number;
+  advanceAmount?: number;
   method: string;
   bankName?: string;
   transactionRef?: string;
   paymentDate: string;
+  note?: string;
   vendorBillId?: { billNo: string };
   passengerId?: { fullName: string };
 };
@@ -44,6 +48,7 @@ type VendorLedgerData = {
     category: string;
     phone?: string;
     contactPerson?: string;
+    advanceBalance?: number;
     openingBalance?: number;
     openingBalanceType?: "vendor_payable" | "vendor_receivable" | null;
     openingBalanceDate?: string | null;
@@ -51,6 +56,7 @@ type VendorLedgerData = {
   };
   summary: {
     openingBalance?: number;
+    advanceBalance?: number;
     billBilled?: number;
     billOutstanding?: number;
     totalBilled: number;
@@ -72,9 +78,14 @@ export default function VendorLedgerPage() {
   const [banner, setBanner] = useState<{ tone: "success" | "error"; message: string } | null>(null);
 
   const [payBill, setPayBill] = useState<VendorBillRow | null>(null);
-  const [payForm, setPayForm] = useState({ amount: "", method: "cash" as "cash" | "bank" | "bkash" | "nagad" | "rocket", bankAccountId: "", transactionRef: "", note: "" });
+  const [payForm, setPayForm] = useState({ amount: "", method: "cash" as "cash" | "bank" | "bkash" | "nagad" | "rocket", bankAccountId: "", transactionRef: "", note: "", useAdvance: false });
   const [payKey, setPayKey] = useState("");
   const [paying, setPaying] = useState(false);
+
+  const [advOpen, setAdvOpen] = useState(false);
+  const [advForm, setAdvForm] = useState({ amount: "", method: "cash" as "cash" | "bank" | "bkash" | "nagad" | "rocket", bankAccountId: "", transactionRef: "", note: "" });
+  const [advKey, setAdvKey] = useState("");
+  const [advSaving, setAdvSaving] = useState(false);
 
   const [openingOpen, setOpeningOpen] = useState(false);
   const [openingForm, setOpeningForm] = useState({
@@ -161,8 +172,9 @@ export default function VendorLedgerPage() {
         body: JSON.stringify({
           vendorBillId: payBill._id,
           amount: Number(payForm.amount),
-          method: payForm.method,
-          bankAccountId: payForm.method !== "cash" ? payForm.bankAccountId : undefined,
+          useAdvance: payForm.useAdvance,
+          method: payForm.useAdvance ? "advance" : payForm.method,
+          bankAccountId: !payForm.useAdvance && payForm.method !== "cash" ? payForm.bankAccountId : undefined,
           transactionRef: payForm.transactionRef,
           note: payForm.note,
           idempotencyKey: payKey,
@@ -170,8 +182,16 @@ export default function VendorLedgerPage() {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.message || json.error || "Payment failed");
+      const excess = Number(json.data?.payment?.advanceAmount || 0);
       setPayBill(null);
-      setBanner({ tone: "success", message: "Vendor payment recorded cleanly." });
+      setBanner({
+        tone: "success",
+        message: payForm.useAdvance
+          ? "Bill settled using stored advance deposit balance."
+          : excess > 0
+            ? `Bill settled & ${moneyTk(excess)} saved to vendor advance deposit balance.`
+            : "Vendor payment recorded cleanly.",
+      });
       await load();
     } catch (err) {
       setBanner({ tone: "error", message: err instanceof Error ? err.message : "Payment error" });
@@ -180,10 +200,40 @@ export default function VendorLedgerPage() {
     }
   }
 
+  async function submitAdvanceDeposit(e: FormEvent) {
+    e.preventDefault();
+    setAdvSaving(true);
+    try {
+      const res = await fetch("/api/travel/vendor-payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          vendorId: params.id,
+          amount: Number(advForm.amount),
+          method: advForm.method,
+          bankAccountId: advForm.method !== "cash" ? advForm.bankAccountId : undefined,
+          transactionRef: advForm.transactionRef,
+          note: advForm.note,
+          idempotencyKey: advKey,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.message || json.error || "Advance deposit failed");
+      setAdvOpen(false);
+      setBanner({ tone: "success", message: `Advance deposit of ${moneyTk(Number(advForm.amount || 0))} recorded.` });
+      await load();
+    } catch (err) {
+      setBanner({ tone: "error", message: err instanceof Error ? err.message : "Advance deposit failed" });
+    } finally {
+      setAdvSaving(false);
+    }
+  }
+
   if (loading) return <div className="gp-desk p-6 text-sm text-[#64748B]">Loading vendor ledger...</div>;
   if (!data) return <AlertBanner tone="error" message="Vendor not found" />;
 
   const openingSigned = Number(data.summary.openingBalance ?? data.vendor.openingBalance ?? 0);
+  const advanceBalance = Number(data.summary.advanceBalance ?? data.vendor.advanceBalance ?? 0);
   const vendorPayable = Number(
     data.summary.vendorPayable ?? (data.summary.outstandingBalance > 0 ? data.summary.outstandingBalance : 0),
   );
@@ -204,6 +254,17 @@ export default function VendorLedgerPage() {
           actions={
             <>
               <Link href="/travel/vendors" className="gp-btn gp-btn-ghost"><ArrowLeft className="h-4 w-4" /> Back</Link>
+              <button
+                type="button"
+                className="gp-btn gp-btn-ghost"
+                onClick={() => {
+                  setAdvKey(newIdempotencyKey("vadv"));
+                  setAdvForm({ amount: "", method: "cash", bankAccountId: "", transactionRef: "", note: "" });
+                  setAdvOpen(true);
+                }}
+              >
+                <Plus className="h-4 w-4" /> Pay Advance
+              </button>
               <button type="button" className="gp-btn gp-btn-ghost" onClick={openOpeningModal}>
                 <Pencil className="h-4 w-4" /> Opening Balance
               </button>
@@ -254,10 +315,11 @@ export default function VendorLedgerPage() {
         </div>
 
         <div className="gp-card border-l-4 border-l-emerald-600 p-3.5">
-          <span className="text-xs font-bold uppercase text-emerald-700">Admin Pabe (From Vendor)</span>
+          <span className="text-xs font-bold uppercase text-emerald-700">Admin Pabe (Advance / Deposit)</span>
           <p className="gp-money mt-1 text-xl text-emerald-700">{moneyTk(adminReceivable)}</p>
           <p className="mt-1 text-[11px] text-[#64748B]">
-            Vendor owes / Advance held by vendor
+            Advance Deposit: <strong className="text-emerald-700">{moneyTk(advanceBalance)}</strong>
+            {openingSigned < 0 ? ` · Opening Adv: ${moneyTk(Math.abs(openingSigned))}` : ""}
           </p>
         </div>
 
@@ -305,7 +367,7 @@ export default function VendorLedgerPage() {
                         onClick={() => {
                           setPayBill(b);
                           setPayKey(newIdempotencyKey("vp"));
-                          setPayForm({ amount: String(b.outstandingAmount), method: "cash", bankAccountId: "", transactionRef: "", note: "" });
+                          setPayForm({ amount: String(b.outstandingAmount), method: "cash", bankAccountId: "", transactionRef: "", note: "", useAdvance: false });
                         }}
                       >
                         <CreditCard className="h-3.5 w-3.5" /> Pay
@@ -331,7 +393,14 @@ export default function VendorLedgerPage() {
                 <tr key={p._id}>
                   <td className="font-mono font-bold">{p.paymentNo}</td>
                   <td>{fmtDate(p.paymentDate)}</td>
-                  <td className="font-mono">{p.vendorBillId?.billNo || "—"}</td>
+                  <td className="font-mono text-xs">
+                    {p.vendorBillId?.billNo || (p.paymentType === "advance_deposit" ? "Advance Deposit" : "—")}
+                    {p.paymentType === "advance_apply" ? (
+                      <span className="ml-1.5 rounded bg-emerald-50 px-1.5 py-0.5 font-sans text-[10px] font-bold text-emerald-700">From Advance</span>
+                    ) : Number(p.advanceAmount || 0) > 0 ? (
+                      <span className="ml-1.5 rounded bg-sky-50 px-1.5 py-0.5 font-sans text-[10px] font-bold text-sky-700">+{moneyTk(Number(p.advanceAmount || 0))} Deposit</span>
+                    ) : null}
+                  </td>
                   <td className="uppercase">{p.method}</td>
                   <td>{[p.bankName, p.transactionRef].filter(Boolean).join(" · ") || "—"}</td>
                   <td className="gp-money text-emerald-700">{moneyTk(p.amount)}</td>
@@ -396,30 +465,101 @@ export default function VendorLedgerPage() {
       </Modal>
 
       <Modal open={Boolean(payBill)} title={payBill ? `Pay Vendor Bill ${payBill.billNo}` : ""} onClose={() => setPayBill(null)} compact>
-        {payBill ? (
+        {payBill ? (() => {
+          const enteredAmount = Number(payForm.amount) || 0;
+          const excessDeposit = !payForm.useAdvance && enteredAmount > payBill.outstandingAmount
+            ? Number((enteredAmount - payBill.outstandingAmount).toFixed(2))
+            : 0;
+          return (
           <form onSubmit={submitPayment} className="space-y-3">
-            <p className="text-xs text-[#64748B]">Outstanding: <b>{moneyTk(payBill.outstandingAmount)}</b></p>
-            <Field label="Amount (BDT) *">
-              <input type="number" step="0.01" max={payBill.outstandingAmount} min="0.01" required className="gp-input" value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} />
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#64748B]">
+              <span>Outstanding: <b>{moneyTk(payBill.outstandingAmount)}</b></span>
+              {advanceBalance > 0 ? <span className="font-semibold text-emerald-700">Advance Deposit: {moneyTk(advanceBalance)}</span> : null}
+            </div>
+            {advanceBalance > 0 ? (
+              <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
+                <input
+                  type="checkbox"
+                  checked={payForm.useAdvance}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setPayForm((prev) => ({
+                      ...prev,
+                      useAdvance: checked,
+                      amount: checked ? String(Math.min(payBill.outstandingAmount, advanceBalance)) : String(payBill.outstandingAmount),
+                    }));
+                  }}
+                />
+                <span>Use Advance Deposit Balance ({moneyTk(advanceBalance)} available)</span>
+              </label>
+            ) : null}
+            <Field label={payForm.useAdvance ? "Amount from Advance (BDT) *" : "Amount (BDT) *"}>
+              <input
+                type="number"
+                step="0.01"
+                min="0.01"
+                max={payForm.useAdvance ? Math.min(payBill.outstandingAmount, advanceBalance) : undefined}
+                required
+                className="gp-input"
+                value={payForm.amount}
+                onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })}
+              />
             </Field>
-            <PaymentAccountFields
-              enabled={Boolean(payBill)}
-              method={payForm.method}
-              onMethodChange={(method) => setPayForm((prev) => ({ ...prev, method, bankAccountId: "" }))}
-              bankAccountId={payForm.bankAccountId}
-              onBankAccountId={(bankAccountId) => setPayForm((prev) => ({ ...prev, bankAccountId }))}
-              transactionRef={payForm.transactionRef}
-              onTransactionRef={(transactionRef) => setPayForm((prev) => ({ ...prev, transactionRef }))}
-              amount={Number(payForm.amount) || 0}
-              direction="out"
-            />
+            {excessDeposit > 0 ? (
+              <div className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
+                <p>Bill Settlement: <b>{moneyTk(payBill.outstandingAmount)}</b></p>
+                <p className="mt-0.5 font-bold text-emerald-700">Extra Saved as Vendor Advance Deposit: {moneyTk(excessDeposit)}</p>
+              </div>
+            ) : null}
+            {!payForm.useAdvance ? (
+              <PaymentAccountFields
+                enabled={Boolean(payBill) && !payForm.useAdvance}
+                method={payForm.method}
+                onMethodChange={(method) => setPayForm((prev) => ({ ...prev, method, bankAccountId: "" }))}
+                bankAccountId={payForm.bankAccountId}
+                onBankAccountId={(bankAccountId) => setPayForm((prev) => ({ ...prev, bankAccountId }))}
+                transactionRef={payForm.transactionRef}
+                onTransactionRef={(transactionRef) => setPayForm((prev) => ({ ...prev, transactionRef }))}
+                amount={enteredAmount}
+                direction="out"
+              />
+            ) : null}
             <Field label="Note"><input className="gp-input" value={payForm.note} onChange={(e) => setPayForm({ ...payForm, note: e.target.value })} /></Field>
             <div className="flex justify-end gap-2">
               <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setPayBill(null)}>Cancel</button>
-              <button type="submit" disabled={paying} className="gp-btn gp-btn-primary">{paying ? "Processing..." : "Record Payment"}</button>
+              <button type="submit" disabled={paying} className="gp-btn gp-btn-primary">
+                {paying ? "Processing..." : payForm.useAdvance ? "Apply Advance" : "Record Payment"}
+              </button>
             </div>
           </form>
-        ) : null}
+          );
+        })() : null}
+      </Modal>
+
+      <Modal open={advOpen} title={`Pay Advance Deposit — ${data.vendor.name}`} onClose={() => !advSaving && setAdvOpen(false)} compact>
+        <form onSubmit={submitAdvanceDeposit} className="space-y-3">
+          <Field label="Advance Deposit Amount (BDT) *">
+            <input type="number" step="0.01" min="0.01" required className="gp-input" placeholder="e.g. 100000" value={advForm.amount} onChange={(e) => setAdvForm({ ...advForm, amount: e.target.value })} />
+          </Field>
+          <PaymentAccountFields
+            enabled={advOpen}
+            method={advForm.method}
+            onMethodChange={(method) => setAdvForm((prev) => ({ ...prev, method, bankAccountId: "" }))}
+            bankAccountId={advForm.bankAccountId}
+            onBankAccountId={(bankAccountId) => setAdvForm((prev) => ({ ...prev, bankAccountId }))}
+            transactionRef={advForm.transactionRef}
+            onTransactionRef={(transactionRef) => setAdvForm((prev) => ({ ...prev, transactionRef }))}
+            amount={Number(advForm.amount) || 0}
+            direction="out"
+          />
+          <Field label="Note"><input className="gp-input" placeholder="Advance deposit reference" value={advForm.note} onChange={(e) => setAdvForm({ ...advForm, note: e.target.value })} /></Field>
+          <div className="flex justify-end gap-2">
+            <button type="button" className="gp-btn gp-btn-ghost" disabled={advSaving} onClick={() => setAdvOpen(false)}>Cancel</button>
+            <button type="submit" disabled={advSaving || (advForm.method !== "cash" && !advForm.bankAccountId)} className="gp-btn gp-btn-primary">
+              {advSaving ? "Saving..." : "Deposit Advance"}
+            </button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

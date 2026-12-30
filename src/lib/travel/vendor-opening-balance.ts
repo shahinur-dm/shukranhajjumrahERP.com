@@ -6,24 +6,30 @@ export type VendorOpeningDirection = "vendor_payable" | "vendor_receivable";
 
 export function computeVendorBalances(params: {
   openingBalance?: number;
+  advanceBalance?: number;
   billBilled?: number;
   billPaid?: number;
   billOutstanding?: number;
+  totalCashPaid?: number;
 }) {
   const opening = roundMoney(params.openingBalance || 0);
+  const advanceBalance = roundMoney(Math.max(0, params.advanceBalance || 0));
   const billBilled = roundMoney(params.billBilled || 0);
   const billPaid = roundMoney(params.billPaid || 0);
   const billOutstanding = roundMoney(params.billOutstanding || 0);
+  const totalPaid = roundMoney(params.totalCashPaid !== undefined ? params.totalCashPaid : billPaid);
 
-  const netBalance = roundMoney(opening + billOutstanding);
+  const netBalance = roundMoney(opening + billOutstanding - advanceBalance);
   const vendorPayable = netBalance > 0 ? netBalance : 0;
   const adminReceivable = netBalance < 0 ? roundMoney(Math.abs(netBalance)) : 0;
 
   return {
     openingBalance: opening,
+    advanceBalance,
     billBilled,
     totalBilled: roundMoney((opening > 0 ? opening : 0) + billBilled),
-    totalPaid: billPaid,
+    totalPaid,
+    billPaid,
     billOutstanding,
     netBalance,
     outstandingBalance: netBalance,

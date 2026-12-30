@@ -48,6 +48,7 @@ type VendorRow = {
   outstandingBalance: number;
   vendorPayable?: number;
   adminReceivable?: number;
+  advanceBalance?: number;
   billCount: number;
 };
 
@@ -491,6 +492,11 @@ export default function TravelVendorsPage() {
                       )}
                     >
                       {moneyTk(aReceivable)}
+                      {Number(r.advanceBalance || 0) > 0 ? (
+                        <p className="font-sans text-[10px] font-semibold text-emerald-700">
+                          Adv: {moneyTk(Number(r.advanceBalance || 0))}
+                        </p>
+                      ) : null}
                     </td>
                     <td>
                       <TravelStatusBadge status={r.status} />

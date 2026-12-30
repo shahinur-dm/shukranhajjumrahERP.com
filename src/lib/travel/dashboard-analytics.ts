@@ -156,7 +156,7 @@ export async function buildTravelDashboardData(opts: {
       },
     ]),
     VendorPayment.aggregate([
-      { $match: { isReversed: false } },
+      { $match: { isReversed: false, paymentType: { $ne: "advance_apply" } } },
       { $group: { _id: null, total: { $sum: "$amount" } } },
     ]),
     TravelExpense.aggregate([

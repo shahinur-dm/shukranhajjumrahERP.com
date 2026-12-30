@@ -101,7 +101,7 @@ type LedgerEntryDoc = {
   sourceId: unknown;
   sourceNo?: string;
   transactionRef?: string;
-  referenceType: "opening" | "invoice" | "vendor_bill" | "receipt" | "payout" | "payroll" | "expense" | "refund" | "air_ticket";
+  referenceType: "opening" | "invoice" | "vendor_bill" | "vendor" | "receipt" | "payout" | "payroll" | "expense" | "refund" | "air_ticket";
   referenceId?: unknown;
   referenceNo?: string;
   note?: string;
@@ -167,6 +167,9 @@ const PAYMENT_ERROR_MESSAGES: Record<string, string> = {
   ticket_vendor_bill_invoice_mismatch: "The purchase bill must belong to the same invoice selected for the ticket.",
   invoice_payment_conflict: "This invoice has been paid further; reverse the later receipt first.",
   receipt_reversal_hajj_pending_policy: "Receipt reversal for a Hajj-linked invoice is pending the approved instalment reversal policy.",
+  insufficient_vendor_advance: "Vendor does not have enough deposited advance balance for this payment.",
+  advance_exceeds_outstanding: "Advance applied cannot exceed the bill's remaining outstanding balance.",
+  vendor_advance_requires_cash_or_bank: "Paying a vendor advance deposit requires Cash or a Bank/Mobile account.",
 };
 
 export function paymentErrorMessage(code: string) {
@@ -1064,7 +1067,7 @@ export async function postAccountMovement(input: {
     | "payment_reversal";
   sourceId: unknown;
   sourceNo: string;
-  referenceType: "invoice" | "vendor_bill" | "receipt" | "payout" | "payroll" | "expense" | "refund" | "transfer" | "air_ticket";
+  referenceType: "invoice" | "vendor_bill" | "vendor" | "receipt" | "payout" | "payroll" | "expense" | "refund" | "transfer" | "air_ticket";
   referenceId: unknown;
   referenceNo: string;
   transactionRef?: string;

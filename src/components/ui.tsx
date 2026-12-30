@@ -255,6 +255,7 @@ export function Modal({
 }) {
   const backdropRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const mouseDownOnBackdropRef = useRef(false);
   const onCloseRef = useRef(onClose);
   const visible = useRef(false);
   const [ready, setReady] = useState(false);
@@ -311,7 +312,14 @@ export function Modal({
     <div
       ref={backdropRef}
       className="fixed inset-0 z-[100] flex items-center justify-center bg-[rgba(48,37,27,0.48)] p-4 backdrop-blur-[2px]"
-      onClick={(e) => e.target === e.currentTarget && close()}
+      onMouseDown={(e) => {
+        mouseDownOnBackdropRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        const startedOnBackdrop = mouseDownOnBackdropRef.current;
+        mouseDownOnBackdropRef.current = false;
+        if (startedOnBackdrop && e.target === e.currentTarget) close();
+      }}
       role="dialog"
       aria-modal="true"
       aria-labelledby="gp-modal-title"

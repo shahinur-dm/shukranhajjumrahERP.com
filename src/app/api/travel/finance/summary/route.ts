@@ -14,6 +14,7 @@ import {
   TravelPayment,
   TravelReceipt,
   TravelRefund,
+  TravelVendor,
   VendorBill,
   VendorPayment,
 } from "@/models/travel";
@@ -86,6 +87,7 @@ export async function GET(req: NextRequest) {
     vendRefundAgg,
     liveReceivableAgg,
     livePayableAgg,
+    liveVendorAdvanceAgg,
     auditLogs,
   ] = await Promise.all([
     TravelInvoice.aggregate([
@@ -113,7 +115,7 @@ export async function GET(req: NextRequest) {
       { $group: { _id: null, vendorCostIncurred: { $sum: "$totalCost" }, count: { $sum: 1 } } },
     ]),
     VendorPayment.aggregate([
-      { $match: { isReversed: false, ...dateFilter("paymentDate") } },
+      { $match: { isReversed: false, paymentType: { $ne: "advance_apply" }, ...dateFilter("paymentDate") } },
       { $group: { _id: null, vendorPayments: { $sum: "$amount" }, count: { $sum: 1 } } },
     ]),
     TravelCommissionPayout.aggregate([
@@ -135,6 +137,10 @@ export async function GET(req: NextRequest) {
     VendorBill.aggregate([
       { $match: { isVoided: false, outstandingAmount: { $gt: 0 } } },
       { $group: { _id: null, accountsPayable: { $sum: "$outstandingAmount" } } },
+    ]),
+    TravelVendor.aggregate([
+      { $match: { isDeleted: false, advanceBalance: { $gt: 0 } } },
+      { $group: { _id: null, vendorAdvancesHeld: { $sum: "$advanceBalance" } } },
     ]),
     TravelAuditLog.find().sort({ createdAt: -1 }).limit(25).lean(),
   ]);
@@ -202,6 +208,7 @@ export async function GET(req: NextRequest) {
 
   const accountsReceivable = roundMoney(liveReceivableAgg[0]?.accountsReceivable || 0);
   const accountsPayable = roundMoney(livePayableAgg[0]?.accountsPayable || 0);
+  const vendorAdvancesHeld = roundMoney(liveVendorAdvanceAgg[0]?.vendorAdvancesHeld || 0);
 
   return NextResponse.json({
     data: {
@@ -236,6 +243,7 @@ export async function GET(req: NextRequest) {
       balances: {
         accountsReceivable,
         accountsPayable,
+        vendorAdvancesHeld,
         commissionPayable,
       },
       auditLogs,

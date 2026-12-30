@@ -6,7 +6,7 @@ import { roundMoney } from "@/lib/travel/money";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { cleanupUnusedVendorCategory, resolveVendorCategory } from "@/lib/travel/vendor-category-store";
 import { computeVendorBalances, type VendorOpeningDirection } from "@/lib/travel/vendor-opening-balance";
-import { TravelVendor, VendorBill } from "@/models/travel";
+import { TravelVendor, VendorBill, VendorPayment } from "@/models/travel";
 
 export async function GET(req: NextRequest) {
   const { error } = await requireTravelPermission("travel:vendors.view");
@@ -35,20 +35,26 @@ export async function GET(req: NextRequest) {
     .lean();
 
   const vendorIds = vendors.map((v) => v._id);
-  const billAgg = vendorIds.length
-    ? await VendorBill.aggregate([
-        { $match: { isVoided: false, vendorId: { $in: vendorIds } } },
-        {
-          $group: {
-            _id: "$vendorId",
-            totalBilled: { $sum: "$totalCost" },
-            totalPaid: { $sum: "$paidAmount" },
-            outstandingBalance: { $sum: "$outstandingAmount" },
-            billCount: { $sum: 1 },
+  const [billAgg, payAgg] = vendorIds.length
+    ? await Promise.all([
+        VendorBill.aggregate([
+          { $match: { isVoided: false, vendorId: { $in: vendorIds } } },
+          {
+            $group: {
+              _id: "$vendorId",
+              totalBilled: { $sum: "$totalCost" },
+              totalPaid: { $sum: "$paidAmount" },
+              outstandingBalance: { $sum: "$outstandingAmount" },
+              billCount: { $sum: 1 },
+            },
           },
-        },
+        ]),
+        VendorPayment.aggregate([
+          { $match: { isReversed: false, paymentType: { $ne: "advance_apply" }, vendorId: { $in: vendorIds } } },
+          { $group: { _id: "$vendorId", cashPaid: { $sum: "$amount" } } },
+        ]),
       ])
-    : [];
+    : [[], []];
 
   const billMap = new Map<
     string,
@@ -62,6 +68,10 @@ export async function GET(req: NextRequest) {
       billCount: Number(b.billCount || 0),
     });
   }
+  const payMap = new Map<string, number>();
+  for (const p of payAgg) {
+    payMap.set(String(p._id), roundMoney(p.cashPaid));
+  }
 
   const data = vendors.map((v) => {
     const agg = billMap.get(String(v._id)) || {
@@ -70,11 +80,14 @@ export async function GET(req: NextRequest) {
       outstandingBalance: 0,
       billCount: 0,
     };
+    const cashPaid = payMap.get(String(v._id));
     const balances = computeVendorBalances({
       openingBalance: Number((v as { openingBalance?: number }).openingBalance || 0),
+      advanceBalance: Number((v as { advanceBalance?: number }).advanceBalance || 0),
       billBilled: agg.totalBilled,
       billPaid: agg.totalPaid,
       billOutstanding: agg.outstandingBalance,
+      totalCashPaid: cashPaid !== undefined ? cashPaid : agg.totalPaid,
     });
     return {
       ...v,

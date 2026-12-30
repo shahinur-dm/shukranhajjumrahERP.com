@@ -37,7 +37,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     payFilter.paymentDate = range;
   }
 
-  const [bills, payments, allTimeAgg] = await Promise.all([
+  const [bills, payments, allTimeAgg, cashPaidAgg] = await Promise.all([
     VendorBill.find(billFilter)
       .populate("passengerId", "fullName passportNumber paxCode")
       .populate("invoiceId", "invoiceNo purposeName")
@@ -59,14 +59,20 @@ export async function GET(req: NextRequest, ctx: Ctx) {
         },
       },
     ]),
+    VendorPayment.aggregate([
+      { $match: { vendorId: new mongoose.Types.ObjectId(id), isReversed: false, paymentType: { $ne: "advance_apply" } } },
+      { $group: { _id: null, cashPaid: { $sum: "$amount" } } },
+    ]),
   ]);
 
   const liveBill = allTimeAgg[0] || { totalBilled: 0, totalPaid: 0, outstandingBalance: 0 };
   const balances = computeVendorBalances({
     openingBalance: Number((vendor as { openingBalance?: number }).openingBalance || 0),
+    advanceBalance: Number((vendor as { advanceBalance?: number }).advanceBalance || 0),
     billBilled: Number(liveBill.totalBilled || 0),
     billPaid: Number(liveBill.totalPaid || 0),
     billOutstanding: Number(liveBill.outstandingBalance || 0),
+    totalCashPaid: cashPaidAgg[0] ? Number(cashPaidAgg[0].cashPaid || 0) : Number(liveBill.totalPaid || 0),
   });
 
   return NextResponse.json({

@@ -96,6 +96,7 @@ function TicketProcessingModalInner({
 
   const persistedDocId = initial.ticketDocumentId || null;
   const persistedMeta = initial.ticketDocumentMeta || null;
+  const mouseDownOnBackdropRef = useRef(false);
   const [stagedDoc, setStagedDoc] = useState<StagedTicketDoc | null>(null);
   const [markedRemoved, setMarkedRemoved] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -496,8 +497,13 @@ function TicketProcessingModalInner({
   return createPortal(
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center bg-[rgba(11,15,25,0.62)] p-3 sm:p-5 backdrop-blur-[2px]"
+      onMouseDown={(e) => {
+        mouseDownOnBackdropRef.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget && !saving) onClose();
+        const startedOnBackdrop = mouseDownOnBackdropRef.current;
+        mouseDownOnBackdropRef.current = false;
+        if (startedOnBackdrop && e.target === e.currentTarget && !saving) onClose();
       }}
       role="dialog"
       aria-modal="true"

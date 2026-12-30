@@ -35,6 +35,7 @@ export default function VendorModal({
 }) {
   const backdropRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const mouseDownOnBackdropRef = useRef(false);
   const onCloseRef = useRef(onClose);
 
   useEffect(() => {
@@ -75,7 +76,12 @@ export default function VendorModal({
       style={{ background: "rgba(11, 17, 32, 0.62)", backdropFilter: "blur(4px)" }}
       role="presentation"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        mouseDownOnBackdropRef.current = event.target === event.currentTarget;
+      }}
+      onClick={(event) => {
+        const startedOnBackdrop = mouseDownOnBackdropRef.current;
+        mouseDownOnBackdropRef.current = false;
+        if (startedOnBackdrop && event.target === event.currentTarget) onClose();
       }}
     >
       <div

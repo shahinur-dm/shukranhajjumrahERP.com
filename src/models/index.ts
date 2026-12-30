@@ -547,7 +547,7 @@ const AccountLedgerEntrySchema = new Schema(
     sourceId: { type: Schema.Types.ObjectId, required: true, index: true },
     sourceNo: { type: String, default: "" },
     transactionRef: { type: String, default: "" },
-    referenceType: { type: String, enum: ["opening", "invoice", "vendor_bill", "receipt", "payout", "payroll", "expense", "refund", "transfer", "air_ticket"], required: true },
+    referenceType: { type: String, enum: ["opening", "invoice", "vendor_bill", "vendor", "receipt", "payout", "payroll", "expense", "refund", "transfer", "air_ticket"], required: true },
     referenceId: { type: Schema.Types.ObjectId },
     referenceNo: { type: String, default: "" },
     note: { type: String, default: "" },

@@ -4,7 +4,7 @@ import { ensureTravelDefaults, nextTravelCode, recordTravelAudit } from "@/lib/t
 import { postTravelJournal } from "@/lib/travel/accounting";
 import { calcBillStatus } from "@/lib/travel/money";
 import { requireTravelPermission } from "@/lib/travel/rbac";
-import { Passenger, TravelGroupCost, TravelVendor, VendorBill } from "@/models/travel";
+import { Passenger, TravelGroupCost, TravelInvoice, TravelVendor, VendorBill } from "@/models/travel";
 
 export async function GET(req: NextRequest) {
   const { error } = await requireTravelPermission("travel:finance.view");
@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
   if (status) filter.status = status;
 
   const rows = await VendorBill.find(filter)
-    .populate("vendorId", "name vendorCode category")
+    .populate("vendorId", "name vendorCode category advanceBalance")
     .populate("passengerId", "fullName passportNumber paxCode")
     .populate("invoiceId", "invoiceNo purposeName")
     .sort({ billDate: -1, createdAt: -1 })
@@ -60,6 +60,9 @@ export async function POST(req: NextRequest) {
     const pax = await Passenger.findOne({ _id: body.passengerId, isDeleted: false }).lean();
     if (!pax) return NextResponse.json({ error: "passenger_not_found" }, { status: 404 });
   }
+  const linkedInvoice = body.invoiceId
+    ? await TravelInvoice.findById(String(body.invoiceId)).select("purposeCode").lean() as { purposeCode?: string } | null
+    : null;
 
   const created = await runInTransaction(async (txSession) => {
     const billNo = await nextTravelCode("travel_vendor_bill_no", "SHU-VB", txSession);
@@ -104,6 +107,7 @@ export async function POST(req: NextRequest) {
         passengerId: body.passengerId || null,
         invoiceId: body.invoiceId || null,
         serviceType: String(body.serviceType || "other"),
+        purposeCode: linkedInvoice?.purposeCode || "",
       },
       actorId: session.id,
       actorName: session.name,

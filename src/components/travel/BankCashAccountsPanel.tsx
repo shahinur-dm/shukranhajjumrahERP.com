@@ -539,6 +539,12 @@ export function BankCashAccountsPanel({ refreshKey = 0 }: { refreshKey?: number 
                         ) : (
                           <span>{line.referenceNo}</span>
                         )
+                      ) : line.referenceType === "vendor" && line.referenceId ? (
+                        canOpenSource ? (
+                          <Link className="font-bold text-[#0369A1]" href={`/travel/vendors/${line.referenceId}`} onClick={() => setLedgerAccount(null)}>{line.referenceNo || "Vendor Advance"}</Link>
+                        ) : (
+                          <span>{line.referenceNo || "Vendor Advance"}</span>
+                        )
                       ) : "Opening"}
                     </td>
                   </tr>
