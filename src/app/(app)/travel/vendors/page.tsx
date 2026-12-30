@@ -203,18 +203,18 @@ export default function TravelVendorsPage() {
       border: "#DDD6FE",
     },
     {
-      label: "Vendor Pabe (Payable)",
+      label: "Payable (To Vendor)",
       value: moneyTk(totalVendorPayable),
-      hint: "Admin owes to vendors",
+      hint: "Accounts payable to vendors",
       icon: Banknote,
       accent: "#DC2626",
       soft: "#FEF2F2",
       border: "#FECACA",
     },
     {
-      label: "Admin Pabe (From Vendor)",
+      label: "Receivable (From Vendor)",
       value: moneyTk(totalAdminReceivable),
-      hint: "Vendors owe / Advance with vendors",
+      hint: "Advance / receivable from vendors",
       icon: Wallet,
       accent: "#059669",
       soft: "#ECFDF5",
@@ -257,11 +257,11 @@ export default function TravelVendorsPage() {
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs font-bold text-[#E2E8F0]">
                 <Wallet className="h-3.5 w-3.5 text-rose-400" />
-                Vendor Pabe {moneyTk(totalVendorPayable)}
+                Payable {moneyTk(totalVendorPayable)}
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs font-bold text-[#E2E8F0]">
                 <Banknote className="h-3.5 w-3.5 text-[#34D399]" />
-                Admin Pabe {moneyTk(totalAdminReceivable)}
+                Receivable {moneyTk(totalAdminReceivable)}
               </span>
               <button type="button" className="gp-btn gp-btn-ghost" onClick={() => window.print()}>
                 <Printer className="h-4 w-4" /> Print
@@ -433,8 +433,8 @@ export default function TravelVendorsPage() {
                   <th className="text-right">Bills</th>
                   <th className="text-right">Total Cost</th>
                   <th className="text-right">Paid</th>
-                  <th className="text-right">Vendor Pabe</th>
-                  <th className="text-right">Admin Pabe</th>
+                  <th className="text-right">Payable</th>
+                  <th className="text-right">Receivable</th>
                   <th>Status</th>
                   <th className="no-print">Actions</th>
                 </tr>
@@ -463,7 +463,7 @@ export default function TravelVendorsPage() {
                       <p className="font-mono text-xs text-[#64748B]">
                         {r.vendorCode}
                         {opening !== 0
-                          ? ` · Opening ${moneyTk(Math.abs(opening))} (${opening > 0 ? "Vendor Pabe" : "Admin Pabe"})`
+                          ? ` · Opening ${moneyTk(Math.abs(opening))} (${opening > 0 ? "Payable" : "Receivable"})`
                           : ""}
                       </p>
                     </td>
@@ -672,7 +672,7 @@ export default function TravelVendorsPage() {
                 Opening Balance (Optional)
               </p>
               <p className="text-[11px] text-[#64748B]">
-                Record any previous balance — either how much the Vendor will get from Admin (Payable) or how much Admin will get from Vendor (Receivable).
+                Record any previous balance — either Payable to Vendor or Receivable from Vendor.
               </p>
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
@@ -687,8 +687,8 @@ export default function TravelVendorsPage() {
                     })
                   }
                 >
-                  <option value="vendor_payable">Vendor Pabe (Admin Owes Vendor)</option>
-                  <option value="vendor_receivable">Admin Pabe (Vendor Owes Admin)</option>
+                  <option value="vendor_payable">Payable (To Vendor)</option>
+                  <option value="vendor_receivable">Receivable (From Vendor / Advance)</option>
                 </select>
               </Field>
               <Field label="Opening Amount (BDT)">

@@ -889,7 +889,7 @@ export default function AgentStatementPage() {
                       : "border border-slate-200 bg-slate-100 text-slate-600"
                 }`}
               >
-                {openingSigned > 0 ? "Client Due" : openingSigned < 0 ? "Agent Pabe" : "None"}
+                {openingSigned > 0 ? "Receivable" : openingSigned < 0 ? "Payable" : "None"}
               </span>
               {canManageDocs ? (
                 <button
@@ -949,7 +949,7 @@ export default function AgentStatementPage() {
           <div className="flex items-start justify-between gap-2">
             <div>
               <span className="text-[11px] font-extrabold uppercase tracking-wider text-violet-700">
-                Agent Pabe (Admin Payable)
+                Agent Payable
               </span>
               <p className="gp-money mt-1 text-2xl font-extrabold text-violet-700">
                 {moneyTk(agentPayable)}
@@ -1158,7 +1158,7 @@ export default function AgentStatementPage() {
                     </div>
                     <div className="flex items-center justify-between py-2">
                       <span className="font-semibold text-violet-700">
-                        Less: Approved Commission Payable (Agent Pabe)
+                        Less: Approved Commission Payable
                       </span>
                       <span className="gp-money font-bold text-violet-700">{moneyTk(commissionPayable)}</span>
                     </div>
@@ -1248,7 +1248,7 @@ export default function AgentStatementPage() {
                                     : "border border-rose-200 bg-rose-50 text-rose-700"
                                 }`}
                               >
-                                {doc.balanceDirection === "advance_held" ? "Pabe: " : "Due: "}
+                                {doc.balanceDirection === "advance_held" ? "Payable: " : "Receivable: "}
                                 {moneyTk(Number(doc.amount))}
                               </span>
                             ) : null}
@@ -1872,8 +1872,8 @@ export default function AgentStatementPage() {
                 value={openingDirection}
                 onChange={(e) => setOpeningDirection(e.target.value as "agent_owes" | "advance_held")}
               >
-                <option value="agent_owes">Client Due (Agent Owes Admin)</option>
-                <option value="advance_held">Agent Pabe (Admin Owes Agent)</option>
+                <option value="agent_owes">Receivable (Agent Owes Admin)</option>
+                <option value="advance_held">Payable (Admin Owes Agent)</option>
               </select>
             </Field>
             <Field label={openingMode === "add" ? "Amount to Add (BDT)" : "Opening Balance Amount (BDT)"}>
@@ -1930,7 +1930,7 @@ export default function AgentStatementPage() {
               <span className="gp-money font-bold">{moneyTk(previewNextClientDue)}</span>
             </div>
             <div className="flex justify-between text-violet-700">
-              <span>Updated Agent Pabe (Admin Payable):</span>
+              <span>Updated Agent Payable:</span>
               <span className="gp-money font-bold">{moneyTk(previewNextAgentPayable)}</span>
             </div>
             <div className="flex justify-between border-t border-sky-200 pt-1 font-extrabold text-[#0F172A]">

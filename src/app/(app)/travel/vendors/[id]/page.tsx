@@ -296,7 +296,7 @@ export default function VendorLedgerPage() {
                     : "border border-slate-200 bg-slate-100 text-slate-600"
               }`}
             >
-              {openingSigned > 0 ? "Vendor Pabe" : openingSigned < 0 ? "Admin Pabe" : "None"}
+              {openingSigned > 0 ? "Payable" : openingSigned < 0 ? "Receivable" : "None"}
             </span>
           </div>
           <p className="gp-money mt-1 text-xl">{moneyTk(Math.abs(openingSigned))}</p>
@@ -307,7 +307,7 @@ export default function VendorLedgerPage() {
         </button>
 
         <div className="gp-card border-l-4 border-l-rose-600 p-3.5">
-          <span className="text-xs font-bold uppercase text-rose-700">Vendor Pabe (Payable)</span>
+          <span className="text-xs font-bold uppercase text-rose-700">Payable (To Vendor)</span>
           <p className="gp-money mt-1 text-xl text-rose-700">{moneyTk(vendorPayable)}</p>
           <p className="mt-1 text-[11px] text-[#64748B]">
             Opening {moneyTk(openingSigned > 0 ? openingSigned : 0)} · Bills Due {moneyTk(billOutstanding)}
@@ -315,7 +315,7 @@ export default function VendorLedgerPage() {
         </div>
 
         <div className="gp-card border-l-4 border-l-emerald-600 p-3.5">
-          <span className="text-xs font-bold uppercase text-emerald-700">Admin Pabe (Advance / Deposit)</span>
+          <span className="text-xs font-bold uppercase text-emerald-700">Receivable (Advance / Deposit)</span>
           <p className="gp-money mt-1 text-xl text-emerald-700">{moneyTk(adminReceivable)}</p>
           <p className="mt-1 text-[11px] text-[#64748B]">
             Advance Deposit: <strong className="text-emerald-700">{moneyTk(advanceBalance)}</strong>
@@ -424,8 +424,8 @@ export default function VendorLedgerPage() {
                 })
               }
             >
-              <option value="vendor_payable">Vendor Pabe (Admin Owes Vendor)</option>
-              <option value="vendor_receivable">Admin Pabe (Vendor Owes Admin)</option>
+              <option value="vendor_payable">Payable (To Vendor)</option>
+              <option value="vendor_receivable">Receivable (From Vendor / Advance)</option>
             </select>
           </Field>
           <Field label="Opening Amount (BDT)">
