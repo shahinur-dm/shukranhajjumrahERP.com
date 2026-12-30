@@ -30,6 +30,7 @@ type ExpenseRow = {
   _id: string;
   category: string;
   title: string;
+  description?: string;
   amount: number;
   paidAmount?: number;
   outstandingAmount?: number;
@@ -76,6 +77,7 @@ const PAYMENT_METHODS = ["cash", "bank", "bkash", "nagad", "rocket", "card", "ch
 const emptyForm = {
   category: "Office Rent",
   title: "",
+  description: "",
   amount: "",
   paidAmount: "",
   paymentMethod: "cash",
@@ -158,6 +160,7 @@ export default function ExpensesPage() {
     setForm({
       category: row.category || "Office Rent",
       title: row.title || "",
+      description: row.description || "",
       amount: String(row.amount || ""),
       paidAmount: String(row.paidAmount ?? row.amount ?? ""),
       paymentMethod: row.paymentMethod || "cash",
@@ -597,6 +600,7 @@ export default function ExpensesPage() {
                           ) : null}
                         </div>
                         <p className="text-[11px] text-slate-500">
+                          {r.description ? `${r.description} · ` : ""}
                           {r.referenceNo ? `Ref: ${r.referenceNo} · ` : ""}
                           {r.packageRef ? `Pkg: ${r.packageRef} · ` : ""}
                           {r.note || ""}
@@ -709,6 +713,14 @@ export default function ExpensesPage() {
           </Field>
           <Field label="Expense Title *" className="sm:col-span-2">
             <input required className="gp-input" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="e.g. Purana Paltan Office Rent" />
+          </Field>
+          <Field label="Description" className="sm:col-span-2">
+            <textarea
+              className="gp-input min-h-14"
+              value={form.description}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
+              placeholder="Expense details or breakdown (optional)"
+            />
           </Field>
           <Field label="Total Amount (BDT) *">
             <input

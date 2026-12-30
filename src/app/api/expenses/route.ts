@@ -36,6 +36,7 @@ export async function GET(req: NextRequest) {
     filter.$or = [
       { category: new RegExp(q, "i") },
       { title: new RegExp(q, "i") },
+      { description: new RegExp(q, "i") },
       { note: new RegExp(q, "i") },
       { referenceNo: new RegExp(q, "i") },
       { packageRef: new RegExp(q, "i") },
@@ -112,6 +113,7 @@ export async function POST(req: NextRequest) {
   const expense = await Expense.create({
     category: body.category,
     title: body.title,
+    description: String(body.description || "").trim(),
     amount: amt,
     locationId: body.locationId || undefined,
     paymentMethod: body.paymentMethod || "cash",

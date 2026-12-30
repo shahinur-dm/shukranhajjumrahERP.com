@@ -423,6 +423,7 @@ const ExpenseSchema = new Schema(
   {
     category: { type: String, required: true },
     title: { type: String, required: true },
+    description: { type: String, default: "" },
     amount: { type: Number, required: true },
     locationId: { type: Schema.Types.ObjectId, ref: "Location" },
     paymentMethod: {

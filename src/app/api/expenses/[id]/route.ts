@@ -21,6 +21,7 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
     {
       category: body.category,
       title: body.title,
+      ...(body.description !== undefined ? { description: String(body.description || "").trim() } : {}),
       amount: amt,
       paymentMethod: body.paymentMethod,
       note: body.note,
