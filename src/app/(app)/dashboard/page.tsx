@@ -375,10 +375,6 @@ export default function DashboardPage() {
             <Truck className="h-4 w-4" />
             {t("dashboard.purchasePaymentDue")}
           </button>
-          <Link href="/purchases" className="dash-qa dash-qa-blue">
-            <Truck className="h-4 w-4" />
-            {t("nav.purchases")}
-          </Link>
           <Link href="/reports/profit-loss" className="dash-qa dash-qa-amber">
             <BarChart3 className="h-4 w-4" />
             {t("nav.reports")}

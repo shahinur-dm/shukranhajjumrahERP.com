@@ -3,7 +3,6 @@ import { pageRequirement } from "@/lib/access/registry";
 import {
   LayoutDashboard,
   Users,
-  Truck,
   ShoppingCart,
   Wallet,
   BarChart3,
@@ -88,13 +87,6 @@ export const NAV_TREE: NavItem[] = [
       { href: "/contacts/payslips", labelKey: "nav.payslips", icon: Receipt, moduleId: "payroll" },
       { href: "/hr/tasks", labelKey: "nav.hrTasks", icon: ListChecks, moduleId: "hr-tasks" },
       { href: "/hr/reports", labelKey: "nav.hrReports", icon: BarChart3, moduleId: "hr-reports" },
-    ],
-  },
-  {
-    labelKey: "nav.purchases",
-    icon: Truck,
-    children: [
-      { href: "/purchases", labelKey: "nav.listPurchases", moduleId: "purchases" },
     ],
   },
   {
@@ -190,7 +182,6 @@ const ACCOUNTANT_HREFS = new Set([
   "/hr/attendance",
   "/hr/tasks",
   "/hr/reports",
-  "/purchases",
   "/expenses",
   "/reports/profit-loss",
   "/settings",
