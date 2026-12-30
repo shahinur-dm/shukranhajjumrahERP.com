@@ -68,6 +68,7 @@ const QUICK_CATEGORIES = [
   "Daily Expense",
   "IT & Software",
   "Office Supplies",
+  "Food",
 ];
 
 const PAYMENT_METHODS = ["cash", "bank", "bkash", "nagad", "rocket", "card", "cheque"] as const;
