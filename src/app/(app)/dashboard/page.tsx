@@ -22,6 +22,7 @@ import {
   BarChart3,
   List,
   Package,
+  RefreshCw,
   ShoppingCart,
   Truck,
   Users,
@@ -95,19 +96,52 @@ export default function DashboardPage() {
   const [to, setTo] = useState("");
   const [locationId, setLocationId] = useState("");
   const [showFilters, setShowFilters] = useState(false);
+  const [rangePreset, setRangePreset] = useState<"all" | "today" | "week" | "month">("all");
+  const [refreshing, setRefreshing] = useState(false);
   const [modal, setModal] = useState<{ title: string; rows: Record<string, unknown>[] } | null>(null);
   const [loadError, setLoadError] = useState("");
   const [todayLabel, setTodayLabel] = useState("");
 
-  async function load() {
+  async function load(overrideFrom?: string, overrideTo?: string) {
+    const f = overrideFrom !== undefined ? overrideFrom : from;
+    const tVal = overrideTo !== undefined ? overrideTo : to;
     const qs = new URLSearchParams();
-    if (from) qs.set("from", from);
-    if (to) qs.set("to", to);
+    if (f) qs.set("from", f);
+    if (tVal) qs.set("to", tVal);
     if (locationId) qs.set("locationId", locationId);
+    setRefreshing(true);
     setLoadError("");
     const dash = await fetchJson<Dash>(`/api/dashboard?${qs}`);
+    setRefreshing(false);
     if (dash.ok && dash.data) setData(dash.data);
     else setLoadError(t("common.error"));
+  }
+
+  function applyQuickRange(preset: "all" | "today" | "week" | "month") {
+    setRangePreset(preset);
+    if (preset === "all") {
+      setFrom("");
+      setTo("");
+      void load("", "");
+      return;
+    }
+    const now = new Date();
+    const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dhaka", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now);
+    const y = parts.find((p) => p.type === "year")?.value || "2026";
+    const m = parts.find((p) => p.type === "month")?.value || "01";
+    const d = parts.find((p) => p.type === "day")?.value || "01";
+    const today = `${y}-${m}-${d}`;
+    let nextFrom = today;
+    if (preset === "week") {
+      const dt = new Date(`${today}T00:00:00Z`);
+      dt.setUTCDate(dt.getUTCDate() - 6);
+      nextFrom = dt.toISOString().slice(0, 10);
+    } else if (preset === "month") {
+      nextFrom = `${y}-${m}-01`;
+    }
+    setFrom(nextFrom);
+    setTo(today);
+    void load(nextFrom, today);
   }
 
   useEffect(() => {
@@ -172,9 +206,39 @@ export default function DashboardPage() {
           <h1 className="gp-display">{t("dashboard.companyToday")}</h1>
           <p>{todayLabel || t("dashboard.clickBreakdown")}</p>
         </div>
-        <button type="button" className="gp-btn gp-btn-ghost min-h-8 px-3 text-sm" onClick={() => setShowFilters((v) => !v)}>
-          {t("dashboard.filters")}
-        </button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {([
+            ["all", "All Time"],
+            ["today", "Today"],
+            ["week", "7 Days"],
+            ["month", "This Month"],
+          ] as const).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => applyQuickRange(key)}
+              className={`rounded-lg px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                rangePreset === key
+                  ? "bg-[#0F172A] text-white shadow-sm"
+                  : "border border-[#E2E8F0] bg-white text-[#475569] hover:bg-[#F8FAFC]"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+          <button
+            type="button"
+            disabled={refreshing}
+            className="gp-btn gp-btn-ghost min-h-8 px-2.5 text-xs"
+            onClick={() => void load()}
+            title="Refresh live dashboard"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+          </button>
+          <button type="button" className="gp-btn gp-btn-ghost min-h-8 px-3 text-sm" onClick={() => setShowFilters((v) => !v)}>
+            {t("dashboard.filters")}
+          </button>
+        </div>
       </div>
 
       {loadError ? <AlertBanner tone="error" message={loadError} /> : null}
@@ -201,7 +265,7 @@ export default function DashboardPage() {
             </select>
           </Field>
           <div className="flex gap-2">
-            <button type="button" className="gp-btn gp-btn-primary flex-1" onClick={load}>
+            <button type="button" className="gp-btn gp-btn-primary flex-1" onClick={() => void load()}>
               {t("dashboard.apply")}
             </button>
             <button

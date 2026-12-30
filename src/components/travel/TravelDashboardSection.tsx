@@ -60,6 +60,15 @@ export type TravelDashboardPayload = {
     vendorTotalCost: number | null;
     vendorPaid: number | null;
     operatingExpenses: number | null;
+    totalExpenses?: number | null;
+    expenseEntryCount?: number;
+    agentDue?: number | null;
+    agentsWithDueCount?: number;
+    cashBalance?: number | null;
+    bankBalance?: number | null;
+    mobileBalance?: number | null;
+    activeBankCount?: number;
+    totalCashAndBankBalance?: number | null;
     grossProfit: number | null;
     netProfit: number | null;
     dailyRevenue: number;
@@ -357,6 +366,49 @@ export function TravelDashboardSection({
       border: "#BAE6FD",
       icon: Globe,
     },
+    ...(data.canViewFinance
+      ? [
+          {
+            id: "agentDue",
+            title: bn ? "এজেন্ট বকেয়া" : "Agent Due",
+            value: fmtMoney(k.agentDue ?? 0, locale),
+            sub: bn
+              ? `${k.agentsWithDueCount ?? 0} জন এজেন্ট · ওপেনিং ও বিল বকেয়া`
+              : `${k.agentsWithDueCount ?? 0} agent(s) with due · Opening + Bills`,
+            href: "/travel/agents",
+            accent: "#E11D48",
+            pastel: "#FFF1F2",
+            border: "#FECDD3",
+            icon: UserCheck,
+          } satisfies KpiCardDef,
+          {
+            id: "totalExpenses",
+            title: bn ? "মোট খরচ" : "Total Expenses",
+            value: fmtMoney(k.totalExpenses ?? k.operatingExpenses ?? 0, locale),
+            sub: bn
+              ? `${k.expenseEntryCount ?? 0}টি এন্ট্রি · বেতন ও অফিস খরচ`
+              : `${k.expenseEntryCount ?? 0} entries · Payroll & Office`,
+            href: "/expenses",
+            accent: "#B45309",
+            pastel: "#FFFBEB",
+            border: "#FDE68A",
+            icon: TrendingDown,
+          } satisfies KpiCardDef,
+          {
+            id: "cashBankBalance",
+            title: bn ? "মোট নগদ ও ব্যাংক ব্যালেন্স" : "Total Cash & Bank Balance",
+            value: fmtMoney(k.totalCashAndBankBalance ?? 0, locale),
+            sub: bn
+              ? `নগদ ${fmtMoney(k.cashBalance ?? 0, locale)} · ব্যাংক ${fmtMoney(k.bankBalance ?? 0, locale)}`
+              : `Cash ${fmtMoney(k.cashBalance ?? 0, locale)} · Bank ${fmtMoney(k.bankBalance ?? 0, locale)}${(k.mobileBalance ?? 0) !== 0 ? ` · Mobile ${fmtMoney(k.mobileBalance ?? 0, locale)}` : ""}`,
+            href: "/travel/finance#bank-accounts",
+            accent: "#0284C7",
+            pastel: "#F0F9FF",
+            border: "#BAE6FD",
+            icon: Landmark,
+          } satisfies KpiCardDef,
+        ]
+      : []),
   ];
 
   const tooltipStyle = {
@@ -496,6 +548,9 @@ export function TravelDashboardSection({
                 {data.canViewFinance ? (
                   <Area type="monotone" dataKey="vendorCost" name={bn ? "ভেন্ডর খরচ" : "Vendor Cost"} stroke="#EA580C" strokeWidth={1.8} fill="none" dot={false} />
                 ) : null}
+                {data.canViewFinance ? (
+                  <Area type="monotone" dataKey="expenses" name={bn ? "অফিস খরচ" : "Expenses"} stroke="#7C3AED" strokeWidth={1.6} fill="none" dot={false} />
+                ) : null}
               </AreaChart>
             </ResponsiveContainer>
           </div>
@@ -503,7 +558,10 @@ export function TravelDashboardSection({
             <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-full bg-[#0891B2]" /> {bn ? "ইনভয়েস বিক্রয়" : "Invoiced Revenue"}</span>
             <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-full bg-[#15803D]" /> {bn ? "নগদ/ব্যাংক আদায়" : "Collections"}</span>
             {data.canViewFinance ? (
-              <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-full bg-[#EA580C]" /> {bn ? "ভেন্ডর বিল" : "Vendor Cost"}</span>
+              <>
+                <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-full bg-[#EA580C]" /> {bn ? "ভেন্ডর বিল" : "Vendor Cost"}</span>
+                <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-full bg-[#7C3AED]" /> {bn ? "খরচ ও বেতন" : "Expenses"}</span>
+              </>
             ) : null}
           </div>
         </div>

@@ -1,12 +1,14 @@
+import { computeAgentReceivablesMap } from "@/lib/travel/agent-balance";
+import { getManagementExpenseSummary } from "@/lib/travel/management-expenses";
 import { roundMoney } from "@/lib/travel/money";
 import { getOperationsKpiOverview } from "@/lib/travel/operations-queries";
+import { listPaymentAccounts } from "@/lib/travel/payment-accounts";
 import { hasTravelPermission } from "@/lib/travel/rbac";
 import {
   HajjRegistration,
   Passenger,
   PassengerTask,
   TravelAgent,
-  TravelExpense,
   TravelInvoice,
   TravelPayment,
   TravelRefund,
@@ -47,6 +49,10 @@ export async function buildTravelDashboardData(opts: {
   const dayStart = new Date(now);
   dayStart.setHours(0, 0, 0, 0);
 
+  const hasExplicitRange = Boolean(opts.from || opts.to);
+  const expSummaryStart = hasExplicitRange ? rangeStart : new Date("2000-01-01T00:00:00.000Z");
+  const expSummaryEndExclusive = new Date(rangeEnd.getTime() + 1);
+
   const [
     totalPassengers,
     curPaxCount,
@@ -69,13 +75,14 @@ export async function buildTravelDashboardData(opts: {
     prevPayAgg,
     vendorBillAgg,
     vendorPayAgg,
-    travelExpAgg,
+    mgmtExpenses,
     custRefundAgg,
     vendRefundAgg,
     dailyRevAgg,
     dailyPayAgg,
     dailyCostAgg,
-    dailyExpAgg,
+    allAgentsList,
+    paymentAccountsData,
     dailyPaxAgg,
     monthlyPaxAgg,
     serviceDistAgg,
@@ -159,10 +166,10 @@ export async function buildTravelDashboardData(opts: {
       { $match: { isReversed: false, paymentType: { $ne: "advance_apply" } } },
       { $group: { _id: null, total: { $sum: "$amount" } } },
     ]),
-    TravelExpense.aggregate([
-      { $match: { isVoided: false } },
-      { $group: { _id: null, total: { $sum: "$amount" } } },
-    ]),
+    getManagementExpenseSummary({
+      start: expSummaryStart,
+      endExclusive: expSummaryEndExclusive,
+    }),
     TravelRefund.aggregate([
       { $match: { refundType: "customer_refund" } },
       { $group: { _id: null, total: { $sum: "$amount" } } },
@@ -201,16 +208,8 @@ export async function buildTravelDashboardData(opts: {
       },
       { $sort: { _id: 1 } },
     ]),
-    TravelExpense.aggregate([
-      { $match: { isVoided: false, expenseDate: invRange } },
-      {
-        $group: {
-          _id: { $dateToString: { format: "%Y-%m-%d", date: "$expenseDate", timezone: "Asia/Dhaka" } },
-          total: { $sum: "$amount" },
-        },
-      },
-      { $sort: { _id: 1 } },
-    ]),
+    TravelAgent.find({ isDeleted: false }).select("_id").lean(),
+    canViewFinance ? listPaymentAccounts() : Promise.resolve(null),
     Passenger.aggregate([
       { $match: { isDeleted: false, createdAt: invRange } },
       {
@@ -311,7 +310,9 @@ export async function buildTravelDashboardData(opts: {
   const vendorTotalCost = roundMoney(vendorBillAgg[0]?.totalCost || 0);
   const vendorPaid = roundMoney(vendorPayAgg[0]?.total || 0);
   const vendorOutstanding = roundMoney(vendorBillAgg[0]?.outstandingAmount || 0);
-  const operatingExpenses = roundMoney(travelExpAgg[0]?.total || 0);
+  const totalExpenses = roundMoney(mgmtExpenses.operatingExpenses + mgmtExpenses.tripDirectExpenses);
+  const expenseEntryCount = mgmtExpenses.items.filter((i) => i.included).length;
+  const operatingExpenses = totalExpenses;
   const custRefunds = roundMoney(custRefundAgg[0]?.total || 0);
   const vendRefunds = roundMoney(vendRefundAgg[0]?.total || 0);
 
@@ -320,17 +321,56 @@ export async function buildTravelDashboardData(opts: {
   const grossProfit = roundMoney(recognizedRevenue - netVendorCost);
   const netProfit = roundMoney(grossProfit - operatingExpenses);
 
+  // Agent Due across all non-deleted agents (single source of truth)
+  const agentReceivablesMap = canViewFinance
+    ? await computeAgentReceivablesMap(allAgentsList.map((a) => String(a._id)))
+    : new Map();
+  let agentDue = 0;
+  let agentsWithDueCount = 0;
+  for (const row of agentReceivablesMap.values()) {
+    const out = roundMoney(row.outstandingBalance || 0);
+    if (out > 0.005) {
+      agentDue = roundMoney(agentDue + out);
+      agentsWithDueCount += 1;
+    }
+  }
+
+  // Live Cash, Bank & Mobile Banking wallet balances (verified ledger totals)
+  let cashBalance = 0;
+  let bankBalance = 0;
+  let mobileBalance = 0;
+  let activeBankCount = 0;
+  if (paymentAccountsData) {
+    cashBalance = roundMoney(paymentAccountsData.cash?.balance || 0);
+    for (const acc of paymentAccountsData.banks || []) {
+      const bal = roundMoney(acc.balance || 0);
+      if (acc.type === "bank") {
+        bankBalance = roundMoney(bankBalance + bal);
+        activeBankCount += 1;
+      } else {
+        mobileBalance = roundMoney(mobileBalance + bal);
+      }
+    }
+  }
+  const totalCashAndBankBalance = roundMoney(cashBalance + bankBalance + mobileBalance);
+
   // Build aligned revenue / cost / expense time-series for chart
+  const expMap = new Map<string, number>();
+  for (const item of mgmtExpenses.items) {
+    if (!item.included) continue;
+    const t = item.date.getTime();
+    if (t < rangeStart.getTime() || t > rangeEnd.getTime()) continue;
+    expMap.set(item.dhakaDate, roundMoney((expMap.get(item.dhakaDate) || 0) + item.amount));
+  }
   const dateKeys = new Set<string>([
     ...dailyRevAgg.map((d) => String(d._id)),
     ...dailyPayAgg.map((d) => String(d._id)),
     ...dailyCostAgg.map((d) => String(d._id)),
-    ...dailyExpAgg.map((d) => String(d._id)),
+    ...expMap.keys(),
   ]);
   const revMap = new Map(dailyRevAgg.map((d) => [String(d._id), roundMoney(d.total)]));
   const payMap = new Map(dailyPayAgg.map((d) => [String(d._id), roundMoney(d.total)]));
   const costMap = new Map(dailyCostAgg.map((d) => [String(d._id), roundMoney(d.total)]));
-  const expMap = new Map(dailyExpAgg.map((d) => [String(d._id), roundMoney(d.total)]));
 
   const financialSeries = Array.from(dateKeys)
     .sort()
@@ -414,6 +454,15 @@ export async function buildTravelDashboardData(opts: {
       vendorTotalCost: canViewFinance ? vendorTotalCost : null,
       vendorPaid: canViewFinance ? vendorPaid : null,
       operatingExpenses: canViewFinance ? operatingExpenses : null,
+      totalExpenses: canViewFinance ? totalExpenses : null,
+      expenseEntryCount: canViewFinance ? expenseEntryCount : 0,
+      agentDue: canViewFinance ? agentDue : null,
+      agentsWithDueCount: canViewFinance ? agentsWithDueCount : 0,
+      cashBalance: canViewFinance ? cashBalance : null,
+      bankBalance: canViewFinance ? bankBalance : null,
+      mobileBalance: canViewFinance ? mobileBalance : null,
+      activeBankCount: canViewFinance ? activeBankCount : 0,
+      totalCashAndBankBalance: canViewFinance ? totalCashAndBankBalance : null,
       grossProfit: canViewFinance ? grossProfit : null,
       netProfit: canViewFinance ? netProfit : null,
       dailyRevenue: roundMoney(dailyRevTodayAgg[0]?.total || 0),
