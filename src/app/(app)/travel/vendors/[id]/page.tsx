@@ -8,6 +8,7 @@ import { AlertBanner, Field, Modal, PageHeader } from "@/components/ui";
 import { VendorCategoryBadge } from "@/components/travel/VendorCategoryBadge";
 import { vendorCategoryLabel } from "@/lib/travel/vendor-categories";
 import { PaymentAccountFields } from "@/components/travel/PaymentAccountFields";
+import { SettlementManagerSection } from "@/components/travel/SettlementManagerSection";
 import { fmtDate, moneyTk, newIdempotencyKey, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
 
 type VendorBillRow = {
@@ -20,7 +21,7 @@ type VendorBillRow = {
   outstandingAmount: number;
   status: string;
   billDate: string;
-  passengerId?: { fullName: string; paxCode: string };
+  passengerId?: { _id?: string; fullName: string; paxCode: string };
   invoiceId?: { invoiceNo: string };
 };
 
@@ -410,6 +411,26 @@ export default function VendorLedgerPage() {
           </table>
         </div>
       </div>
+
+      <SettlementManagerSection
+        settlementType="vendor"
+        partyId={data.vendor._id}
+        partyName={data.vendor.name}
+        items={data.bills.map((b) => ({
+          id: b._id,
+          refNo: b.billNo,
+          date: b.billDate,
+          passengerId: b.passengerId?._id,
+          passengerName: b.passengerId?.fullName || "General",
+          serviceType: b.serviceType,
+          description: b.description,
+          grossAmount: b.totalCost,
+          paidAmount: b.paidAmount,
+          outstandingAmount: b.outstandingAmount,
+          status: b.status,
+        }))}
+        onRefreshParent={() => void load()}
+      />
 
       <Modal open={openingOpen} title={`Opening Balance — ${data.vendor.name}`} onClose={() => setOpeningOpen(false)} compact>
         <form onSubmit={saveOpeningBalance} className="space-y-3">

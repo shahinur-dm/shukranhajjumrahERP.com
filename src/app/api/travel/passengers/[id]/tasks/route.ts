@@ -12,6 +12,7 @@ import {
 } from "@/lib/travel/medical-documents";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { validateTicketDocumentInput } from "@/lib/travel/ticket-documents";
+import { applyTaskServiceBilling, type TaskBillingInput } from "@/lib/travel/service-billing-engine";
 import { MedicalDocument, PassengerTask, TicketDocument, TravelInvoice, TravelVendor, VendorBill } from "@/models/travel";
 
 const VALID_TASKS = new Set(["medical", "ttc", "finger", "clearance", "ticket"]);
@@ -477,5 +478,23 @@ export async function PUT(
     actorName: session.name,
   });
 
-  return NextResponse.json({ data: task, medicalCenter: savedMedicalCenter });
+  let serviceBillingResult: unknown = null;
+  if (body.serviceBilling && typeof body.serviceBilling === "object") {
+    try {
+      serviceBillingResult = await applyTaskServiceBilling({
+        passengerId: id,
+        taskId: String(task._id),
+        taskType,
+        taskStatus: status,
+        billing: body.serviceBilling as TaskBillingInput,
+        actorId: session.id,
+        actorName: session.name,
+      });
+    } catch (billingErr) {
+      const code = billingErr instanceof Error ? billingErr.message : "service_billing_failed";
+      return NextResponse.json({ error: code, message: code }, { status: 400 });
+    }
+  }
+
+  return NextResponse.json({ data: task, medicalCenter: savedMedicalCenter, serviceBillingResult });
 }

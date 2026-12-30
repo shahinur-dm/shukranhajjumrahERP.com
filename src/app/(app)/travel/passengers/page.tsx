@@ -41,6 +41,12 @@ import TicketProcessingModal, {
   type TicketDocumentMeta,
   type TicketModalTaskData,
 } from "@/components/travel/TicketProcessingModal";
+import {
+  emptyServiceBillingState,
+  serializeServiceBillingPayload,
+  ServiceBillingSection,
+  type ServiceBillingFormState,
+} from "@/components/travel/ServiceBillingSection";
 
 type TaskInfo = {
   status: string;
@@ -228,6 +234,7 @@ export default function TravelPassengersPage() {
   });
   const [vendors, setVendors] = useState<VendorOption[]>([]);
   const [taskBusy, setTaskBusy] = useState(false);
+  const [taskBilling, setTaskBilling] = useState<ServiceBillingFormState>(() => emptyServiceBillingState());
   const [medicalCenters, setMedicalCenters] = useState<MedicalCenterOption[]>([]);
   const [medicalCentersLoading, setMedicalCentersLoading] = useState(false);
   const [ticketModalData, setTicketModalData] = useState<TicketModalTaskData | null>(null);
@@ -617,6 +624,7 @@ export default function TravelPassengersPage() {
           Boolean(entry.doc),
         );
 
+      const serviceBillingPayload = serializeServiceBillingPayload(taskBilling, taskModal.taskType);
       const medicalPayload = {
         taskType: "medical",
         status: taskModal.status,
@@ -627,6 +635,7 @@ export default function TravelPassengersPage() {
         medicalIncompleteReason: taskModal.medicalIncompleteReason,
         processingDate: taskModal.processingDate || null,
         notes: taskModal.notes,
+        ...(serviceBillingPayload ? { serviceBilling: serviceBillingPayload } : {}),
       };
 
       if (isMedical && stagedDocs.length > 0) {
@@ -664,6 +673,7 @@ export default function TravelPassengersPage() {
                 assignedStaffName: taskModal.assignedStaffName,
                 processingDate: taskModal.processingDate || undefined,
                 notes: taskModal.notes,
+                ...(serviceBillingPayload ? { serviceBilling: serviceBillingPayload } : {}),
               },
         ),
       });
@@ -920,8 +930,9 @@ export default function TravelPassengersPage() {
                               }
                               if (key === "medical") {
                                 void loadMedicalCenters();
-                                void loadVendors();
                               }
+                              void loadVendors();
+                              setTaskBilling(emptyServiceBillingState(t.processingDate ? String(t.processingDate).slice(0, 10) : undefined));
                               setTaskDocs({ slip: null, certificate: null, report: null });
                               setTaskModal({
                                 pax: row,
@@ -1395,7 +1406,7 @@ export default function TravelPassengersPage() {
         title={taskModal ? `${TASK_LABELS[taskModal.taskType].en} Processing — ${taskModal.pax.fullName}` : ""}
         onClose={() => setTaskModal(null)}
         scrollBody
-        {...(taskModal?.taskType === "medical" ? { wide: true } : { compact: true })}
+        wide
       >
         {taskModal ? (
           <form onSubmit={saveTaskUpdate} className="space-y-3">
@@ -1457,6 +1468,18 @@ export default function TravelPassengersPage() {
                 </Field>
               </>
             )}
+            <ServiceBillingSection
+              passengerId={taskModal.pax._id}
+              taskType={taskModal.taskType}
+              clientLabel={
+                taskModal.pax.clientType === "agent" && taskModal.pax.agentId
+                  ? `Agent: ${taskModal.pax.agentId.name}`
+                  : `${taskModal.pax.clientType} client`
+              }
+              vendors={vendors}
+              value={taskBilling}
+              onChange={setTaskBilling}
+            />
             <Field label="Notes">
               <textarea
                 rows={2}

@@ -65,7 +65,11 @@ export async function GET(
   doc.setFont("helvetica", "bold");
   doc.setFontSize(14);
   doc.setTextColor(48, 37, 27);
-  doc.text(`SERVICE INVOICE — ${String(inv.purposeName || "").toUpperCase()}`, m, 39);
+  const approvalBadge =
+    inv.approvalStatus && inv.approvalStatus !== "approved"
+      ? ` [${String(inv.approvalStatus).replace(/_/g, " ").toUpperCase()}]`
+      : "";
+  doc.text(`SERVICE INVOICE — ${String(inv.purposeName || "").toUpperCase()}${approvalBadge}`, m, 39);
 
   const pax = (inv.passengerId || {}) as Record<string, unknown>;
   const agent = (inv.agentId || {}) as Record<string, unknown>;
@@ -94,12 +98,46 @@ export async function GET(
     },
   });
 
-  // Service Details
+  // Service Line Items (Client-facing only: zero vendor cost, profit, or commission)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let y = Number((doc as any).lastAutoTable?.finalY || 80) + 6;
+  const serviceItems = Array.isArray(inv.serviceItems)
+    ? (inv.serviceItems as Array<Record<string, unknown>>).filter(
+        (item) => Number(item.clientPrice || 0) > 0 || String(item.serviceName || "").trim(),
+      )
+    : [];
+  if (serviceItems.length) {
+    autoTable(doc, {
+      startY: y,
+      margin: { left: m, right: m },
+      head: [["#", "Service", "Description / Stage", "Net Price"]],
+      body: serviceItems.map((item, idx) => [
+        String(idx + 1),
+        String(item.serviceName || item.serviceType || "Service"),
+        String(item.description || item.serviceType || "—"),
+        fmtTk(Math.max(0, Number(item.clientPrice || 0) - Number(item.discount || 0) + Number(item.tax || 0))),
+      ]),
+      theme: "grid",
+      styles: { fontSize: 9, cellPadding: 2.4, textColor: [48, 37, 27], lineColor: [233, 225, 213] },
+      headStyles: { fillColor: [48, 37, 27], textColor: [245, 239, 229], fontStyle: "bold" },
+      columnStyles: { 0: { cellWidth: 10 }, 3: { halign: "right", fontStyle: "bold" } },
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    y = Number((doc as any).lastAutoTable?.finalY || y) + 6;
+  }
+
+  // Service Details (never expose internal vendor/cost/profit/commission fields)
   const details = (inv.serviceDetails || {}) as Record<string, unknown>;
   const detailRows = Object.entries(details)
-    .filter(([k, v]) => v != null && v !== "" && !(inv.purposeCode === "umrah" && (k === "country" || k === "visaCountry")))
+    .filter(([k, v]) => {
+      if (v == null || v === "") return false;
+      if (inv.purposeCode === "umrah" && (k === "country" || k === "visaCountry")) return false;
+      const lower = k.toLowerCase();
+      if (lower.includes("vendor") || lower.includes("profit") || lower.includes("commission") || lower.includes("cost")) {
+        return false;
+      }
+      return true;
+    })
     .map(([k, v]) => [k.replace(/([A-Z])/g, " $1").replace(/_/g, " ").toUpperCase(), String(v)]);
 
   if (detailRows.length) {

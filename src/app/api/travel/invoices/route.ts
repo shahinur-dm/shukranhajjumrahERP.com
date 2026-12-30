@@ -18,6 +18,7 @@ export async function GET(req: NextRequest) {
   const q = (sp.get("q") || "").trim();
   const purposeCode = sp.get("purposeCode") || "";
   const paymentStatus = sp.get("paymentStatus") || "";
+  const approvalStatus = sp.get("approvalStatus") || "";
   const overdueOnly = sp.get("overdueOnly") === "1";
   const from = sp.get("from");
   const to = sp.get("to");
@@ -27,6 +28,11 @@ export async function GET(req: NextRequest) {
   const filter: Record<string, unknown> = { isVoided: false };
   if (purposeCode) filter.purposeCode = purposeCode;
   if (paymentStatus) filter.paymentStatus = paymentStatus;
+  if (approvalStatus === "approved") {
+    filter.$or = [{ approvalStatus: "approved" }, { approvalStatus: { $exists: false } }, { approvalStatus: null }];
+  } else if (approvalStatus) {
+    filter.approvalStatus = approvalStatus;
+  }
   if (from || to) {
     const range: Record<string, Date> = {};
     if (from) range.$gte = new Date(`${from}T00:00:00.000Z`);
@@ -47,7 +53,7 @@ export async function GET(req: NextRequest) {
     ];
   }
 
-  const [total, rows] = await Promise.all([
+  const [total, rows, approvalStats] = await Promise.all([
     TravelInvoice.countDocuments(filter),
     TravelInvoice.find(filter)
       .populate("passengerId", "fullName passportNumber paxCode mobile")
@@ -57,7 +63,16 @@ export async function GET(req: NextRequest) {
       .skip((page - 1) * limit)
       .limit(limit)
       .lean(),
+    TravelInvoice.aggregate([
+      { $match: { isVoided: false } },
+      { $group: { _id: { $ifNull: ["$approvalStatus", "approved"] }, count: { $sum: 1 } } },
+    ]),
   ]);
+  const approvalCounts = { draft: 0, pending_approval: 0, approved: 0, rejected: 0 };
+  for (const s of approvalStats) {
+    const k = String(s._id || "approved");
+    if (k in approvalCounts) approvalCounts[k as keyof typeof approvalCounts] = Number(s.count || 0);
+  }
 
   const data = rows.map((row) => {
     const due = row.dueDate ? new Date(row.dueDate as string | Date) : null;
@@ -70,7 +85,9 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     data,
     pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
+    approvalCounts,
     canApplyDiscount: hasTravelPermission(session.role, "travel:finance.manage"),
+    canApprove: hasTravelPermission(session.role, "travel:finance.manage"),
   });
 }
 
@@ -86,7 +103,10 @@ export async function POST(req: NextRequest) {
     // invoices are never re-validated or rewritten). Hidden/archived fields and
     // the existing Umrah country exception are respected.
     const purpose = await WorkPurpose.findById(String(body.purposeId || "")).lean();
-    if (purpose) {
+    const skipPurposeValidation =
+      (Array.isArray(body.serviceItems) && body.serviceItems.length > 0) ||
+      body.approvalStatus === "draft";
+    if (purpose && !skipPurposeValidation) {
       const fieldErrors = validatePurposeDetails(
         purpose.formFields as unknown as PurposeFieldDef[],
         (body.serviceDetails || {}) as Record<string, unknown>,
@@ -171,6 +191,42 @@ export async function POST(req: NextRequest) {
               dueDate: body.vendorCostEntry.dueDate,
             }
           : undefined,
+      vendorEntries: Array.isArray(body.vendorEntries)
+        ? body.vendorEntries
+            .filter((v: Record<string, unknown>) => v?.vendorId && Number(v?.totalCost || 0) > 0)
+            .map((v: Record<string, unknown>) => ({
+              vendorId: String(v.vendorId),
+              serviceType: v.serviceType ? String(v.serviceType) : undefined,
+              description: v.description ? String(v.description) : undefined,
+              vendorRef: v.vendorRef ? String(v.vendorRef) : undefined,
+              totalCost: Number(v.totalCost || 0),
+              previouslyPaid: Number(v.previouslyPaid || 0),
+              newPayAmount: Number(v.newPayAmount || 0),
+              paymentMethod: v.paymentMethod ? normalizeTravelPaymentMethod(v.paymentMethod) : "cash",
+              bankAccountId: v.bankAccountId ? String(v.bankAccountId) : undefined,
+              paymentDate: v.paymentDate ? String(v.paymentDate) : undefined,
+              transactionRef: v.transactionRef ? String(v.transactionRef) : undefined,
+              notes: v.notes ? String(v.notes) : undefined,
+              existingVendorBillId: v.existingVendorBillId ? String(v.existingVendorBillId) : undefined,
+            }))
+        : undefined,
+      serviceItems: Array.isArray(body.serviceItems)
+        ? body.serviceItems.map((item: Record<string, unknown>) => ({
+            sourceTaskId: item.sourceTaskId ? String(item.sourceTaskId) : undefined,
+            serviceType: String(item.serviceType || "other"),
+            description: item.description ? String(item.description) : "",
+            quantity: Number(item.quantity || 1),
+            unitPrice: Number(item.unitPrice || 0),
+            discount: Number(item.discount || 0),
+            tax: Number(item.tax || 0),
+            serviceDate: item.serviceDate ? String(item.serviceDate) : undefined,
+          }))
+        : undefined,
+      approvalStatus:
+        body.approvalStatus === "draft" || body.approvalStatus === "pending_approval"
+          ? body.approvalStatus
+          : "approved",
+      source: body.source || "manual",
       actorId: session.id,
       actorName: session.name,
       commissionOverride:

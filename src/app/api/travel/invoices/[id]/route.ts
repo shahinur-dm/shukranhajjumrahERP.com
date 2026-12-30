@@ -23,6 +23,7 @@ import {
   TravelPayment,
   TravelReceipt,
   TravelRefund,
+  TravelSettlementDocument,
   VendorBill,
 } from "@/models/travel";
 
@@ -42,10 +43,10 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     .lean();
   if (!invoice) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const [payments, vendorBills, agentReceipts, creditNotes, refunds, completionRecord] = await Promise.all([
+  const [payments, vendorBills, agentReceipts, creditNotes, refunds, completionRecord, settlements] = await Promise.all([
     TravelPayment.find({ invoiceId: id, isReversed: false }).sort({ paymentDate: -1 }).lean(),
     VendorBill.find({ invoiceId: id, isVoided: false })
-      .populate("vendorId", "name category")
+      .populate("vendorId", "name category advanceBalance")
       .lean(),
     TravelReceipt.find({ status: "posted", "allocations.invoiceId": id })
       .populate("agentId", "name agentCode")
@@ -57,6 +58,10 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
       .sort({ refundDate: -1, createdAt: -1 })
       .lean(),
     TravelCompletionRecord.findOne({ invoiceId: id }).lean(),
+    TravelSettlementDocument.find({ sourceInvoiceIds: id })
+      .select("settlementNo settlementType partyName approvalStatus totalBilled totalPaid outstandingBalance closingBalance createdAt")
+      .sort({ createdAt: -1 })
+      .lean(),
   ]);
 
   const now = new Date();
@@ -95,10 +100,12 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     hasTravelPermission(session.role, "travel:finance.manage");
   const canRecordPayment = hasTravelPermission(session.role, "travel:payments.record");
   const canApplyDiscount = hasTravelPermission(session.role, "travel:finance.manage");
+  const canApprove = hasTravelPermission(session.role, "travel:finance.manage");
 
   return NextResponse.json({
     data: {
       ...invoice,
+      approvalStatus: (invoice as { approvalStatus?: string }).approvalStatus || "approved",
       isOverdue,
       payments,
       vendorBills,
@@ -107,8 +114,9 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
       creditNotes,
       refunds,
       completionRecord,
+      settlements,
       editState,
-      permissions: { canEdit, canRecordPayment, canApplyDiscount },
+      permissions: { canEdit, canRecordPayment, canApplyDiscount, canApprove },
     },
   });
 }

@@ -222,7 +222,11 @@ export async function buildDueList(query: DueQuery) {
   const todayKey = businessDateString(now);
   const todayStart = startOfDhakaDay(now);
 
-  const invoices = (await TravelInvoice.find({ isVoided: false, outstandingAmount: { $gt: 0.004 } })
+  const invoices = (await TravelInvoice.find({
+    isVoided: false,
+    $or: [{ approvalStatus: "approved" }, { approvalStatus: { $exists: false } }, { approvalStatus: null }],
+    outstandingAmount: { $gt: 0.004 },
+  })
     .select(
       "invoiceNo purposeCode purposeName passengerId clientType agentId umrahGroupId hajjRegistrationId totalAmount paidAmount outstandingAmount paymentStatus invoiceDate dueDate",
     )

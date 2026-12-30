@@ -100,6 +100,15 @@ export async function PUT(req: NextRequest) {
   if (ledgerIds.some((id) => !id)) return NextResponse.json({ error: "accounting_mapping_incomplete" }, { status: 400 });
   const ledgerDocs = await LedgerAccount.find({ _id: { $in: ledgerIds } }).lean();
   if (ledgerDocs.length !== ledgerIds.length) return NextResponse.json({ error: "accounting_mapping_incomplete", message: "One or more selected ledger accounts do not exist." }, { status: 400 });
+  if (String(accounts.discount || "") && String(accounts.discount) === String(accounts.directCost || "")) {
+    return NextResponse.json(
+      {
+        error: "discount_direct_cost_same_account",
+        message: "Discount and direct cost must use different ledger accounts.",
+      },
+      { status: 400 },
+    );
+  }
   if (enabled) {
     for (const role of TRAVEL_ACCOUNT_ROLES) {
       const id = String(accounts[role] || "");

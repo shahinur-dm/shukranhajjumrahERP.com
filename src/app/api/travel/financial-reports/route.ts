@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { requireTravelPermission } from "@/lib/travel/rbac";
 import { roundMoney } from "@/lib/travel/money";
+import { APPROVED_INVOICE_MATCH } from "@/lib/travel/defaults";
 import { dhakaPeriodKey } from "@/lib/travel/period-lock";
 import {
   Account,
@@ -80,7 +81,7 @@ export async function GET(req: NextRequest) {
     Account.find({ type: { $in: ["cash", "bank", "bkash", "nagad", "rocket"] } }).sort({ type: 1, name: 1 }).lean() as Promise<AccountRow[]>,
     TravelAccountingConfig.findOne({ key: "default" }).lean() as Promise<{ accounts?: Record<string, unknown>; enabled?: boolean; wallets?: Array<{ walletId?: unknown; ledgerAccountId?: unknown }> } | null>,
     AccountLedgerEntry.find({}).sort({ entryDate: 1, createdAt: 1 }).lean() as Promise<Array<{ accountId?: unknown; direction?: string; amount?: number; sourceType?: string; entryDate?: Date | string }>>,
-    TravelInvoice.find({ isVoided: false, invoiceDate: { $lte: to } })
+    TravelInvoice.find({ ...APPROVED_INVOICE_MATCH, $or: [...APPROVED_INVOICE_MATCH.$or], invoiceDate: { $lte: to } })
       .populate("passengerId", "fullName paxCode")
       .populate("agentId", "name agentCode")
       .lean() as Promise<Array<Record<string, unknown>>>,
@@ -428,9 +429,18 @@ export async function GET(req: NextRequest) {
   // ---------- Service / package profitability from posted GL ----------
   const revenueAccountIds = new Set([String(config?.accounts?.revenue || ""), String(config?.accounts?.ticketRevenue || "")].filter(Boolean));
   const directCostAccountId = String(config?.accounts?.directCost || "");
+  const discountAccountId = String(config?.accounts?.discount || "");
   const commissionExpenseAccountId = String(config?.accounts?.commissionExpense || "");
   const invoicePurposeMap = new Map<string, { purposeCode?: string; purposeName?: string }>();
   for (const invoice of invoices) invoicePurposeMap.set(String(invoice._id), { purposeCode: String(invoice.purposeCode || ""), purposeName: String(invoice.purposeName || "") });
+  const billInvoiceMap = new Map<string, string>();
+  for (const bill of bills) {
+    const invoiceRef = bill.invoiceId as { _id?: unknown } | string | undefined;
+    const invoiceId = invoiceRef && typeof invoiceRef === "object"
+      ? String((invoiceRef as { _id?: unknown })._id ?? invoiceRef)
+      : String(invoiceRef || "");
+    if (invoiceId) billInvoiceMap.set(String(bill._id), invoiceId);
+  }
   const serviceProfitMap = new Map<string, { service: string; serviceName: string; revenue: number; directCost: number; commissionExpense: number }>();
   const monthlyMap = new Map<string, { month: string; income: number; expense: number }>();
   const yearlyMap = new Map<string, { year: string; income: number; expense: number }>();
@@ -439,10 +449,13 @@ export async function GET(req: NextRequest) {
     const date = asDate(journal.entryDate);
     if (date.getTime() < from.getTime() || date.getTime() > to.getTime()) continue;
     const meta = (journal.meta || {}) as Record<string, unknown>;
-    const invoiceId = String(meta.invoiceId || "");
+    const linkedBillInvoiceId = String(journal.sourceType || "") === "VendorBill"
+      ? billInvoiceMap.get(String(journal.sourceId || "")) || ""
+      : "";
+    const invoiceId = String(meta.invoiceId || linkedBillInvoiceId || "");
     const invoicePurpose = invoicePurposeMap.get(invoiceId);
-    const service = String(meta.purposeCode || meta.serviceType || invoicePurpose?.purposeCode || "other");
-    const purposeName = service === invoicePurpose?.purposeCode ? String(invoicePurpose?.purposeName || service) : service;
+    const service = String(invoicePurpose?.purposeCode || meta.purposeCode || "other");
+    const purposeName = String(invoicePurpose?.purposeName || service);
     const serviceRow = serviceProfitMap.get(service) || { service, serviceName: purposeName || service, revenue: 0, directCost: 0, commissionExpense: 0 };
     const monthKey = dhakaPeriodKey(date);
     const yearKey = monthKey.slice(0, 4);
@@ -458,11 +471,19 @@ export async function GET(req: NextRequest) {
         monthRow.income = roundMoney(monthRow.income + amount);
         yearRow.income = roundMoney(yearRow.income + amount);
         if (revenueAccountIds.has(accountId)) serviceRow.revenue = roundMoney(serviceRow.revenue + amount);
+        if (discountAccountId && accountId === discountAccountId) serviceRow.revenue = roundMoney(serviceRow.revenue + amount);
       } else if (type === "expense") {
         const amount = debit - credit;
         monthRow.expense = roundMoney(monthRow.expense + amount);
         yearRow.expense = roundMoney(yearRow.expense + amount);
-        if (accountId === directCostAccountId) serviceRow.directCost = roundMoney(serviceRow.directCost + amount);
+        const discountMemo = /discount/i.test(String(line.memo || journal.memo || ""));
+        if (discountAccountId && accountId === discountAccountId && discountAccountId !== directCostAccountId) {
+          serviceRow.revenue = roundMoney(serviceRow.revenue - amount);
+        } else if (accountId === directCostAccountId && discountMemo) {
+          serviceRow.revenue = roundMoney(serviceRow.revenue - amount);
+        } else if (accountId === directCostAccountId) {
+          serviceRow.directCost = roundMoney(serviceRow.directCost + amount);
+        }
         if (accountId === commissionExpenseAccountId) serviceRow.commissionExpense = roundMoney(serviceRow.commissionExpense + amount);
       }
     }

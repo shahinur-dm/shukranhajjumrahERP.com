@@ -13,7 +13,7 @@ const ROLE_TO_COA_CODE: Record<TravelAccountRole, string[]> = {
   payable: ["2000"],
   revenue: ["4030", "4090", "4001"],
   ticketRevenue: ["4040", "4030", "4090", "4001"],
-  discount: ["5070", "5350", "4090"],
+  discount: ["4080"],
   taxPayable: ["2600"],
   directCost: ["5070", "5010", "5001"],
   commissionExpense: ["5060", "5350"],
@@ -84,6 +84,17 @@ export async function ensureDefaultAccountingMapping(opts: {
       const foundId = pickAccount(ROLE_TO_COA_CODE[role]);
       if (foundId) accountsMap[role] = foundId;
     }
+  }
+
+  const discountAccount = ledgerAccounts.find((account) => String(account._id) === String(accountsMap.discount || ""));
+  const salesDiscountId = pickAccount(["4080"]);
+  if (
+    salesDiscountId &&
+    (!accountsMap.discount ||
+      String(accountsMap.discount) === String(accountsMap.directCost || "") ||
+      String(discountAccount?.code || "") === "5070")
+  ) {
+    accountsMap.discount = salesDiscountId;
   }
 
   const walletMap = new Map<string, unknown>();

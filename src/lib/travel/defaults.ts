@@ -7,6 +7,11 @@ import {
   WorkPurpose,
 } from "@/models/travel";
 
+export const APPROVED_INVOICE_MATCH = {
+  isVoided: false,
+  $or: [{ approvalStatus: "approved" }, { approvalStatus: { $exists: false } }, { approvalStatus: null }],
+} as const;
+
 export const DEFAULT_PURPOSES = [
   {
     code: "bmet",
@@ -183,6 +188,16 @@ export const DEFAULT_PURPOSES = [
       { key: "assistanceType", label: "Assistance Type", labelBn: "সহায়তার ধরন", type: "text", required: true },
       { key: "serviceDate", label: "Service Date", labelBn: "সেবার তারিখ", type: "date", required: false },
     ],
+  },
+  {
+    code: "multi_service",
+    name: "Multi-Service Package",
+    nameBn: "মাল্টি-সার্ভিস প্যাকেজ",
+    category: "processing",
+    description: "Combined billing for multiple client services (Medical, TTC, Finger, Clearance, Ticket, Visa)",
+    sortOrder: 90,
+    isSystem: true,
+    formFields: [],
   },
   {
     code: "other",

@@ -4,7 +4,7 @@ import { nextTravelCode, recordTravelAudit } from "@/lib/travel/defaults";
 import { calcBillStatus, roundMoney } from "@/lib/travel/money";
 import { vendorCostTotal } from "@/lib/travel/profit-engine";
 import { lookupVendorRate } from "@/lib/travel/vendor-rates";
-import { Passenger, PassengerServiceCost, TravelVendor, VendorBill } from "@/models/travel";
+import { Passenger, PassengerServiceCost, TravelInvoice, TravelVendor, VendorBill } from "@/models/travel";
 
 export async function listServiceCosts(passengerId: string) {
   return PassengerServiceCost.find({ passengerId, isVoided: { $ne: true } })
@@ -187,6 +187,9 @@ export async function createLinkedVendorBill(input: {
       }],
       session ? { session } : undefined,
     );
+    const linkedInvoice = input.invoiceId
+      ? await TravelInvoice.findById(input.invoiceId).select("purposeCode").lean() as { purposeCode?: string } | null
+      : null;
     await postTravelJournal({
       postingKey: `vendor_bill:${String(bill._id)}:issue`,
       action: "issue",
@@ -199,7 +202,15 @@ export async function createLinkedVendorBill(input: {
         { role: "directCost", debit: calc.totalCost, memo: `Vendor cost ${billNo}` },
         { role: "payable", credit: calc.totalCost, memo: `Vendor payable ${billNo}` },
       ],
-      meta: { billNo, vendorId: input.vendorId, passengerId: input.passengerId, serviceCostId: input.costId },
+      meta: {
+        billNo,
+        vendorId: input.vendorId,
+        passengerId: input.passengerId,
+        invoiceId: input.invoiceId || null,
+        serviceType: input.service,
+        purposeCode: linkedInvoice?.purposeCode || "",
+        serviceCostId: input.costId,
+      },
       actorId: input.actorId,
       actorName: input.actorName,
       session,

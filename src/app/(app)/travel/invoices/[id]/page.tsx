@@ -28,10 +28,15 @@ type InvoiceDetail = {
     isGroupAgreed: boolean;
     periodLocked: boolean;
   };
+  approvalStatus?: "draft" | "pending_approval" | "approved" | "rejected" | "cancelled";
+  serviceItems?: Array<{ serviceType?: string; description?: string; quantity?: number; unitPrice?: number; discount?: number; tax?: number; netAmount?: number }>;
+  vendorAllocations?: Array<{ vendorId?: string; vendorName?: string; serviceType?: string; description?: string; totalCost?: number; initialPayAmount?: number; vendorBillId?: string }>;
+  settlements?: Array<{ _id: string; settlementNo: string; settlementType: string; partyName: string; approvalStatus: string; totalBilled: number; outstandingBalance: number }>;
   permissions?: {
     canEdit: boolean;
     canRecordPayment: boolean;
     canApplyDiscount: boolean;
+    canApprove?: boolean;
   };
   serviceDetails: Record<string, unknown>;
   subtotal: number;
@@ -129,6 +134,7 @@ export default function TravelInvoiceDetailPage() {
   const [payOpen, setPayOpen] = useState(false);
   const [agents, setAgents] = useState<Array<{ _id: string; name: string; agentCode?: string }>>([]);
   const [actionMessage, setActionMessage] = useState("");
+  const [approvalBusy, setApprovalBusy] = useState(false);
   const [returnNav, setReturnNav] = useState<{ returnTo: string; groupId: string }>({ returnTo: "", groupId: "" });
 
   const load = useCallback(async (silent = false) => {
@@ -157,6 +163,30 @@ export default function TravelInvoiceDetailPage() {
     }, 0);
     return () => clearTimeout(timer);
   }, [load]);
+
+  async function runApprovalAction(action: "submit" | "approve" | "reject" | "cancel") {
+    if (!inv || approvalBusy) return;
+    let reason = "";
+    if (action === "reject" || action === "cancel") {
+      reason = window.prompt(`Enter ${action} reason (optional):`) || "";
+    }
+    setApprovalBusy(true);
+    try {
+      const res = await fetch(`/api/travel/invoices/${inv._id}/approval`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, reason }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || json.error || `Failed to ${action} invoice`);
+      setActionMessage(`Invoice ${inv.invoiceNo} status updated to ${String(json.data?.approvalStatus || action)}.`);
+      await load(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Action failed");
+    } finally {
+      setApprovalBusy(false);
+    }
+  }
 
   function openEditInvoiceModal() {
     if (!inv) return;
@@ -303,7 +333,7 @@ export default function TravelInvoiceDetailPage() {
         <PageHeader
           kicker={`Smart Dynamic Invoice · ${inv.purposeName}`}
           title={inv.invoiceNo}
-          subtitle={`Date: ${fmtDate(inv.invoiceDate)} · Status: ${inv.paymentStatus.toUpperCase()}`}
+          subtitle={`Date: ${fmtDate(inv.invoiceDate)} · Approval: ${(inv.approvalStatus || "approved").replace("_", " ").toUpperCase()} · Payment: ${inv.paymentStatus.toUpperCase()}`}
           actions={
             <>
               <Link
@@ -312,6 +342,21 @@ export default function TravelInvoiceDetailPage() {
               >
                 <ArrowLeft className="h-4 w-4" /> {returnNav.returnTo === "umrah" ? "Back to Umrah Group" : "Back"}
               </Link>
+              {inv.approvalStatus === "draft" ? (
+                <button type="button" disabled={approvalBusy} className="gp-btn gp-btn-ghost" onClick={() => void runApprovalAction("submit")}>
+                  Submit for Approval
+                </button>
+              ) : null}
+              {inv.permissions?.canApprove && (inv.approvalStatus === "draft" || inv.approvalStatus === "pending_approval") ? (
+                <>
+                  <button type="button" disabled={approvalBusy} className="gp-btn gp-btn-primary !bg-emerald-600 hover:!bg-emerald-700" onClick={() => void runApprovalAction("approve")}>
+                    <CheckCircle2 className="h-4 w-4" /> {approvalBusy ? "Posting..." : "Approve & Post"}
+                  </button>
+                  <button type="button" disabled={approvalBusy} className="gp-btn gp-btn-ghost text-rose-700" onClick={() => void runApprovalAction("reject")}>
+                    Reject
+                  </button>
+                </>
+              ) : null}
               <a href={`/api/travel/invoices/${inv._id}/pdf`} target="_blank" rel="noreferrer" className="gp-btn gp-btn-ghost">
                 <FileDown className="h-4 w-4" /> Download A4 PDF
               </a>
@@ -360,6 +405,63 @@ export default function TravelInvoiceDetailPage() {
         />
         {actionMessage ? <div className="mb-3"><AlertBanner tone="success" message={actionMessage} onClose={() => setActionMessage("")} /></div> : null}
       </div>
+
+      {inv.permissions?.canApprove ? (() => {
+        const vendorBillsList = inv.vendorBills || [];
+        const allocList = inv.vendorAllocations || [];
+        const totalVendorCost = vendorBillsList.length
+          ? vendorBillsList.reduce((s, b) => s + Number(b.totalCost || 0), 0)
+          : allocList.reduce((s, a) => s + Number(a.totalCost || 0), 0);
+        const totalVendorPaid = vendorBillsList.length
+          ? vendorBillsList.reduce((s, b) => s + Number(b.paidAmount || 0), 0)
+          : allocList.reduce((s, a) => s + Number(a.initialPayAmount || 0), 0);
+        const totalVendorDue = Math.max(0, totalVendorCost - totalVendorPaid);
+        const grossProfit = Number(inv.totalAmount || 0) - totalVendorCost;
+        return (
+          <div className="no-print mb-4 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="font-extrabold uppercase tracking-wider text-[#0F172A]">Internal Financial &amp; Vendor Summary (Admin Only)</span>
+                <TravelStatusBadge status={inv.approvalStatus || "approved"} />
+              </div>
+              <span className="text-[11px] text-[#64748B]">Hidden from client A4 Print / PDF</span>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-7">
+              <div className="rounded-lg bg-white p-2 border border-slate-200"><span className="text-[10px] uppercase text-[#64748B]">Client Bill</span><p className="gp-money font-extrabold">{moneyTk(inv.totalAmount)}</p></div>
+              <div className="rounded-lg bg-white p-2 border border-slate-200"><span className="text-[10px] uppercase text-[#64748B]">Client Paid</span><p className="gp-money font-bold text-emerald-700">{moneyTk(inv.paidAmount)}</p></div>
+              <div className="rounded-lg bg-white p-2 border border-slate-200"><span className="text-[10px] uppercase text-[#64748B]">Client Due</span><p className="gp-money font-bold text-rose-700">{moneyTk(inv.outstandingAmount)}</p></div>
+              <div className="rounded-lg bg-white p-2 border border-slate-200"><span className="text-[10px] uppercase text-[#64748B]">Vendor Cost</span><p className="gp-money font-extrabold">{moneyTk(totalVendorCost)}</p></div>
+              <div className="rounded-lg bg-white p-2 border border-slate-200"><span className="text-[10px] uppercase text-[#64748B]">Vendor Paid</span><p className="gp-money font-bold text-emerald-700">{moneyTk(totalVendorPaid)}</p></div>
+              <div className="rounded-lg bg-white p-2 border border-slate-200"><span className="text-[10px] uppercase text-[#64748B]">Vendor Due</span><p className="gp-money font-bold text-rose-700">{moneyTk(totalVendorDue)}</p></div>
+              <div className="rounded-lg bg-white p-2 border border-slate-200"><span className="text-[10px] uppercase text-[#64748B]">Gross Profit</span><p className={`gp-money font-extrabold ${grossProfit >= 0 ? "text-emerald-700" : "text-rose-700"}`}>{moneyTk(grossProfit)}</p></div>
+            </div>
+            {(vendorBillsList.length > 0 || allocList.length > 0) ? (
+              <div className="flex flex-wrap gap-1.5">
+                {vendorBillsList.map((vb) => (
+                  <span key={vb._id} className="rounded border border-cyan-200 bg-cyan-50 px-2 py-0.5 text-[11px] font-semibold text-cyan-900">
+                    {vb.billNo} · {vb.vendorId?.name || "Vendor"} ({moneyTk(vb.totalCost)}, {vb.status})
+                  </span>
+                ))}
+                {!vendorBillsList.length && allocList.map((a, i) => (
+                  <span key={i} className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                    Planned Vendor: {a.vendorName || "Vendor"} · {moneyTk(Number(a.totalCost || 0))} (posts on approval)
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            {(inv.settlements || []).length > 0 ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-bold text-[#334155]">Settlement Drafts:</span>
+                {inv.settlements!.map((st) => (
+                  <span key={st._id} className="rounded border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] font-bold text-violet-800">
+                    {st.settlementNo} ({st.settlementType}: {st.partyName} · {st.approvalStatus})
+                  </span>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        );
+      })() : null}
 
       <article className="mx-auto w-full max-w-4xl rounded-2xl border border-[#E2E8F0] bg-white p-6 md:p-8 shadow-sm print:max-w-none print:rounded-none print:border-0 print:shadow-none">
         <header className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 border-b-2 border-[#0F172A] pb-4">
@@ -413,6 +515,36 @@ export default function TravelInvoiceDetailPage() {
                       {k.replace(/([A-Z])/g, " $1").replace(/_/g, " ")}
                     </th>
                     <td className="px-3 py-2 text-[#0F172A]">{String(v)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+
+        {(inv.serviceItems || []).length > 0 ? (
+          <div className="mt-4">
+            <h3 className="mb-2 text-xs font-extrabold uppercase tracking-wider text-[#0F172A]">Service Line Items</h3>
+            <table className="w-full border-collapse border border-[#E2E8F0] text-xs">
+              <thead>
+                <tr className="bg-[#F0F9FF]">
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left">Service &amp; Description</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-right">Qty</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-right">Price</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-right">Discount</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-right">Tax</th>
+                  <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-right">Net</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(inv.serviceItems || []).map((item, idx) => (
+                  <tr key={idx}>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5">{item.description || item.serviceType}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5 text-right">{item.quantity || 1}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5 text-right gp-money">{moneyTk(Number(item.unitPrice || 0))}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5 text-right gp-money">{moneyTk(Number(item.discount || 0))}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5 text-right gp-money">{moneyTk(Number(item.tax || 0))}</td>
+                    <td className="border border-[#E2E8F0] px-2.5 py-1.5 text-right gp-money font-bold">{moneyTk(Number(item.netAmount || 0))}</td>
                   </tr>
                 ))}
               </tbody>

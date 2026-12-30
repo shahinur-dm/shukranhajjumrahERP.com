@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, Download, Eye, Printer } from "lucide-react";
+import { ArrowLeft, CreditCard, Download, Eye, Printer } from "lucide-react";
 import { AlertBanner, PageHeader } from "@/components/ui";
+import RecordPaymentModal, { type PayInvoiceLike } from "@/components/travel/RecordPaymentModal";
 import { fmtDate, moneyTk, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
 import { ServiceCostPanel } from "@/components/travel/ServiceCostPanel";
 
@@ -163,6 +164,8 @@ export default function PassengerDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [previewDoc, setPreviewDoc] = useState<{ title: string; dataUrl: string; mime: string } | null>(null);
+  const [payTarget, setPayTarget] = useState<PayInvoiceLike | null>(null);
+  const [banner, setBanner] = useState<string>("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -227,7 +230,8 @@ export default function PassengerDetailPage() {
         />
       </div>
 
-      {error ? <AlertBanner tone="error" message={error} onClose={() => setError("")} /> : null}
+        {error ? <AlertBanner tone="error" message={error} onClose={() => setError("")} /> : null}
+        {banner ? <AlertBanner tone="success" message={banner} onClose={() => setBanner("")} /> : null}
 
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="dash-panel space-y-2 text-sm">
@@ -523,20 +527,69 @@ export default function PassengerDetailPage() {
               <div className="gp-table-wrap">
                 <table className="gp-table">
                   <thead>
-                    <tr><th>Invoice</th><th>Purpose</th><th>Billed To</th><th>Total</th><th>Paid</th><th>Due</th><th>Status</th></tr>
+                    <tr><th>Invoice</th><th>Purpose</th><th>Billed To</th><th>Total</th><th>Paid</th><th>Due</th><th>Status</th><th className="no-print">Action</th></tr>
                   </thead>
                   <tbody>
-                    {data.invoices.map((inv) => (
-                      <tr key={inv._id}>
-                        <td><Link href={`/travel/invoices/${inv._id}`} className="font-bold text-[#0284C7] hover:underline">{inv.invoiceNo}</Link></td>
-                        <td>{inv.purposeName}</td>
-                        <td className="text-xs">{inv.billedTo || (inv.clientType === "agent" ? "Agent" : inv.clientType === "walk_in" ? "Walk-in client" : "Direct client")}</td>
-                        <td className="gp-money">{moneyTk(inv.totalAmount)}</td>
-                        <td className="gp-money">{moneyTk(inv.paidAmount)}</td>
-                        <td className="gp-money text-rose-700">{moneyTk(inv.outstandingAmount)}</td>
-                        <td><TravelStatusBadge status={inv.paymentStatus} /></td>
-                      </tr>
-                    ))}
+                    {data.invoices.map((inv) => {
+                      const invExtra = inv as unknown as {
+                        approvalStatus?: string;
+                        subtotal?: number;
+                        discount?: number;
+                        tax?: number;
+                        clientType?: string;
+                        agentId?: { name?: string } | null;
+                      };
+                      const approval = invExtra.approvalStatus || "approved";
+                      const canPay = approval === "approved" && Number(inv.outstandingAmount || 0) > 0;
+                      return (
+                        <tr key={inv._id}>
+                          <td><Link href={`/travel/invoices/${inv._id}`} className="font-bold text-[#0284C7] hover:underline">{inv.invoiceNo}</Link></td>
+                          <td>
+                            {inv.purposeName}
+                            {approval !== "approved" ? (
+                              <span className="ml-1.5 inline-block rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-800">
+                                {approval.replace(/_/g, " ")}
+                              </span>
+                            ) : null}
+                          </td>
+                          <td className="text-xs">{inv.billedTo || (inv.clientType === "agent" ? "Agent" : inv.clientType === "walk_in" ? "Walk-in client" : "Direct client")}</td>
+                          <td className="gp-money">{moneyTk(inv.totalAmount)}</td>
+                          <td className="gp-money">{moneyTk(inv.paidAmount)}</td>
+                          <td className="gp-money text-rose-700">{moneyTk(inv.outstandingAmount)}</td>
+                          <td><TravelStatusBadge status={inv.paymentStatus} /></td>
+                          <td className="no-print">
+                            {canPay ? (
+                              <button
+                                type="button"
+                                className="gp-btn gp-btn-primary px-2 py-1 text-[11px]"
+                                onClick={() =>
+                                  setPayTarget({
+                                    _id: inv._id,
+                                    invoiceNo: inv.invoiceNo,
+                                    passengerId: { _id: data._id, fullName: data.fullName },
+                                    agentId: invExtra.agentId || null,
+                                    clientType: invExtra.clientType || inv.clientType,
+                                    subtotal: invExtra.subtotal,
+                                    discount: invExtra.discount,
+                                    tax: invExtra.tax,
+                                    totalAmount: inv.totalAmount,
+                                    paidAmount: inv.paidAmount,
+                                    outstandingAmount: inv.outstandingAmount,
+                                    paymentStatus: inv.paymentStatus,
+                                  })
+                                }
+                              >
+                                <CreditCard className="h-3 w-3" /> Pay
+                              </button>
+                            ) : (
+                              <Link href={`/travel/invoices/${inv._id}`} className="text-xs font-semibold text-[#0284C7] hover:underline">
+                                {approval !== "approved" ? "Review / Approve" : "View"}
+                              </Link>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -605,6 +658,22 @@ export default function PassengerDetailPage() {
         </div>
         <ServiceCostPanel passengerId={data._id} />
       </div>
+
+      <RecordPaymentModal
+        open={Boolean(payTarget)}
+        invoice={payTarget}
+        canApplyDiscount={false}
+        onClose={() => setPayTarget(null)}
+        onCommitted={(msg) => {
+          setBanner(msg);
+          void load();
+        }}
+        onPaid={(msg) => {
+          setBanner(msg);
+          setPayTarget(null);
+          void load();
+        }}
+      />
     </div>
   );
 }

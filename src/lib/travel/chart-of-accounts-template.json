@@ -29,6 +29,7 @@
   { "code": "4050", "name": "Visa Processing Income", "type": "income", "category": "Revenue", "allowPosting": true },
   { "code": "4060", "name": "Medical Income", "type": "income", "category": "Revenue", "allowPosting": true },
   { "code": "4070", "name": "Visit Visa Income", "type": "income", "category": "Revenue", "allowPosting": true },
+  { "code": "4080", "name": "Sales Discounts", "nameBn": "বিক্রয় ছাড়", "type": "income", "category": "Revenue", "allowPosting": true },
   { "code": "4090", "name": "Other Service Income", "type": "income", "category": "Revenue", "allowPosting": true },
 
   { "code": "5010", "name": "Airline Ticket Cost", "type": "expense", "category": "Direct Costs", "allowPosting": true },

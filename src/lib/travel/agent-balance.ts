@@ -61,7 +61,14 @@ export async function computeAgentReceivablesMap(
       },
     ]),
     TravelInvoice.aggregate([
-      { $match: { isVoided: false, clientType: "agent", agentId: { $in: objectIds } } },
+      {
+        $match: {
+          isVoided: false,
+          $or: [{ approvalStatus: "approved" }, { approvalStatus: { $exists: false } }, { approvalStatus: null }],
+          clientType: "agent",
+          agentId: { $in: objectIds },
+        },
+      },
       { $group: { _id: "$agentId", outstanding: { $sum: "$outstandingAmount" } } },
     ]),
     AirTicket.aggregate([

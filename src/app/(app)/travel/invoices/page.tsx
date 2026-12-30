@@ -3,9 +3,13 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useLocale } from "next-intl";
-import { CreditCard, Eye, FileDown, Plus, Printer, Search } from "lucide-react";
+import { CheckCircle2, CreditCard, Download, Eye, FileDown, Plus, Printer, Search } from "lucide-react";
 import { AlertBanner, EmptyState, Field, Modal, PageHeader, TableSkeleton } from "@/components/ui";
 import { usePaymentAccounts } from "@/components/travel/PaymentAccountFields";
+import {
+  MultiVendorCostEditor,
+  type VendorCostDraftRow,
+} from "@/components/travel/MultiVendorCostEditor";
 import { TRAVEL_PAYMENT_METHODS, TRAVEL_PAYMENT_METHOD_LABELS, type TravelPaymentMethod } from "@/lib/travel/payment-methods";
 import RecordPaymentModal from "@/components/travel/RecordPaymentModal";
 import { DynamicPurposeFields } from "@/components/travel/DynamicPurposeFields";
@@ -23,14 +27,28 @@ type PurposeOption = {
 
 type PaxOption = { _id: string; fullName: string; passportNumber: string; paxCode: string; clientType: string; agentId?: { _id: string } };
 type AgentOption = { _id: string; name: string; agentCode: string };
-type VendorOption = { _id: string; name: string; category: string };
+type VendorOption = { _id: string; name: string; category: string; advanceBalance?: number };
 type UmrahGroupOption = { _id: string; groupName: string; groupCode: string; packageName: string };
+
+type ServiceLineRow = {
+  key: string;
+  sourceTaskId?: string;
+  serviceType: string;
+  description: string;
+  quantity: string;
+  unitPrice: string;
+  discount: string;
+  tax: string;
+  serviceDate: string;
+};
 
 type InvoiceRow = {
   _id: string;
   invoiceNo: string;
   purposeCode: string;
   purposeName: string;
+  approvalStatus?: "draft" | "pending_approval" | "approved" | "rejected" | "cancelled";
+  source?: string;
   passengerId?: { _id: string; fullName: string; passportNumber: string; paxCode: string };
   agentId?: { _id: string; name: string };
   clientType: string;
@@ -63,6 +81,9 @@ export default function SmartDynamicInvoicesPage() {
   const [q, setQ] = useState("");
   const [purposeFilter, setPurposeFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [approvalFilter, setApprovalFilter] = useState("");
+  const [approvalCounts, setApprovalCounts] = useState({ draft: 0, pending_approval: 0, approved: 0, rejected: 0 });
+  const [canApprove, setCanApprove] = useState(false);
   const [overdueOnly, setOverdueOnly] = useState(false);
   const [banner, setBanner] = useState<{ tone: "success" | "error"; message: string } | null>(null);
 
@@ -88,8 +109,10 @@ export default function SmartDynamicInvoicesPage() {
   const [initPayerAgentId, setInitPayerAgentId] = useState("");
   const [transactionRef, setTransactionRef] = useState("");
 
-  const [vendorId, setVendorId] = useState("");
-  const [vendorCost, setVendorCost] = useState("");
+  const [vendorRows, setVendorRows] = useState<VendorCostDraftRow[]>([]);
+  const [serviceLines, setServiceLines] = useState<ServiceLineRow[]>([]);
+  const [importingPax, setImportingPax] = useState(false);
+  const [saveApprovalMode, setSaveApprovalMode] = useState<"approved" | "pending_approval" | "draft">("approved");
   const [commissionPreview, setCommissionPreview] = useState<{ amount: number; reason?: string; rule?: { commissionType?: string; commissionValue?: number } | null } | null>(null);
   const [commissionOverride, setCommissionOverride] = useState("");
   const [commissionOverrideReason, setCommissionOverrideReason] = useState("");
@@ -105,6 +128,7 @@ export default function SmartDynamicInvoicesPage() {
       if (q.trim()) qs.set("q", q.trim());
       if (purposeFilter) qs.set("purposeCode", purposeFilter);
       if (statusFilter) qs.set("paymentStatus", statusFilter);
+      if (approvalFilter) qs.set("approvalStatus", approvalFilter);
       if (overdueOnly) qs.set("overdueOnly", "1");
 
       const [invRes, purRes, paxRes, agRes, vndRes, umrRes] = await Promise.all([
@@ -119,6 +143,8 @@ export default function SmartDynamicInvoicesPage() {
         const ij = await invRes.json();
         setRows(ij.data || []);
         setCanApplyDiscount(Boolean(ij.canApplyDiscount));
+        setCanApprove(Boolean(ij.canApprove));
+        if (ij.approvalCounts) setApprovalCounts(ij.approvalCounts);
       }
       if (purRes.ok) setPurposes((await purRes.json()).data || []);
       if (paxRes.ok) setPassengers((await paxRes.json()).data || []);
@@ -136,6 +162,103 @@ export default function SmartDynamicInvoicesPage() {
     }, 0);
     return () => clearTimeout(timer);
   }, [load]);
+
+  async function quickApproveInvoice(inv: InvoiceRow) {
+    try {
+      const res = await fetch(`/api/travel/invoices/${inv._id}/approval`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "approve" }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || json.error || "Approval failed");
+      setBanner({ tone: "success", message: `Invoice ${inv.invoiceNo} approved & posted to ledgers.` });
+      await load();
+    } catch (err) {
+      setBanner({ tone: "error", message: err instanceof Error ? err.message : "Approval failed" });
+    }
+  }
+
+  async function importFromPassengerServices() {
+    if (!passengerId) {
+      setBanner({ tone: "error", message: "Select a passenger first to import unbilled services." });
+      return;
+    }
+    setImportingPax(true);
+    try {
+      const res = await fetch(`/api/travel/passengers/${passengerId}/service-billing`, { cache: "no-store" });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.message || json.error || "Could not fetch passenger services");
+      const stageItems = (json.data?.stageItems || []) as Array<Record<string, unknown>>;
+      const unbilled = stageItems.filter(
+        (s) => !s.isBilledApproved && (Number(s.clientPrice || 0) > 0 || (Array.isArray(s.vendorItems) && s.vendorItems.length > 0)),
+      );
+      if (unbilled.length === 0) {
+        setBanner({ tone: "error", message: "No unbilled service pricing or vendor bills found for this passenger yet." });
+        return;
+      }
+
+      const importedLines: ServiceLineRow[] = unbilled.map((s, idx) => ({
+        key: `imp-${idx}-${String(s.taskId || idx)}`,
+        sourceTaskId: String(s.taskId || ""),
+        serviceType: String(s.serviceCode || s.taskType || "other"),
+        description: String(s.label || s.taskType || "Service"),
+        quantity: "1",
+        unitPrice: String(Number(s.clientPrice || 0)),
+        discount: String(Number(s.discount || 0)),
+        tax: String(Number(s.tax || 0)),
+        serviceDate: s.serviceDate ? String(s.serviceDate).slice(0, 10) : new Date().toISOString().slice(0, 10),
+      }));
+
+      const importedVendors: VendorCostDraftRow[] = [];
+      let totalClientPaid = 0;
+      for (const s of unbilled) {
+        totalClientPaid += Number(s.clientPaidNow || 0);
+        for (const v of (s.vendorItems as Array<Record<string, unknown>>) || []) {
+          importedVendors.push({
+            key: `iv-${importedVendors.length}-${String(v.vendorBillId || importedVendors.length)}`,
+            vendorId: String(v.vendorId || ""),
+            serviceType: String(v.serviceType || s.serviceCode || "other"),
+            description: String(v.description || `${String(s.label || "")} vendor cost`),
+            vendorRef: String(v.vendorRef || ""),
+            totalCost: String(Number(v.totalCost || 0)),
+            previouslyPaid: String(Number(v.previouslyPaid || 0)),
+            newPayAmount: "0",
+            paymentMethod: "cash",
+            bankAccountId: "",
+            paymentDate: new Date().toISOString().slice(0, 10),
+            transactionRef: "",
+            notes: String(v.notes || ""),
+            existingVendorBillId: v.vendorBillId ? String(v.vendorBillId) : undefined,
+            existingVendorBillNo: String(v.vendorBillNo || ""),
+          });
+        }
+      }
+
+      setServiceLines(importedLines);
+      if (importedVendors.length) setVendorRows(importedVendors);
+      const sumSub = importedLines.reduce((acc, l) => acc + Number(l.unitPrice || 0) * Number(l.quantity || 1), 0);
+      const sumDisc = importedLines.reduce((acc, l) => acc + Number(l.discount || 0), 0);
+      const sumTax = importedLines.reduce((acc, l) => acc + Number(l.tax || 0), 0);
+      setSubtotal(String(sumSub));
+      setDiscount(String(sumDisc));
+      setTax(String(sumTax));
+      if (totalClientPaid > 0 && Number(initPayAmt || 0) === 0) setInitPayAmt(String(totalClientPaid));
+
+      const multiPurpose = purposes.find((p) => p.code === "multi_service") || purposes[0];
+      if (importedLines.length > 1 && multiPurpose) {
+        setPurposeId(multiPurpose._id);
+      } else if (importedLines.length === 1) {
+        const matched = purposes.find((p) => p.code === importedLines[0].serviceType);
+        if (matched) setPurposeId(matched._id);
+      }
+      setBanner({ tone: "success", message: `Imported ${importedLines.length} unbilled service(s) & ${importedVendors.length} vendor allocation(s).` });
+    } catch (err) {
+      setBanner({ tone: "error", message: err instanceof Error ? err.message : "Import failed" });
+    } finally {
+      setImportingPax(false);
+    }
+  }
 
   const activePurpose = useMemo(
     () => purposes.find((p) => p._id === purposeId) || null,
@@ -184,8 +307,9 @@ export default function SmartDynamicInvoicesPage() {
     setInitAccountId("");
     setInitPayerAgentId("");
     setTransactionRef("");
-    setVendorId("");
-    setVendorCost("");
+    setVendorRows([]);
+    setServiceLines([]);
+    setSaveApprovalMode(canApprove ? "approved" : "draft");
     setInvKey(newIdempotencyKey("inv"));
     setCreateOpen(true);
   }
@@ -196,8 +320,32 @@ export default function SmartDynamicInvoicesPage() {
       setBanner({ tone: "error", message: `Select an active ${TRAVEL_PAYMENT_METHOD_LABELS[initPayMethod]} account for this payment.` });
       return;
     }
+    for (const vr of vendorRows) {
+      if (Number(vr.newPayAmount || 0) > 0 && vr.paymentMethod !== "cash" && !vr.bankAccountId) {
+        setBanner({ tone: "error", message: `Select a payment account for Vendor payment (${vr.description || vr.serviceType}).` });
+        return;
+      }
+    }
     setSaving(true);
     try {
+      const validVendorEntries = vendorRows
+        .filter((vr) => vr.vendorId && Number(vr.totalCost || 0) > 0)
+        .map((vr) => ({
+          vendorId: vr.vendorId,
+          serviceType: vr.serviceType,
+          description: vr.description,
+          vendorRef: vr.vendorRef,
+          totalCost: Number(vr.totalCost || 0),
+          previouslyPaid: Number(vr.previouslyPaid || 0),
+          newPayAmount: Number(vr.newPayAmount || 0),
+          paymentMethod: vr.paymentMethod,
+          bankAccountId: vr.paymentMethod !== "cash" ? vr.bankAccountId : undefined,
+          paymentDate: vr.paymentDate,
+          transactionRef: vr.transactionRef,
+          notes: vr.notes,
+          existingVendorBillId: vr.existingVendorBillId,
+        }));
+
       const res = await fetch("/api/travel/invoices", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -208,6 +356,19 @@ export default function SmartDynamicInvoicesPage() {
           agentId: clientType === "agent" ? agentId : undefined,
           umrahGroupId: activePurpose?.code === "umrah" && umrahGroupId ? umrahGroupId : undefined,
           serviceDetails: details,
+          serviceItems: serviceLines.length
+            ? serviceLines.map((l) => ({
+                sourceTaskId: l.sourceTaskId,
+                serviceType: l.serviceType,
+                description: l.description,
+                quantity: Number(l.quantity || 1),
+                unitPrice: Number(l.unitPrice || 0),
+                discount: Number(l.discount || 0),
+                tax: Number(l.tax || 0),
+                serviceDate: l.serviceDate,
+              }))
+            : undefined,
+          approvalStatus: saveApprovalMode,
           subtotal: Number(subtotal || 0),
           discount: Number(discount || 0),
           tax: Number(tax || 0),
@@ -224,10 +385,7 @@ export default function SmartDynamicInvoicesPage() {
                   payerAgentId: initPayerAgentId || undefined,
                 }
               : undefined,
-          vendorCostEntry:
-            vendorId && Number(vendorCost || 0) > 0
-              ? { vendorId, totalCost: Number(vendorCost) }
-              : undefined,
+          vendorEntries: validVendorEntries,
           commissionOverride:
             commissionOverride !== ""
               ? { amount: Number(commissionOverride), reason: commissionOverrideReason }
@@ -237,7 +395,7 @@ export default function SmartDynamicInvoicesPage() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.message || json.error || "Invoice creation failed");
       setCreateOpen(false);
-      setBanner({ tone: "success", message: `Invoice ${json.data?.invoiceNo} created.` });
+      setBanner({ tone: "success", message: `Invoice ${json.data?.invoiceNo} (${saveApprovalMode.replace("_", " ")}) saved.` });
       await load();
     } catch (err) {
       setBanner({ tone: "error", message: err instanceof Error ? err.message : "Error" });
@@ -277,6 +435,25 @@ export default function SmartDynamicInvoicesPage() {
 
       {banner ? <AlertBanner tone={banner.tone} message={banner.message} onClose={() => setBanner(null)} /> : null}
 
+      <div className="flex flex-wrap items-center gap-2 no-print">
+        {[
+          { key: "", label: `All Invoices (${approvalCounts.draft + approvalCounts.pending_approval + approvalCounts.approved + approvalCounts.rejected})` },
+          { key: "draft", label: `Draft (${approvalCounts.draft})` },
+          { key: "pending_approval", label: `Pending Approval (${approvalCounts.pending_approval})` },
+          { key: "approved", label: `Approved (${approvalCounts.approved})` },
+          { key: "rejected", label: `Rejected (${approvalCounts.rejected})` },
+        ].map((chip) => (
+          <button
+            key={chip.key}
+            type="button"
+            onClick={() => setApprovalFilter(chip.key)}
+            className={`gp-btn text-xs ${approvalFilter === chip.key ? "gp-btn-primary" : "gp-btn-ghost"}`}
+          >
+            {chip.label}
+          </button>
+        ))}
+      </div>
+
       <div className="dash-panel grid gap-2 p-3 sm:grid-cols-2 lg:grid-cols-4 no-print">
         <div className="relative">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]" />
@@ -314,7 +491,8 @@ export default function SmartDynamicInvoicesPage() {
                 <th>Total</th>
                 <th>Paid</th>
                 <th>Outstanding / Due Date</th>
-                <th>Status</th>
+                <th>Approval</th>
+                <th>Payment</th>
                 <th className="no-print">Actions</th>
               </tr>
             </thead>
@@ -354,6 +532,9 @@ export default function SmartDynamicInvoicesPage() {
                       </p>
                     ) : null}
                   </td>
+                  <td>
+                    <TravelStatusBadge status={inv.approvalStatus || "approved"} />
+                  </td>
                   <td><TravelStatusBadge status={inv.paymentStatus} /></td>
                   <td className="no-print">
                     <div className="flex items-center gap-1">
@@ -363,7 +544,17 @@ export default function SmartDynamicInvoicesPage() {
                       <a href={`/api/travel/invoices/${inv._id}/pdf`} target="_blank" rel="noreferrer" className="gp-btn gp-btn-ghost" title="Download PDF">
                         <FileDown className="h-3.5 w-3.5" />
                       </a>
-                      {inv.outstandingAmount > 0 ? (
+                      {canApprove && (inv.approvalStatus === "draft" || inv.approvalStatus === "pending_approval") ? (
+                        <button
+                          type="button"
+                          className="gp-btn gp-btn-primary text-xs !bg-emerald-600 hover:!bg-emerald-700"
+                          onClick={() => void quickApproveInvoice(inv)}
+                          title="Approve & Post to Ledgers"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Approve
+                        </button>
+                      ) : null}
+                      {inv.outstandingAmount > 0 && inv.approvalStatus !== "rejected" && inv.approvalStatus !== "cancelled" ? (
                         <button
                           type="button"
                           className="gp-btn gp-btn-primary text-xs"
@@ -418,6 +609,17 @@ export default function SmartDynamicInvoicesPage() {
                 <option value="">-- Select Passenger --</option>
                 {passengers.map((p) => <option key={p._id} value={p._id}>{p.fullName} ({p.passportNumber})</option>)}
               </select>
+              {passengerId ? (
+                <button
+                  type="button"
+                  disabled={importingPax}
+                  onClick={() => void importFromPassengerServices()}
+                  className="mt-1 inline-flex items-center gap-1 text-xs font-bold text-[#0284C7] hover:underline cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {importingPax ? "Importing services..." : "Import Unbilled Services from Passport / Pax"}
+                </button>
+              ) : null}
             </Field>
             <Field label="Client Mode">
               <select className="gp-input" value={clientType} onChange={(e) => setClientType(e.target.value as "direct" | "walk_in" | "agent")}>
@@ -461,6 +663,107 @@ export default function SmartDynamicInvoicesPage() {
                 purposeCode={activePurpose.code}
                 idPrefix="invoice-purpose"
               />
+            </div>
+          ) : null}
+
+          {serviceLines.length > 0 ? (
+            <div className="rounded-xl border border-sky-200 bg-[#F0F9FF]/60 p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-extrabold uppercase tracking-wider text-[#0284C7]">
+                  Multi-Service Line Breakdown ({serviceLines.length})
+                </p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setServiceLines((prev) => [
+                      ...prev,
+                      {
+                        key: `sl-${Date.now()}`,
+                        serviceType: "other",
+                        description: "",
+                        quantity: "1",
+                        unitPrice: "0",
+                        discount: "0",
+                        tax: "0",
+                        serviceDate: new Date().toISOString().slice(0, 10),
+                      },
+                    ])
+                  }
+                  className="text-xs font-bold text-[#0284C7] hover:underline cursor-pointer"
+                >
+                  + Add Service Line
+                </button>
+              </div>
+              <div className="space-y-1.5">
+                {serviceLines.map((line) => (
+                  <div key={line.key} className="grid gap-2 rounded-lg border border-[#E2E8F0] bg-white p-2 sm:grid-cols-6 items-end">
+                    <Field label="Service" className="sm:col-span-2">
+                      <input
+                        className="gp-input text-xs"
+                        value={line.description}
+                        onChange={(e) =>
+                          setServiceLines((prev) => prev.map((x) => (x.key === line.key ? { ...x, description: e.target.value } : x)))
+                        }
+                      />
+                    </Field>
+                    <Field label="Price (BDT)">
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        className="gp-input text-xs font-bold"
+                        value={line.unitPrice}
+                        onChange={(e) => {
+                          const next = serviceLines.map((x) => (x.key === line.key ? { ...x, unitPrice: e.target.value } : x));
+                          setServiceLines(next);
+                          setSubtotal(String(next.reduce((s, r) => s + Number(r.unitPrice || 0) * Number(r.quantity || 1), 0)));
+                        }}
+                      />
+                    </Field>
+                    <Field label="Discount">
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        className="gp-input text-xs"
+                        value={line.discount}
+                        onChange={(e) => {
+                          const next = serviceLines.map((x) => (x.key === line.key ? { ...x, discount: e.target.value } : x));
+                          setServiceLines(next);
+                          setDiscount(String(next.reduce((s, r) => s + Number(r.discount || 0), 0)));
+                        }}
+                      />
+                    </Field>
+                    <Field label="Tax">
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        className="gp-input text-xs"
+                        value={line.tax}
+                        onChange={(e) => {
+                          const next = serviceLines.map((x) => (x.key === line.key ? { ...x, tax: e.target.value } : x));
+                          setServiceLines(next);
+                          setTax(String(next.reduce((s, r) => s + Number(r.tax || 0), 0)));
+                        }}
+                      />
+                    </Field>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = serviceLines.filter((x) => x.key !== line.key);
+                        setServiceLines(next);
+                        if (next.length) {
+                          setSubtotal(String(next.reduce((s, r) => s + Number(r.unitPrice || 0) * Number(r.quantity || 1), 0)));
+                        }
+                      }}
+                      className="gp-btn gp-btn-ghost text-xs text-rose-700"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           ) : null}
 
@@ -534,22 +837,47 @@ export default function SmartDynamicInvoicesPage() {
                   <Field label="Transaction Ref *"><input className="gp-input" required value={transactionRef} onChange={(e) => setTransactionRef(e.target.value)} /></Field>
                 </>
               ) : null}
-              <Field label="Linked Vendor (Optional)">
-                <select className="gp-input" value={vendorId} onChange={(e) => setVendorId(e.target.value)}>
-                  <option value="">-- No Vendor Cost --</option>
-                  {vendors.map((v) => <option key={v._id} value={v._id}>{v.name} ({v.category})</option>)}
-                </select>
-              </Field>
-              <Field label="Vendor Cost (BDT)">
-                <input type="number" min="0" step="0.01" className="gp-input" value={vendorCost} onChange={(e) => setVendorCost(e.target.value)} placeholder="0" />
-              </Field>
             </div>
             <Field label="Notes"><input className="gp-input" value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
           </div>
 
-          <div className="flex justify-end gap-2">
-            <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setCreateOpen(false)}>Cancel</button>
-            <button type="submit" disabled={saving || (Number(initPayAmt || 0) > 0 && initPayMethod !== "cash" && !initAccountId)} className="gp-btn gp-btn-primary">{saving ? "Creating..." : "Create Invoice"}</button>
+          <MultiVendorCostEditor
+            title="Vendor Cost & Payment Management"
+            addButtonLabel="+ Add Vendor"
+            vendors={vendors}
+            rows={vendorRows}
+            onChange={setVendorRows}
+            defaultServiceType={activePurpose?.code || "other"}
+            netClientTotal={totalNet}
+            agentCommission={commissionPreview?.amount || 0}
+            enabled={createOpen}
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] pt-3">
+            <div className="flex items-center gap-2 text-xs">
+              <span className="font-bold text-[#334155]">Workflow Action:</span>
+              <select
+                className="gp-input !min-h-[36px] !py-1 text-xs font-semibold"
+                value={saveApprovalMode}
+                onChange={(e) => setSaveApprovalMode(e.target.value as "approved" | "pending_approval" | "draft")}
+              >
+                <option value="draft">Save as Draft (No GL Posting Yet)</option>
+                <option value="pending_approval">Submit for Admin Approval</option>
+                {canApprove ? <option value="approved">Create &amp; Approve Immediately</option> : null}
+              </select>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setCreateOpen(false)}>Cancel</button>
+              <button type="submit" disabled={saving || (Number(initPayAmt || 0) > 0 && initPayMethod !== "cash" && !initAccountId)} className="gp-btn gp-btn-primary">
+                {saving
+                  ? "Saving..."
+                  : saveApprovalMode === "draft"
+                    ? "Save Draft Invoice"
+                    : saveApprovalMode === "pending_approval"
+                      ? "Submit for Approval"
+                      : "Create & Approve"}
+              </button>
+            </div>
           </div>
         </form>
       </Modal>

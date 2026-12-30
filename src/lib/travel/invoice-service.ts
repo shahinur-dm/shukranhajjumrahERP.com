@@ -34,8 +34,37 @@ import {
   UmrahGroup,
   UmrahGroupMember,
   VendorBill,
+  VendorPayment,
   WorkPurpose,
 } from "@/models/travel";
+
+export type ServiceItemInput = {
+  sourceTaskId?: string;
+  serviceType: string;
+  description?: string;
+  quantity?: number;
+  unitPrice: number;
+  discount?: number;
+  tax?: number;
+  serviceDate?: string;
+};
+
+export type VendorCostRowInput = {
+  vendorId: string;
+  serviceType?: string;
+  description?: string;
+  vendorRef?: string;
+  totalCost: number;
+  previouslyPaid?: number;
+  newPayAmount?: number;
+  paymentMethod?: TravelPaymentMethod;
+  bankAccountId?: string;
+  paymentDate?: string;
+  transactionRef?: string;
+  notes?: string;
+  dueDate?: string;
+  existingVendorBillId?: string;
+};
 
 export type PassengerShareInput = {
   passengerId: string;
@@ -102,6 +131,10 @@ export type CreateInvoiceInput = {
     description?: string;
     dueDate?: string;
   };
+  vendorEntries?: VendorCostRowInput[];
+  serviceItems?: ServiceItemInput[];
+  approvalStatus?: "draft" | "pending_approval" | "approved";
+  source?: "manual" | "pax_auto" | "umrah_group" | "hajj" | "sales_bridge";
   actorId: string;
   actorName: string;
   commissionOverride?: { amount?: number; reason?: string };
@@ -325,259 +358,367 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
   }
   const initialPayerAgentId = await resolvePayerAgentId(input.initialPayment?.payerAgentId);
 
-  if (input.vendorCostEntry && roundMoney(input.vendorCostEntry.totalCost) > 0) {
-    const vendor = await TravelVendor.findOne({
-      _id: input.vendorCostEntry.vendorId,
-      isDeleted: false,
-    }).lean();
-    if (!vendor) throw new Error("vendor_not_found");
+  const normalizedVendors: VendorCostRowInput[] = (
+    Array.isArray(input.vendorEntries) && input.vendorEntries.length > 0
+      ? input.vendorEntries
+      : input.vendorCostEntry && roundMoney(input.vendorCostEntry.totalCost) > 0
+        ? [{ vendorId: input.vendorCostEntry.vendorId, totalCost: input.vendorCostEntry.totalCost, description: input.vendorCostEntry.description, dueDate: input.vendorCostEntry.dueDate, serviceType: purpose.code }]
+        : []
+  ).filter((v) => v.vendorId && roundMoney(v.totalCost) > 0);
+
+  const vendorNameMap = new Map<string, string>();
+  if (normalizedVendors.length > 0) {
+    const vIds = Array.from(new Set(normalizedVendors.map((v) => String(v.vendorId))));
+    const foundVendors = await TravelVendor.find({ _id: { $in: vIds }, isDeleted: false }).select("name").lean() as Array<{ _id: unknown; name?: string }>;
+    if (foundVendors.length !== vIds.length) throw new Error("vendor_not_found");
+    for (const fv of foundVendors) vendorNameMap.set(String(fv._id), String(fv.name || ""));
   }
+
+  const targetApproval: "draft" | "pending_approval" | "approved" =
+    input.approvalStatus === "draft" || input.approvalStatus === "pending_approval"
+      ? input.approvalStatus
+      : "approved";
+
+  const normalizedServiceItems = (input.serviceItems || []).map((item) => {
+    const qty = Number.isFinite(Number(item.quantity)) && Number(item.quantity) > 0 ? Number(item.quantity) : 1;
+    const unitPrice = roundMoney(item.unitPrice || 0);
+    const disc = roundMoney(item.discount || 0);
+    const tx = roundMoney(item.tax || 0);
+    const net = roundMoney(Math.max(0, qty * unitPrice - disc + tx));
+    return {
+      sourceTaskId: item.sourceTaskId && mongoose.isValidObjectId(item.sourceTaskId) ? item.sourceTaskId : undefined,
+      serviceType: String(item.serviceType || purpose.code),
+      description: String(item.description || "").trim(),
+      quantity: qty,
+      unitPrice,
+      discount: disc,
+      tax: tx,
+      netAmount: net,
+      serviceDate: item.serviceDate ? new Date(item.serviceDate) : undefined,
+    };
+  });
 
   try {
     const result = await runInTransaction(async (session?: ClientSession) => {
       const invoiceNo = await nextTravelCode("travel_invoice_no", "SHU-INV", session);
-    const invoiceDate = input.invoiceDate ? new Date(input.invoiceDate) : new Date();
-    const dueDate = input.dueDate ? new Date(input.dueDate) : undefined;
+      const invoiceDate = input.invoiceDate ? new Date(input.invoiceDate) : new Date();
+      const dueDate = input.dueDate ? new Date(input.dueDate) : undefined;
 
-    const [created] = await TravelInvoice.create(
-      [
-        {
-          invoiceNo,
-          purposeId: purpose._id,
-          purposeCode: purpose.code,
-          purposeName: purpose.name,
-          passengerId: passenger._id,
-          clientType,
-          agentId: resolvedAgentId || undefined,
-          umrahGroupId: input.umrahGroupId || undefined,
-          hajjRegistrationId: input.hajjRegistrationId || undefined,
-          salesOrderId: input.salesOrderId || undefined,
-          serviceDetails: details,
-          ...(shareDocs.length ? { passengerShares: shareDocs } : {}),
-          subtotal: calc.subtotal,
-          discount: calc.discount,
-          tax: calc.tax,
-          totalAmount: calc.totalAmount,
-          paidAmount: calc.paidAmount,
-          outstandingAmount: calc.outstandingAmount,
-          paymentStatus: calc.paymentStatus,
-          revenueRecognitionMode: recognitionMode,
-          deferredRevenueAmount: recognitionMode === "completion" ? roundMoney(calc.subtotal - calc.discount) : 0,
-          invoiceDate,
-          dueDate,
-          notes: input.notes || "",
-          idempotencyKey: input.idempotencyKey || undefined,
-          createdBy: input.actorId,
-        },
-      ],
-      session ? { session } : undefined,
-    );
+      const vendorAllocationDocs = normalizedVendors.map((v) => ({
+        vendorId: v.vendorId,
+        vendorName: vendorNameMap.get(String(v.vendorId)) || "",
+        serviceType: v.serviceType || purpose.code,
+        description: String(v.description || `${purpose.name} vendor cost (${invoiceNo})`).trim(),
+        vendorRef: String(v.vendorRef || "").trim(),
+        totalCost: roundMoney(v.totalCost),
+        previouslyPaid: roundMoney(v.previouslyPaid || 0),
+        initialPayAmount: roundMoney(v.newPayAmount || 0),
+        initialPayMethod: v.paymentMethod || "cash",
+        initialBankAccountId: v.bankAccountId || null,
+        initialPaymentDate: v.paymentDate ? new Date(v.paymentDate) : invoiceDate,
+        initialPaymentRef: String(v.transactionRef || "").trim(),
+        notes: String(v.notes || "").trim(),
+        vendorBillId: v.existingVendorBillId && mongoose.isValidObjectId(v.existingVendorBillId) ? v.existingVendorBillId : null,
+      }));
 
-    if (calc.totalAmount > 0) {
-      if (shareDocs.length) {
-        const billEntries = shareDocs
-          .filter((share) => Number(share.totalAmount || 0) > 0)
-          .map((share) => ({
-            agentId: resolvedAgentId || undefined,
-            clientType,
-            passengerId: share.passengerId,
-            invoiceId: created._id,
-            entryType: "bill",
-            debit: roundMoney(Number(share.totalAmount || 0)),
-            credit: 0,
-            referenceNo: invoiceNo,
-            note: `${purpose.name} invoice share for ${String(share.passengerName || passenger.fullName)}`,
-            entryDate: invoiceDate,
-            idempotencyKey: `bill-${String(created._id)}-${String(share._id)}`,
-            createdBy: input.actorId,
-          }));
-        if (billEntries.length) {
-          await AgentLedgerEntry.create(billEntries, session ? { session, ordered: true } : undefined);
-        }
-      } else {
-        await AgentLedgerEntry.create(
-          [
-            {
-              agentId: resolvedAgentId || undefined,
-              clientType,
-              passengerId: passenger._id,
-              invoiceId: created._id,
-              entryType: "bill",
-              debit: calc.totalAmount,
-              credit: 0,
-              referenceNo: invoiceNo,
-              note: `${purpose.name} invoice for ${passenger.fullName}`,
-              entryDate: invoiceDate,
-              idempotencyKey: `bill-${created._id}`,
-              createdBy: input.actorId,
-            },
-          ],
-          session ? { session } : undefined,
-        );
-      }
-    }
-
-    await postTravelJournal({
-      postingKey: `invoice:${String(created._id)}:issue`,
-      action: "issue",
-      sourceType: "TravelInvoice",
-      sourceId: String(created._id),
-      sourceNo: invoiceNo,
-      entryDate: invoiceDate,
-      memo: `Invoice ${invoiceNo} — ${purpose.name}`,
-      lines: recognitionMode === "completion"
-        ? [
-            { role: "receivable", debit: calc.totalAmount, memo: `Invoice due ${invoiceNo}` },
-            { role: "deferredRevenue", credit: roundMoney(calc.subtotal - calc.discount), memo: `Deferred revenue ${invoiceNo}` },
-            ...(calc.tax > 0 ? [{ role: "taxPayable" as const, credit: calc.tax, memo: "Invoice tax" }] : []),
-          ]
-        : [
-            { role: "receivable", debit: calc.totalAmount, memo: `Invoice due ${invoiceNo}` },
-            { role: purpose.code === "air_ticket" ? "ticketRevenue" : "revenue", credit: calc.subtotal, memo: `${purpose.name} revenue` },
-            ...(calc.discount > 0 ? [{ role: "discount" as const, debit: calc.discount, memo: "Invoice discount" }] : []),
-            ...(calc.tax > 0 ? [{ role: "taxPayable" as const, credit: calc.tax, memo: "Invoice tax" }] : []),
-          ],
-      meta: {
-        invoiceNo,
-        purposeCode: purpose.code,
-        purposeName: purpose.name,
-        passengerId: String(passenger._id),
-        clientType,
-        agentId: resolvedAgentId || null,
-        subtotal: calc.subtotal,
-        discount: calc.discount,
-        tax: calc.tax,
-        totalAmount: calc.totalAmount,
-        umrahGroupId: input.umrahGroupId || null,
-        hajjRegistrationId: input.hajjRegistrationId || null,
-      },
-      actorId: input.actorId,
-      actorName: input.actorName,
-      session,
-      optional: true,
-    });
-
-    if (initialPaid > 0 && input.initialPayment) {
-      const receiptNo = await nextTravelCode("travel_receipt_no", "SHU-RCP", session);
-      const payDate = input.initialPayment.paymentDate
-        ? new Date(input.initialPayment.paymentDate)
-        : invoiceDate;
-      const payMethod = normalizeTravelPaymentMethod(input.initialPayment.method);
-      const wallet = await resolvePaymentAccount({
-        method: payMethod,
-        bankAccountId: input.initialPayment.bankAccountId,
-        session,
-      });
-      const walletSnap = payMethod !== "cash" ? paymentAccountSnapshot(wallet) : null;
-      const [payDoc] = await TravelPayment.create(
+      const [created] = await TravelInvoice.create(
         [
           {
-            receiptNo,
-            invoiceId: created._id,
+            invoiceNo,
+            purposeId: purpose._id,
+            purposeCode: purpose.code,
+            purposeName: purpose.name,
             passengerId: passenger._id,
             clientType,
             agentId: resolvedAgentId || undefined,
-            payerAgentId: initialPayerAgentId,
-            amount: initialPaid,
-            method: payMethod,
-            ...(initialShareAllocations.length
-              ? {
-                  passengerAllocations: initialShareAllocations,
-                  passengerAllocationPolicy: input.initialPayment?.passengerAllocations?.length ? "manual" : "auto_share_order",
-                }
-              : {}),
-            bankAccountId: walletSnap?.bankAccountId,
-            bankName: walletSnap?.bankName || "",
-            bankAccount: walletSnap?.bankAccount || "",
-            transactionRef: input.initialPayment.transactionRef || "",
-            paymentDate: payDate,
-            note: input.initialPayment.note || "",
-            idempotencyKey: `init-pay-${created._id}`,
+            umrahGroupId: input.umrahGroupId || undefined,
+            hajjRegistrationId: input.hajjRegistrationId || undefined,
+            salesOrderId: input.salesOrderId || undefined,
+            serviceDetails: details,
+            ...(shareDocs.length ? { passengerShares: shareDocs } : {}),
+            approvalStatus: targetApproval,
+            source: input.source || "manual",
+            submittedAt: targetApproval === "pending_approval" ? new Date() : null,
+            submittedBy: targetApproval === "pending_approval" ? input.actorId : null,
+            approvedAt: targetApproval === "approved" ? new Date() : null,
+            approvedBy: targetApproval === "approved" ? input.actorId : null,
+            approvedByName: targetApproval === "approved" ? input.actorName : "",
+            serviceItems: normalizedServiceItems,
+            vendorAllocations: vendorAllocationDocs,
+            commissionPlan: input.commissionOverride
+              ? { amount: Number(input.commissionOverride.amount || 0), overrideReason: input.commissionOverride.reason || "", commissionType: "manual" }
+              : null,
+            subtotal: calc.subtotal,
+            discount: calc.discount,
+            tax: calc.tax,
+            totalAmount: calc.totalAmount,
+            paidAmount: calc.paidAmount,
+            outstandingAmount: calc.outstandingAmount,
+            paymentStatus: calc.paymentStatus,
+            revenueRecognitionMode: recognitionMode,
+            deferredRevenueAmount: recognitionMode === "completion" ? roundMoney(calc.subtotal - calc.discount) : 0,
+            invoiceDate,
+            dueDate,
+            notes: input.notes || "",
+            idempotencyKey: input.idempotencyKey || undefined,
             createdBy: input.actorId,
           },
         ],
         session ? { session } : undefined,
       );
-      await postAccountMovement({
-        account: wallet,
-        direction: "in",
-        amount: initialPaid,
-        sourceType: "travel_invoice_payment",
-        sourceId: payDoc._id,
-        sourceNo: receiptNo,
-        referenceType: "invoice",
-        referenceId: created._id,
-        referenceNo: invoiceNo,
-        transactionRef: input.initialPayment.transactionRef || "",
-        entryDate: payDate,
-        note: input.initialPayment.note || `Payment for ${invoiceNo}`,
-        actorId: input.actorId,
-        actorName: input.actorName,
-        session,
-      });
 
-      const initialLedgerEntries = initialShareAllocations.length
-        ? initialShareAllocations.map((allocation) => ({
-            agentId: resolvedAgentId || undefined,
-            clientType,
-            passengerId: allocation.passengerId,
-            invoiceId: created._id,
-            paymentId: payDoc._id,
-            entryType: "payment",
-            debit: 0,
-            credit: allocation.amount,
-            referenceNo: receiptNo,
-            note: `Payment via ${payDoc.method} (${allocation.passengerName || "passenger share"})`,
-            entryDate: payDate,
-            idempotencyKey: `pay-ledger-${String(payDoc._id)}-${allocation.shareId}`,
-            createdBy: input.actorId,
-          }))
-        : [
-            {
+      if (targetApproval === "approved" && calc.totalAmount > 0) {
+        if (shareDocs.length) {
+          const billEntries = shareDocs
+            .filter((share) => Number(share.totalAmount || 0) > 0)
+            .map((share) => ({
               agentId: resolvedAgentId || undefined,
               clientType,
-              passengerId: passenger._id,
+              passengerId: share.passengerId,
               invoiceId: created._id,
-              paymentId: payDoc._id,
-              entryType: "payment",
-              debit: 0,
-              credit: initialPaid,
-              referenceNo: receiptNo,
-              note: `Payment via ${payDoc.method}`,
-              entryDate: payDate,
-              idempotencyKey: `pay-ledger-${String(payDoc._id)}`,
+              entryType: "bill",
+              debit: roundMoney(Number(share.totalAmount || 0)),
+              credit: 0,
+              referenceNo: invoiceNo,
+              note: `${purpose.name} invoice share for ${String(share.passengerName || passenger.fullName)}`,
+              entryDate: invoiceDate,
+              idempotencyKey: `bill-${String(created._id)}-${String(share._id)}`,
               createdBy: input.actorId,
-            },
-          ];
-      if (initialLedgerEntries.length) {
-        await AgentLedgerEntry.create(initialLedgerEntries, session ? { session, ordered: true } : undefined);
+            }));
+          if (billEntries.length) {
+            await AgentLedgerEntry.create(billEntries, session ? { session, ordered: true } : undefined);
+          }
+        } else {
+          await AgentLedgerEntry.create(
+            [
+              {
+                agentId: resolvedAgentId || undefined,
+                clientType,
+                passengerId: passenger._id,
+                invoiceId: created._id,
+                entryType: "bill",
+                debit: calc.totalAmount,
+                credit: 0,
+                referenceNo: invoiceNo,
+                note: `${purpose.name} invoice for ${passenger.fullName}`,
+                entryDate: invoiceDate,
+                idempotencyKey: `bill-${created._id}`,
+                createdBy: input.actorId,
+              },
+            ],
+            session ? { session } : undefined,
+          );
+        }
       }
 
-      await postTravelJournal({
-        postingKey: `payment:${String(payDoc._id)}:receipt`,
-        action: "receipt",
-        sourceType: "TravelPayment",
-        sourceId: String(payDoc._id),
-        sourceNo: receiptNo,
-        entryDate: payDate,
-        memo: `Receipt ${receiptNo} for invoice ${invoiceNo}`,
-        lines: [
-          { walletId: String(wallet._id), debit: initialPaid, memo: `Receipt ${receiptNo}` },
-          { role: "receivable", credit: initialPaid, memo: `Invoice ${invoiceNo} settled` },
-        ],
-        meta: {
-          invoiceId: String(created._id),
-          invoiceNo,
-          passengerId: String(passenger._id),
-          payerAgentId: initialPayerAgentId || null,
+      if (targetApproval === "approved") {
+        await postTravelJournal({
+          postingKey: `invoice:${String(created._id)}:issue`,
+          action: "issue",
+          sourceType: "TravelInvoice",
+          sourceId: String(created._id),
+          sourceNo: invoiceNo,
+          entryDate: invoiceDate,
+          memo: `Invoice ${invoiceNo} — ${purpose.name}`,
+          lines: recognitionMode === "completion"
+            ? [
+                { role: "receivable", debit: calc.totalAmount, memo: `Invoice due ${invoiceNo}` },
+                { role: "deferredRevenue", credit: roundMoney(calc.subtotal - calc.discount), memo: `Deferred revenue ${invoiceNo}` },
+                ...(calc.tax > 0 ? [{ role: "taxPayable" as const, credit: calc.tax, memo: "Invoice tax" }] : []),
+              ]
+            : [
+                { role: "receivable", debit: calc.totalAmount, memo: `Invoice due ${invoiceNo}` },
+                { role: purpose.code === "air_ticket" ? "ticketRevenue" : "revenue", credit: calc.subtotal, memo: `${purpose.name} revenue` },
+                ...(calc.discount > 0 ? [{ role: "discount" as const, debit: calc.discount, memo: "Invoice discount" }] : []),
+                ...(calc.tax > 0 ? [{ role: "taxPayable" as const, credit: calc.tax, memo: "Invoice tax" }] : []),
+              ],
+          meta: {
+            invoiceNo,
+            purposeCode: purpose.code,
+            purposeName: purpose.name,
+            passengerId: String(passenger._id),
+            clientType,
+            agentId: resolvedAgentId || null,
+            subtotal: calc.subtotal,
+            discount: calc.discount,
+            tax: calc.tax,
+            totalAmount: calc.totalAmount,
+            umrahGroupId: input.umrahGroupId || null,
+            hajjRegistrationId: input.hajjRegistrationId || null,
+          },
+          actorId: input.actorId,
+          actorName: input.actorName,
+          session,
+          optional: true,
+        });
+      }
+
+      if (initialPaid > 0 && input.initialPayment) {
+        const receiptNo = await nextTravelCode("travel_receipt_no", "SHU-RCP", session);
+        const payDate = input.initialPayment.paymentDate
+          ? new Date(input.initialPayment.paymentDate)
+          : invoiceDate;
+        const payMethod = normalizeTravelPaymentMethod(input.initialPayment.method);
+        const wallet = await resolvePaymentAccount({
           method: payMethod,
-        },
-        actorId: input.actorId,
-        actorName: input.actorName,
-        session,
-        optional: true,
-      });
-    }
+          bankAccountId: input.initialPayment.bankAccountId,
+          session,
+        });
+        const walletSnap = payMethod !== "cash" ? paymentAccountSnapshot(wallet) : null;
+        const [payDoc] = await TravelPayment.create(
+          [
+            {
+              receiptNo,
+              invoiceId: created._id,
+              passengerId: passenger._id,
+              clientType,
+              agentId: resolvedAgentId || undefined,
+              payerAgentId: initialPayerAgentId,
+              amount: initialPaid,
+              method: payMethod,
+              ...(initialShareAllocations.length
+                ? {
+                    passengerAllocations: initialShareAllocations,
+                    passengerAllocationPolicy: input.initialPayment?.passengerAllocations?.length ? "manual" : "auto_share_order",
+                  }
+                : {}),
+              bankAccountId: walletSnap?.bankAccountId,
+              bankName: walletSnap?.bankName || "",
+              bankAccount: walletSnap?.bankAccount || "",
+              transactionRef: input.initialPayment.transactionRef || "",
+              paymentDate: payDate,
+              note: input.initialPayment.note || "",
+              idempotencyKey: `init-pay-${created._id}`,
+              createdBy: input.actorId,
+            },
+          ],
+          session ? { session } : undefined,
+        );
+        await postAccountMovement({
+          account: wallet,
+          direction: "in",
+          amount: initialPaid,
+          sourceType: "travel_invoice_payment",
+          sourceId: payDoc._id,
+          sourceNo: receiptNo,
+          referenceType: "invoice",
+          referenceId: created._id,
+          referenceNo: invoiceNo,
+          transactionRef: input.initialPayment.transactionRef || "",
+          entryDate: payDate,
+          note: input.initialPayment.note || `Payment for ${invoiceNo}`,
+          actorId: input.actorId,
+          actorName: input.actorName,
+          session,
+        });
+
+        if (targetApproval === "approved") {
+          const initialLedgerEntries = initialShareAllocations.length
+            ? initialShareAllocations.map((allocation) => ({
+                agentId: resolvedAgentId || undefined,
+                clientType,
+                passengerId: allocation.passengerId,
+                invoiceId: created._id,
+                paymentId: payDoc._id,
+                entryType: "payment",
+                debit: 0,
+                credit: allocation.amount,
+                referenceNo: receiptNo,
+                note: `Payment via ${payDoc.method} (${allocation.passengerName || "passenger share"})`,
+                entryDate: payDate,
+                idempotencyKey: `pay-ledger-${String(payDoc._id)}-${allocation.shareId}`,
+                createdBy: input.actorId,
+              }))
+            : [
+                {
+                  agentId: resolvedAgentId || undefined,
+                  clientType,
+                  passengerId: passenger._id,
+                  invoiceId: created._id,
+                  paymentId: payDoc._id,
+                  entryType: "payment",
+                  debit: 0,
+                  credit: initialPaid,
+                  referenceNo: receiptNo,
+                  note: `Payment via ${payDoc.method}`,
+                  entryDate: payDate,
+                  idempotencyKey: `pay-ledger-${String(payDoc._id)}`,
+                  createdBy: input.actorId,
+                },
+              ];
+          if (initialLedgerEntries.length) {
+            await AgentLedgerEntry.create(initialLedgerEntries, session ? { session, ordered: true } : undefined);
+          }
+
+          await postTravelJournal({
+            postingKey: `payment:${String(payDoc._id)}:receipt`,
+            action: "receipt",
+            sourceType: "TravelPayment",
+            sourceId: String(payDoc._id),
+            sourceNo: receiptNo,
+            entryDate: payDate,
+            memo: `Receipt ${receiptNo} for invoice ${invoiceNo}`,
+            lines: [
+              { walletId: String(wallet._id), debit: initialPaid, memo: `Receipt ${receiptNo}` },
+              { role: "receivable", credit: initialPaid, memo: `Invoice ${invoiceNo} settled` },
+            ],
+            meta: {
+              invoiceId: String(created._id),
+              invoiceNo,
+              passengerId: String(passenger._id),
+              payerAgentId: initialPayerAgentId || null,
+              method: payMethod,
+            },
+            actorId: input.actorId,
+            actorName: input.actorName,
+            session,
+            optional: true,
+          });
+        } else {
+          // Pre-approval cash/bank receipt goes into Client Advances until invoice approval
+          created.advancePayments = [
+            {
+              receiptNo,
+              amount: initialPaid,
+              method: payMethod,
+              bankAccountId: walletSnap?.bankAccountId || null,
+              bankName: walletSnap?.bankName || "",
+              bankAccount: walletSnap?.bankAccount || "",
+              transactionRef: input.initialPayment.transactionRef || "",
+              paymentDate: payDate,
+              payerAgentId: initialPayerAgentId || null,
+              note: input.initialPayment.note || "",
+              paymentId: payDoc._id,
+              allocatedOnApproval: false,
+            },
+          ];
+          await created.save(session ? { session } : undefined);
+
+          await postTravelJournal({
+            postingKey: `payment:${String(payDoc._id)}:advance_receipt`,
+            action: "advance_receipt",
+            sourceType: "TravelPayment",
+            sourceId: String(payDoc._id),
+            sourceNo: receiptNo,
+            entryDate: payDate,
+            memo: `Pre-approval advance receipt ${receiptNo} (${invoiceNo})`,
+            lines: [
+              { walletId: String(wallet._id), debit: initialPaid, memo: `Advance receipt ${receiptNo}` },
+              { role: "advances", credit: initialPaid, memo: `Client advance for ${invoiceNo}` },
+            ],
+            meta: {
+              invoiceId: String(created._id),
+              invoiceNo,
+              passengerId: String(passenger._id),
+              method: payMethod,
+            },
+            actorId: input.actorId,
+            actorName: input.actorName,
+            session,
+            optional: true,
+          });
+        }
+      }
 
     for (let index = 0; index < carriedLines.length; index += 1) {
       const line = carriedLines[index];
@@ -633,76 +774,77 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
       });
     }
 
-    if (input.vendorCostEntry && roundMoney(input.vendorCostEntry.totalCost) > 0) {
-      const billNo = await nextTravelCode("travel_vendor_bill_no", "SHU-VB", session);
-      const billState = calcBillStatus(input.vendorCostEntry.totalCost, 0);
-      const [vendorBill] = await VendorBill.create(
-        [
-          {
-            billNo,
-            vendorId: input.vendorCostEntry.vendorId,
-            passengerId: passenger._id,
+      // Materialize vendor bills & payments right away ONLY when approved immediately, OR
+      // for unapproved drafts whenever the user explicitly recorded an upfront vendor payout.
+      const materializedAllocs = [...vendorAllocationDocs];
+      if (targetApproval === "approved") {
+        const { materializeVendorAllocation } = await import("@/lib/travel/invoice-approval");
+        for (let idx = 0; idx < materializedAllocs.length; idx += 1) {
+          const mat = await materializeVendorAllocation({
+            allocation: materializedAllocs[idx],
+            index: idx,
             invoiceId: created._id,
-            serviceType: purpose.code,
-            description:
-              input.vendorCostEntry.description || `${purpose.name} vendor cost (${invoiceNo})`,
-            totalCost: billState.totalCost,
-            paidAmount: 0,
-            outstandingAmount: billState.outstandingAmount,
-            status: "unpaid",
-            billDate: invoiceDate,
-            dueDate: input.vendorCostEntry.dueDate
-              ? new Date(input.vendorCostEntry.dueDate)
-              : undefined,
-            idempotencyKey: `vb-${created._id}`,
-            createdBy: input.actorId,
-          },
-        ],
-        session ? { session } : undefined,
-      );
-      await postTravelJournal({
-        postingKey: `vendor_bill:${String(vendorBill._id)}:issue`,
-        action: "issue",
-        sourceType: "VendorBill",
-        sourceId: String(vendorBill._id),
-        sourceNo: billNo,
-        entryDate: invoiceDate,
-        memo: `Vendor bill ${billNo} for invoice ${invoiceNo}`,
-        lines: [
-          { role: "directCost", debit: billState.totalCost, memo: `${purpose.name} vendor cost` },
-          { role: "payable", credit: billState.totalCost, memo: `Vendor payable ${billNo}` },
-        ],
-        meta: {
-          billNo,
-          invoiceId: String(created._id),
-          invoiceNo,
-          passengerId: String(passenger._id),
-          vendorId: String(input.vendorCostEntry.vendorId),
-          serviceType: purpose.code,
-        },
+            invoiceNo,
+            passengerId: passenger._id,
+            purposeCode: purpose.code,
+            defaultDate: invoiceDate,
+            actorId: input.actorId,
+            actorName: input.actorName,
+            session,
+            allowInitialPayment: true,
+          });
+          if (mat.vendorBillId) materializedAllocs[idx].vendorBillId = mat.vendorBillId as never;
+        }
+        if (materializedAllocs.length) {
+          created.vendorAllocations = materializedAllocs;
+          await created.save(session ? { session } : undefined);
+        }
+      } else {
+        const { materializeVendorAllocation } = await import("@/lib/travel/invoice-approval");
+        let touched = false;
+        for (let idx = 0; idx < materializedAllocs.length; idx += 1) {
+          if (roundMoney(materializedAllocs[idx].initialPayAmount || 0) > 0 || materializedAllocs[idx].vendorBillId) {
+            const mat = await materializeVendorAllocation({
+              allocation: materializedAllocs[idx],
+              index: idx,
+              invoiceId: created._id,
+              invoiceNo,
+              passengerId: passenger._id,
+              purposeCode: purpose.code,
+              defaultDate: invoiceDate,
+              actorId: input.actorId,
+              actorName: input.actorName,
+              session,
+              allowInitialPayment: true,
+            });
+            if (mat.vendorBillId) {
+              materializedAllocs[idx].vendorBillId = mat.vendorBillId as never;
+              touched = true;
+            }
+          }
+        }
+        if (touched) {
+          created.vendorAllocations = materializedAllocs;
+          await created.save(session ? { session } : undefined);
+        }
+      }
+
+      await recordTravelAudit({
+        module: "invoices",
+        entityType: "TravelInvoice",
+        entityId: String(created._id),
+        action: "create",
+        summary: `Created ${purpose.name} invoice ${invoiceNo} (${calc.totalAmount} BDT, status: ${targetApproval})`,
+        meta: { invoiceNo, totalAmount: calc.totalAmount, paidAmount: calc.paidAmount, approvalStatus: targetApproval, vendorCount: materializedAllocs.length },
         actorId: input.actorId,
         actorName: input.actorName,
         session,
-        optional: true,
       });
-    }
 
-    await recordTravelAudit({
-      module: "invoices",
-      entityType: "TravelInvoice",
-      entityId: String(created._id),
-      action: "create",
-      summary: `Created ${purpose.name} invoice ${invoiceNo} (${calc.totalAmount} BDT)`,
-      meta: { invoiceNo, totalAmount: calc.totalAmount, paidAmount: calc.paidAmount },
-      actorId: input.actorId,
-      actorName: input.actorName,
-      session,
+      return { invoice: created.toObject(), deduplicated: false };
     });
 
-    return { invoice: created.toObject(), deduplicated: false };
-    });
-
-    if (!result.deduplicated) {
+    if (!result.deduplicated && String((result.invoice as { approvalStatus?: string })?.approvalStatus || "approved") === "approved") {
       try {
         const { applyCommissionForCreatedInvoice } = await import("@/lib/travel/commission-apply");
         await applyCommissionForCreatedInvoice({
@@ -713,6 +855,16 @@ export async function createTravelInvoiceAtomic(input: CreateInvoiceInput) {
         });
       } catch (commissionErr) {
         console.error("[invoice] commission snapshot failed", commissionErr);
+      }
+      try {
+        const { autoGenerateSettlementsForApprovedInvoice } = await import("@/lib/travel/settlement-service");
+        await autoGenerateSettlementsForApprovedInvoice({
+          invoiceId: String((result.invoice as { _id: unknown })._id),
+          actorId: input.actorId,
+          actorName: input.actorName,
+        });
+      } catch (settleErr) {
+        console.error("[invoice] auto settlement draft failed", settleErr);
       }
     }
     return result;
@@ -767,9 +919,16 @@ export async function recordTravelPaymentAtomic(input: {
         tax: number;
         paidAmount: number;
         outstandingAmount: number;
+        approvalStatus?: string;
         passengerShares?: ShareLike[];
       } | null;
       if (!existingInv) throw new Error("invoice_not_found");
+      if (existingInv.approvalStatus === "rejected" || existingInv.approvalStatus === "cancelled") {
+        throw new Error("invoice_rejected_or_cancelled");
+      }
+      if (existingInv.approvalStatus === "draft" || existingInv.approvalStatus === "pending_approval") {
+        throw new Error("invoice_approval_required");
+      }
 
       const existingShares = Array.isArray(existingInv.passengerShares) ? existingInv.passengerShares : [];
       let shareAllocations: ShareAllocation[] = [];
@@ -1105,9 +1264,16 @@ export async function recordTravelPaymentOperationAtomic(input: {
         tax: number;
         paidAmount: number;
         outstandingAmount: number;
+        approvalStatus?: string;
         passengerShares?: ShareLike[];
       } | null;
       if (!existingInv) throw new Error("invoice_not_found");
+      if (existingInv.approvalStatus === "rejected" || existingInv.approvalStatus === "cancelled") {
+        throw new Error("invoice_rejected_or_cancelled");
+      }
+      if (existingInv.approvalStatus === "draft" || existingInv.approvalStatus === "pending_approval") {
+        throw new Error("invoice_approval_required");
+      }
 
       const outstanding = roundMoney(existingInv.outstandingAmount);
       let discountAmount = 0;
@@ -1506,12 +1672,13 @@ export async function getInvoiceEditState(invoiceId: string) {
     _id: unknown;
     isVoided?: boolean;
     paidAmount?: number;
+    approvalStatus?: string;
     umrahGroupId?: unknown;
     hajjRegistrationId?: unknown;
     passengerShares?: unknown[];
     invoiceDate?: Date;
   } | null;
-  if (!invoice || invoice.isVoided) {
+  if (!invoice || invoice.isVoided || invoice.approvalStatus === "rejected" || invoice.approvalStatus === "cancelled") {
     return {
       isDraftEligible: false,
       hasReceipts: false,
@@ -1575,6 +1742,9 @@ export async function editTravelInvoiceAtomic(input: {
   return runInTransaction(async (session?: ClientSession) => {
     const invoice = await TravelInvoice.findOne({ _id: input.invoiceId, isVoided: false }).session(session || null);
     if (!invoice) throw new Error("invoice_not_found");
+    if (invoice.approvalStatus === "rejected" || invoice.approvalStatus === "cancelled") {
+      throw new Error("invoice_rejected_or_cancelled");
+    }
 
     await assertAccountingPeriodOpen(invoice.invoiceDate || new Date(), session);
 

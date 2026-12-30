@@ -170,6 +170,14 @@ const PAYMENT_ERROR_MESSAGES: Record<string, string> = {
   insufficient_vendor_advance: "Vendor does not have enough deposited advance balance for this payment.",
   advance_exceeds_outstanding: "Advance applied cannot exceed the bill's remaining outstanding balance.",
   vendor_advance_requires_cash_or_bank: "Paying a vendor advance deposit requires Cash or a Bank/Mobile account.",
+  invoice_cannot_submit: "This invoice cannot be submitted for approval in its current state.",
+  invoice_cannot_approve: "This invoice cannot be approved because it is rejected or cancelled.",
+  cannot_reject_approved_invoice: "An approved invoice cannot be rejected directly; use Credit Note or Refund.",
+  cannot_cancel_paid_invoice: "An invoice with recorded payments cannot be cancelled without reversing payments first.",
+  settlement_not_found: "Settlement document was not found.",
+  settlement_already_approved: "This settlement document is already approved.",
+  no_matching_vendor_bills: "No matching vendor bills were found for the selected filters.",
+  no_matching_agent_invoices: "No matching approved invoices were found for this agent.",
 };
 
 export function paymentErrorMessage(code: string) {

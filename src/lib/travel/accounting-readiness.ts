@@ -559,10 +559,6 @@ export async function computeAccountingReadiness(): Promise<AccountingReadiness>
     toObjectIds(coverageGroups.find((row) => String(row._id) === sourceType)?.sourceIds || []);
   const invoiceObjectIds = sourceIdsFor("TravelInvoice");
   const vendorBillObjectIds = sourceIdsFor("VendorBill");
-  const medicalOr = [
-    ...(invoiceObjectIds.length ? [{ serviceInvoiceId: { $in: invoiceObjectIds } }] : []),
-    ...(vendorBillObjectIds.length ? [{ medicalVendorBillId: { $in: vendorBillObjectIds } }] : []),
-  ];
   const [
     invoiceCoveredRaw,
     paymentCoveredRaw,
@@ -582,14 +578,26 @@ export async function computeAccountingReadiness(): Promise<AccountingReadiness>
       _id: { $in: sourceIdsFor("TravelAgent") },
     }),
     TravelReceipt.countDocuments({ status: { $ne: "reversed" }, _id: { $in: sourceIdsFor("TravelReceipt") } }),
-    medicalOr.length
-      ? PassengerTask.countDocuments({
-          taskType: "medical",
-          medicalFee: { $gt: 0 },
-          $or: medicalOr,
-        })
-      : Promise.resolve(0),
+    PassengerTask.find({ taskType: "medical", medicalFee: { $gt: 0 } })
+      .select("passengerId medicalFee serviceInvoiceId medicalVendorBillId")
+      .lean(),
   ]);
+  const medicalTasks = medicalCoveredRaw as unknown as Array<{
+    passengerId?: unknown;
+    medicalFee?: number;
+    serviceInvoiceId?: unknown;
+    medicalVendorBillId?: unknown;
+  }>;
+  const medicalBills = await VendorBill.find({
+    _id: { $in: vendorBillObjectIds },
+    isVoided: { $ne: true },
+    serviceType: { $regex: /^medical$/i },
+  }).select("passengerId totalCost").lean() as Array<{ passengerId?: unknown; totalCost?: number }>;
+  const medicalCoveredCount = medicalTasks.filter((task) => {
+    if (task.serviceInvoiceId || task.medicalVendorBillId) return true;
+    const fee = roundMoney(Number(task.medicalFee || 0));
+    return medicalBills.some((bill) => String(bill.passengerId || "") === String(task.passengerId || "") && Math.abs(roundMoney(Number(bill.totalCost || 0)) - fee) <= 0.01);
+  }).length;
 
   const coverageSources: ReadinessCoverageSource[] = [
     {
@@ -651,8 +659,8 @@ export async function computeAccountingReadiness(): Promise<AccountingReadiness>
       label: "Medical tasks with fees",
       sourceType: "PassengerTask (via linked invoice or vendor bill)",
       total: medicalTaskTotal,
-      covered: Math.min(medicalTaskTotal, medicalCoveredRaw),
-      uncovered: Math.max(0, medicalTaskTotal - medicalCoveredRaw),
+      covered: Math.min(medicalTaskTotal, medicalCoveredCount),
+      uncovered: Math.max(0, medicalTaskTotal - medicalCoveredCount),
       journalCount: null,
     },
   ];

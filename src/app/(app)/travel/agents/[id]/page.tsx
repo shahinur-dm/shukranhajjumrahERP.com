@@ -28,6 +28,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { AlertBanner, Field, Modal, PageHeader } from "@/components/ui";
+import { SettlementManagerSection } from "@/components/travel/SettlementManagerSection";
 import { fmtDate, moneyTk, TravelPrintLetterhead, TravelStatusBadge } from "@/components/travel/TravelUI";
 import { TRAVEL_PAYMENT_METHODS, TRAVEL_PAYMENT_METHOD_LABELS, type TravelPaymentMethod } from "@/lib/travel/payment-methods";
 
@@ -129,7 +130,9 @@ type AgentStatementData = {
     paidAmount: number;
     outstandingAmount: number;
     paymentStatus: string;
-    passengerId?: { fullName: string };
+    invoiceDate?: string;
+    createdAt?: string;
+    passengerId?: { _id?: string; fullName: string };
   }[];
   documents?: AgentDocMeta[];
   canManageDocuments?: boolean;
@@ -1779,6 +1782,26 @@ export default function AgentStatementPage() {
           )}
         </div>
       ) : null}
+
+      <SettlementManagerSection
+        settlementType="agent"
+        partyId={data.agent._id}
+        partyName={data.agent.name}
+        items={(data.invoices || []).map((inv) => ({
+          id: inv._id,
+          refNo: inv.invoiceNo,
+          date: inv.invoiceDate || inv.createdAt || "",
+          passengerId: inv.passengerId?._id,
+          passengerName: inv.passengerId?.fullName || "Agent Passenger",
+          serviceType: inv.purposeCode || inv.purposeName,
+          description: inv.purposeName,
+          grossAmount: inv.totalAmount,
+          paidAmount: inv.paidAmount,
+          outstandingAmount: inv.outstandingAmount,
+          status: inv.paymentStatus,
+        }))}
+        onRefreshParent={() => void load()}
+      />
 
       {/* Print-Only Full Statement View */}
       <div className="hidden print:block space-y-4">

@@ -5,6 +5,7 @@ import {
   TravelAgent,
   TravelInvoice,
   TravelPayment,
+  VendorBill,
 } from "@/models/travel";
 import { TravelLegacyReconciliation } from "@/models/accounting";
 import { roundMoney } from "@/lib/travel/money";
@@ -60,6 +61,7 @@ type TaskRow = {
   medicalCenterName?: string;
   medicalVendorName?: string;
   serviceInvoiceId?: unknown;
+  medicalVendorBillId?: unknown;
   notes?: string;
 };
 type StoredRow = {
@@ -91,13 +93,32 @@ export async function computeLegacyIssues() {
     PassengerTask.find({
       taskType: "medical",
       medicalFee: { $gt: 0 },
-      $or: [{ serviceInvoiceId: null }, { serviceInvoiceId: { $exists: false } }],
     }).sort({ createdAt: 1 }).lean() as Promise<TaskRow[]>,
     TravelLegacyReconciliation.find({}).lean() as Promise<StoredRow[]>,
   ]);
 
   const invoiceIdSet = new Set(invoiceIds.map((row) => String(row._id)));
   const orphanEntries = missingInvoiceEntries.filter((entry) => Boolean(entry.invoiceId) && !invoiceIdSet.has(String(entry.invoiceId)));
+  const candidateMedicalBills = await VendorBill.find({
+    isVoided: { $ne: true },
+    passengerId: { $in: tasks.map((task) => task.passengerId).filter(Boolean) },
+    serviceType: { $regex: /^medical$/i },
+  }).select("_id passengerId totalCost").lean() as Array<{ _id?: unknown; passengerId?: unknown; totalCost?: number }>;
+  const postedMedicalBillIds = new Set(
+    candidateMedicalBills.length
+      ? await JournalEntry.distinct("sourceId", {
+          status: "posted",
+          sourceType: "VendorBill",
+          sourceId: { $in: candidateMedicalBills.map((bill) => String(bill._id)) },
+        })
+      : [],
+  );
+  const medicalBills = candidateMedicalBills.filter((bill) => postedMedicalBillIds.has(String(bill._id)));
+  const openMedicalTasks = tasks.filter((task) => {
+    if (task.serviceInvoiceId || task.medicalVendorBillId) return false;
+    const fee = roundMoney(Number(task.medicalFee || 0));
+    return !medicalBills.some((bill) => String(bill.passengerId || "") === String(task.passengerId || "") && Math.abs(roundMoney(Number(bill.totalCost || 0)) - fee) <= 0.01);
+  });
   let discountPayments: PaymentRow[] = [];
   let discountAdjustments: EntryRow[] = [];
   let discountJournalCount = 0;
@@ -177,11 +198,11 @@ export async function computeLegacyIssues() {
     {
       issueKey: "medical-fees",
       issueType: "legacy_medical_fees",
-      title: `Legacy medical fees — BDT ${roundMoney(tasks.reduce((sum, task) => sum + Number(task.medicalFee || 0), 0)).toFixed(2)}`,
-      amount: roundMoney(tasks.reduce((sum, task) => sum + Number(task.medicalFee || 0), 0)),
-      recordCount: tasks.length,
-      discrepancy: `${tasks.length} completed/in-progress medical tasks carry medical fees but are not linked to a customer service invoice or a vendor direct-cost bill.`,
-      originalRecords: tasks.map((task) => ({
+      title: `Legacy medical fees — BDT ${roundMoney(openMedicalTasks.reduce((sum, task) => sum + Number(task.medicalFee || 0), 0)).toFixed(2)}`,
+      amount: roundMoney(openMedicalTasks.reduce((sum, task) => sum + Number(task.medicalFee || 0), 0)),
+      recordCount: openMedicalTasks.length,
+      discrepancy: `${openMedicalTasks.length} completed/in-progress medical tasks carry medical fees but are not linked to a customer service invoice or a vendor direct-cost bill.`,
+      originalRecords: openMedicalTasks.map((task) => ({
         taskId: String(task._id), passengerId: task.passengerId ? String(task.passengerId) : null, taskType: task.taskType, status: task.status,
         medicalFee: Number(task.medicalFee || 0), medicalVendorId: task.medicalVendorId ? String(task.medicalVendorId) : null,
         medicalVendorName: task.medicalVendorName || "", medicalCenterName: task.medicalCenterName || "", notes: task.notes || "",
@@ -194,7 +215,9 @@ export async function computeLegacyIssues() {
     },
   ];
 
-  return issues.map((issue) => {
+  return issues
+    .filter((issue) => issue.recordCount > 0 || storedByKey.has(issue.issueKey))
+    .map((issue) => {
     const row = storedByKey.get(issue.issueKey);
     return {
       ...issue,

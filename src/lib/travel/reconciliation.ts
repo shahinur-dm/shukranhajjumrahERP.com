@@ -79,6 +79,7 @@ export async function computeReconciliation(from: Date, to: Date) {
   for (const ledger of ledgers) {
     ledgerStats.set(String(ledger._id), { opening: cash(ledger.openingBalance), period: 0, glBefore: 0 });
   }
+  const mappedCashLedgerIds = new Set([...walletToLedger.values()].filter(Boolean));
   const glPeriodLines: Array<{
     journalId: string;
     entryNo: string;
@@ -108,6 +109,7 @@ export async function computeReconciliation(from: Date, to: Date) {
         stat.glBefore = roundMoney(stat.glBefore + debit - credit);
       } else if (date.getTime() <= to.getTime()) {
         stat.period = roundMoney(stat.period + debit - credit);
+        if (!mappedCashLedgerIds.has(accountId)) continue;
         const direction = debit > 0 ? "in" : credit > 0 ? "out" : "none";
         glPeriodLines.push({
           journalId: String(journal._id || ""),

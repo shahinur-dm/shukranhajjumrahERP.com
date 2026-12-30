@@ -19,6 +19,12 @@ import {
   X,
 } from "lucide-react";
 import { moneyTk } from "@/components/travel/TravelUI";
+import {
+  emptyServiceBillingState,
+  serializeServiceBillingPayload,
+  ServiceBillingSection,
+  type ServiceBillingFormState,
+} from "@/components/travel/ServiceBillingSection";
 
 export type TicketDocumentMeta = {
   fileName: string;
@@ -93,6 +99,9 @@ function TicketProcessingModalInner({
   const [linkLoading, setLinkLoading] = useState(false);
   const [linkError, setLinkError] = useState("");
   const [notes, setNotes] = useState(initial.notes || "");
+  const [serviceBilling, setServiceBilling] = useState<ServiceBillingFormState>(() =>
+    emptyServiceBillingState(initial.flightDate || undefined),
+  );
 
   const persistedDocId = initial.ticketDocumentId || null;
   const persistedMeta = initial.ticketDocumentMeta || null;
@@ -474,6 +483,11 @@ function TicketProcessingModalInner({
         };
       } else if (markedRemoved && persistedDocId) {
         payload.ticketAction = "remove";
+      }
+
+      const billingPayload = serializeServiceBillingPayload(serviceBilling, "ticket");
+      if (billingPayload) {
+        payload.serviceBilling = billingPayload;
       }
 
       const res = await fetch(`/api/travel/passengers/${initial.paxId}/tasks`, {
@@ -919,6 +933,13 @@ function TicketProcessingModalInner({
               ) : null}
             </div>
           </section>
+
+          <ServiceBillingSection
+            passengerId={initial.paxId}
+            taskType="ticket"
+            value={serviceBilling}
+            onChange={setServiceBilling}
+          />
 
           <section className="space-y-2 border-t border-[#E2E8F0] pt-5">
             <label htmlFor="ticket-notes-input" className="block text-sm font-bold text-[#0B0F19]">

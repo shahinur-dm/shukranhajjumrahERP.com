@@ -89,12 +89,16 @@ export async function GET(req: NextRequest) {
   const { from, toExclusive, fromRaw, toRaw, timezone } = dateRange(req);
   const agentId = req.nextUrl.searchParams.get("agentId") || "";
   const purposeFilter = req.nextUrl.searchParams.get("purposeCode") || "";
-  const query: Record<string, unknown> = { isVoided: false, purposeCode: { $in: ["air_ticket", "umrah", "hajj"] } };
+  const query: Record<string, unknown> = {
+    isVoided: false,
+    $or: [{ approvalStatus: "approved" }, { approvalStatus: { $exists: false } }, { approvalStatus: null }],
+    purposeCode: { $in: ["air_ticket", "umrah", "hajj", "multi_service", "medical", "ttc", "finger", "clearance", "visa"] },
+  };
   if (agentId) query.agentId = agentId;
   if (purposeFilter) query.purposeCode = purposeFilter;
 
   const invoices = await TravelInvoice.find(query)
-    .select("invoiceNo passengerId purposeCode clientType agentId totalAmount paidAmount outstandingAmount paymentStatus invoiceDate umrahGroupId hajjRegistrationId")
+    .select("invoiceNo passengerId purposeCode clientType agentId subtotal discount totalAmount paidAmount outstandingAmount paymentStatus invoiceDate umrahGroupId hajjRegistrationId")
     .lean();
 
   const eligibilityRows: Array<{ invoice: typeof invoices[number]; eligibility: InvoiceEligibility }> = [];
@@ -130,9 +134,17 @@ export async function GET(req: NextRequest) {
     : [];
   const sharedBillIds = [...new Set(sharedCosts.map((c) => String(c.vendorBillId)))];
   const billIds = bills.map((b) => String(b._id));
-  const [invoiceJournals, billJournals, commissionJournals, passengers, sharedBills, sharedBillJournals] = await Promise.all([
+  const payments = eligibleIds.length
+    ? await TravelPayment.find({ invoiceId: { $in: eligible.map((invoice) => invoice._id) }, isReversed: { $ne: true } }).select("_id invoiceId").lean()
+    : [];
+  const paymentIds = payments.map((payment) => String(payment._id));
+  const paymentInvoiceById = new Map(payments.map((payment) => [String(payment._id), String(payment.invoiceId || "")]));
+  const [invoiceJournals, paymentJournals, billJournals, commissionJournals, passengers, sharedBills, sharedBillJournals] = await Promise.all([
     eligibleIds.length
       ? JournalEntry.find({ sourceType: "TravelInvoice", sourceId: { $in: eligibleIds }, status: "posted" }).lean()
+      : Promise.resolve([]),
+    paymentIds.length
+      ? JournalEntry.find({ sourceType: "TravelPayment", sourceId: { $in: paymentIds }, status: "posted" }).lean()
       : Promise.resolve([]),
     billIds.length
       ? JournalEntry.find({ sourceType: "VendorBill", sourceId: { $in: billIds }, status: "posted" }).lean()
@@ -150,14 +162,47 @@ export async function GET(req: NextRequest) {
   ]);
 
   const passengerMap = new Map(passengers.map((p) => [String(p._id), p]));
+  const discountSharesDirectCost = Boolean(accounts.discountId && accounts.discountId === accounts.directCostId);
+  const discountFromJournal = (entry: { lines?: Array<{ accountId?: unknown; debit?: number; credit?: number; memo?: string }> }) => {
+    if (!accounts.discountId && !accounts.directCostId) return 0;
+    let amount = 0;
+    if (accounts.discountId && !discountSharesDirectCost) {
+      amount += journalNetForAccount(entry, accounts.discountId, "debit-minus-credit");
+    }
+    for (const line of entry.lines || []) {
+      const accountId = String(line.accountId || "");
+      const onDiscountAccount = Boolean(accounts.discountId) && accountId === accounts.discountId;
+      const onDirectCostDiscount = Boolean(accounts.directCostId) && accountId === accounts.directCostId && /discount/i.test(String(line.memo || ""));
+      if (discountSharesDirectCost) {
+        if (!onDiscountAccount || !/discount/i.test(String(line.memo || ""))) continue;
+      } else if (!onDirectCostDiscount) {
+        continue;
+      }
+      amount += Number(line.debit || 0) - Number(line.credit || 0);
+    }
+    return roundMoney(amount);
+  };
   const revenueByInvoice = new Map<string, number>();
+  const discountByInvoice = new Map<string, number>();
   for (const j of invoiceJournals) {
     const id = String(j.sourceId || "");
     if (!eligibleIds.includes(id)) continue;
     let amount = 0;
     for (const revId of accounts.revenueIds) amount += journalNetForAccount(j as never, revId, "credit-minus-debit");
-    if (accounts.discountId) amount -= journalNetForAccount(j as never, accounts.discountId, "debit-minus-credit");
     revenueByInvoice.set(id, roundMoney((revenueByInvoice.get(id) || 0) + amount));
+    discountByInvoice.set(id, roundMoney((discountByInvoice.get(id) || 0) + discountFromJournal(j as never)));
+  }
+  for (const j of paymentJournals) {
+    const id = paymentInvoiceById.get(String(j.sourceId || "")) || String((j.meta as { invoiceId?: unknown } | undefined)?.invoiceId || "");
+    if (!id || !eligibleIds.includes(id)) continue;
+    discountByInvoice.set(id, roundMoney((discountByInvoice.get(id) || 0) + discountFromJournal(j as never)));
+  }
+  for (const invoice of eligible) {
+    const id = String(invoice._id);
+    const journalDiscount = discountByInvoice.get(id) || 0;
+    const invoiceDiscount = roundMoney(Number((invoice as { discount?: number }).discount || 0));
+    const discount = journalDiscount > 0 ? journalDiscount : invoiceDiscount;
+    revenueByInvoice.set(id, roundMoney((revenueByInvoice.get(id) || 0) - discount));
   }
   const billById = new Map(bills.map((b) => [String(b._id), b]));
   const costByInvoice = new Map<string, number>();
@@ -339,7 +384,7 @@ export async function GET(req: NextRequest) {
       { $group: { _id: null, total: { $sum: "$amount" }, count: { $sum: 1 } } },
     ]),
     TravelInvoice.aggregate([
-      { $match: { isVoided: false, outstandingAmount: { $gt: 0 } } },
+      { $match: { isVoided: false, $or: [{ approvalStatus: "approved" }, { approvalStatus: { $exists: false } }, { approvalStatus: null }], outstandingAmount: { $gt: 0 } } },
       { $group: { _id: null, total: { $sum: "$outstandingAmount" }, count: { $sum: 1 } } },
     ]),
     TravelReceipt.aggregate([

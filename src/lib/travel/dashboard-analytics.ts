@@ -113,7 +113,7 @@ export async function buildTravelDashboardData(opts: {
     UmrahGroupMember.aggregate([{ $group: { _id: "$groupId", occupied: { $sum: 1 } } }]),
     HajjRegistration.countDocuments(),
     TravelInvoice.aggregate([
-      { $match: { isVoided: false } },
+      { $match: { isVoided: false, $or: [{ approvalStatus: "approved" }, { approvalStatus: { $exists: false } }, { approvalStatus: null }] } },
       {
         $group: {
           _id: null,
@@ -125,11 +125,11 @@ export async function buildTravelDashboardData(opts: {
       },
     ]),
     TravelInvoice.aggregate([
-      { $match: { isVoided: false, invoiceDate: invRange } },
+      { $match: { isVoided: false, $or: [{ approvalStatus: "approved" }, { approvalStatus: { $exists: false } }, { approvalStatus: null }], invoiceDate: invRange } },
       { $group: { _id: null, total: { $sum: "$totalAmount" }, count: { $sum: 1 } } },
     ]),
     TravelInvoice.aggregate([
-      { $match: { isVoided: false, invoiceDate: prevRange } },
+      { $match: { isVoided: false, $or: [{ approvalStatus: "approved" }, { approvalStatus: { $exists: false } }, { approvalStatus: null }], invoiceDate: prevRange } },
       { $group: { _id: null, total: { $sum: "$totalAmount" }, count: { $sum: 1 } } },
     ]),
     TravelPayment.aggregate([
@@ -233,7 +233,7 @@ export async function buildTravelDashboardData(opts: {
       { $limit: 12 },
     ]),
     TravelInvoice.aggregate([
-      { $match: { isVoided: false } },
+      { $match: { isVoided: false, $or: [{ approvalStatus: "approved" }, { approvalStatus: { $exists: false } }, { approvalStatus: null }] } },
       {
         $group: {
           _id: "$purposeCode",
@@ -245,7 +245,7 @@ export async function buildTravelDashboardData(opts: {
       { $sort: { total: -1 } },
     ]),
     TravelInvoice.aggregate([
-      { $match: { isVoided: false } },
+      { $match: { isVoided: false, $or: [{ approvalStatus: "approved" }, { approvalStatus: { $exists: false } }, { approvalStatus: null }] } },
       { $group: { _id: "$paymentStatus", total: { $sum: "$totalAmount" }, count: { $sum: 1 } } },
     ]),
     VendorBill.aggregate([

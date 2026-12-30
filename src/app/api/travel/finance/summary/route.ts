@@ -91,7 +91,7 @@ export async function GET(req: NextRequest) {
     auditLogs,
   ] = await Promise.all([
     TravelInvoice.aggregate([
-      { $match: { isVoided: false, ...dateFilter("invoiceDate") } },
+      { $match: { isVoided: false, $or: [{ approvalStatus: "approved" }, { approvalStatus: { $exists: false } }, { approvalStatus: null }], ...dateFilter("invoiceDate") } },
       {
         $group: {
           _id: null,
@@ -131,7 +131,7 @@ export async function GET(req: NextRequest) {
       { $group: { _id: null, total: { $sum: "$amount" } } },
     ]),
     TravelInvoice.aggregate([
-      { $match: { isVoided: false, outstandingAmount: { $gt: 0 } } },
+      { $match: { isVoided: false, $or: [{ approvalStatus: "approved" }, { approvalStatus: { $exists: false } }, { approvalStatus: null }], outstandingAmount: { $gt: 0 } } },
       { $group: { _id: null, accountsReceivable: { $sum: "$outstandingAmount" } } },
     ]),
     VendorBill.aggregate([
@@ -158,6 +158,7 @@ export async function GET(req: NextRequest) {
 
   const periodInvoices = await TravelInvoice.find({
     isVoided: false,
+    $or: [{ approvalStatus: "approved" }, { approvalStatus: { $exists: false } }, { approvalStatus: null }],
     invoiceDate: { $lte: bounds.end },
   }).select("_id totalAmount").lean();
   let recognizedRevenue = 0;
