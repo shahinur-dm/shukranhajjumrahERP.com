@@ -61,9 +61,31 @@ export async function GET(
     filter.$or = or;
   }
 
-  for (const key of ["status", "rating", "source", "product", "company", "stage"]) {
+  for (const key of ["status", "rating", "product", "company", "stage", "ownerName"]) {
     const value = searchParams.get(key)?.trim();
     if (value && value !== "all") filter[key] = value;
+  }
+  const sourceParam = searchParams.get("source")?.trim();
+  if (sourceParam && sourceParam !== "all") {
+    if (sourceParam === "WhatsApp") {
+      filter.source = { $in: ["WhatsApp Organic", "WhatsApp Ads", "WhatsApp"] };
+    } else {
+      filter.source = sourceParam;
+    }
+  }
+  const fromParam = searchParams.get("from")?.trim();
+  const toParam = searchParams.get("to")?.trim();
+  if (fromParam || toParam) {
+    const createdAtFilter: Record<string, Date> = {};
+    if (fromParam) {
+      const d = new Date(fromParam);
+      if (!Number.isNaN(d.getTime())) createdAtFilter.$gte = startOfDay(d);
+    }
+    if (toParam) {
+      const d = new Date(toParam);
+      if (!Number.isNaN(d.getTime())) createdAtFilter.$lte = endOfDay(d);
+    }
+    if (Object.keys(createdAtFilter).length > 0) filter.createdAt = createdAtFilter;
   }
 
   const leadId = searchParams.get("leadId")?.trim();

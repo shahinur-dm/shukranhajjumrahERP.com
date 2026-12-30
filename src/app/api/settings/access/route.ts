@@ -12,7 +12,6 @@ import {
   normalizeGrants,
   prepareOverrides,
   resolveUserAccess,
-  validateOverrides,
 } from "@/lib/access/server";
 import { DEFAULT_GRANTS, SYSTEM_ROLE_KEYS, SYSTEM_ROLE_LABELS } from "@/lib/access/defaults";
 import {
@@ -222,5 +221,3 @@ export async function PUT(req: NextRequest) {
   const newVersion = Number((claimed as { value?: unknown }).value || current + 1);
   return NextResponse.json({ ok: true, version: newVersion, roles: await getAccessRoles() });
 }
-
-export { validateOverrides };

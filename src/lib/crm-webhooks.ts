@@ -23,6 +23,33 @@ export type IntegrationConfigDoc = {
   fbAutoFollowUpHours: number;
   fbOwnerName: string;
 
+  whatsappEnabled?: boolean;
+  waWabaId?: string;
+  waPhoneNumberId?: string;
+  waBusinessNumber?: string;
+  waMetaAppId?: string;
+  waAppSecretEnc?: string;
+  waAccessTokenEnc?: string;
+  waVerifyToken?: string;
+  waDefaultRating?: "hot" | "warm" | "cold";
+  waDefaultStatus?: string;
+  waAutoFollowUpHours?: number;
+  waOwnerName?: string;
+  waOwnerId?: string;
+  waAutoAssignEnabled?: boolean;
+  waRoundRobinIndex?: number;
+  waAutoReplyEnabled?: boolean;
+  waWelcomeMessageBn?: string;
+  waWelcomeMessageEn?: string;
+  waBusinessHoursStart?: string;
+  waBusinessHoursEnd?: string;
+  waOutsideHoursMessage?: string;
+  waConnectionStatus?: "not_configured" | "configured" | "connected" | "error";
+  waVerifiedName?: string;
+  waLastSyncAt?: Date | null;
+  waLastError?: string;
+  waLastErrorAt?: Date | null;
+
   autoScoreEnabled: boolean;
   autoScheduleFollowUp: boolean;
   autoCreateDeal: boolean;

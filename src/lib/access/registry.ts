@@ -451,6 +451,7 @@ export function apiRequirement(method: string, pathname: string, search: URLSear
       leads: "leads",
       integrations: "leads",
       mcp: "leads",
+      whatsapp: "leads",
       followups: "follow-ups",
       "client-followups": "client-followups",
       clients: "customers",

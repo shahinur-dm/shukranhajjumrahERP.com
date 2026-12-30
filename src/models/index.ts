@@ -836,6 +836,22 @@ const LeadSchema = new Schema(
     mcpScore: { type: Number, default: 60 },
     urgencyLevel: { type: String, enum: ["critical", "high", "normal"], default: "normal" },
     externalLeadId: { type: String, sparse: true, index: true },
+    normalizedPhone: { type: String, index: true },
+    whatsappMessageCount: { type: Number, default: 0 },
+    lastInboundMessageAt: Date,
+    waWelcomeSentAt: Date,
+    isReturningCustomer: { type: Boolean, default: false },
+    adReferral: {
+      sourceType: String,
+      sourceId: String,
+      sourceUrl: String,
+      headline: String,
+      body: String,
+      ctwaClid: String,
+      adId: String,
+      adName: String,
+      campaignName: String,
+    },
     sourceDetails: {
       channel: String,
       formId: String,
@@ -844,6 +860,11 @@ const LeadSchema = new Schema(
       adName: String,
       campaignName: String,
       pageUrl: String,
+      waMessageId: String,
+      waPhoneNumberId: String,
+      waBusinessNumber: String,
+      serviceIntent: String,
+      isWhatsappAds: Boolean,
     },
     isCrmDemo: { type: Boolean, default: false },
     customerId: { type: Schema.Types.ObjectId, ref: "Contact" },
@@ -952,6 +973,49 @@ const CrmIntegrationConfigSchema = new Schema(
     fbAutoFollowUpHours: { type: Number, default: 1 },
     fbOwnerName: { type: String, default: "Shukran Admin" },
 
+    whatsappEnabled: { type: Boolean, default: false },
+    waWabaId: { type: String, default: "" },
+    waPhoneNumberId: { type: String, default: "" },
+    waBusinessNumber: { type: String, default: "" },
+    waMetaAppId: { type: String, default: "" },
+    waAppSecretEnc: { type: String, default: "" },
+    waAccessTokenEnc: { type: String, default: "" },
+    waVerifyToken: { type: String, default: "" },
+    waDefaultRating: { type: String, enum: ["hot", "warm", "cold"], default: "hot" },
+    waDefaultStatus: { type: String, default: "new" },
+    waAutoFollowUpHours: { type: Number, default: 1 },
+    waOwnerName: { type: String, default: "" },
+    waOwnerId: { type: String, default: "" },
+    waAutoAssignEnabled: { type: Boolean, default: true },
+    waRoundRobinIndex: { type: Number, default: 0 },
+    waAutoReplyEnabled: { type: Boolean, default: false },
+    waWelcomeMessageBn: {
+      type: String,
+      default:
+        "আসসালামু আলাইকুম! শুকরান হজ ও ওমরাহ এয়ার ইন্টারন্যাশনাল-এ যোগাযোগ করার জন্য ধন্যবাদ। আমাদের একজন প্রতিনিধি শীঘ্রই আপনার সাথে যোগাযোগ করবেন।",
+    },
+    waWelcomeMessageEn: {
+      type: String,
+      default:
+        "Assalamu Alaikum! Thank you for contacting Shukran Air International. One of our travel advisors will assist you shortly.",
+    },
+    waBusinessHoursStart: { type: String, default: "09:00" },
+    waBusinessHoursEnd: { type: String, default: "20:00" },
+    waOutsideHoursMessage: {
+      type: String,
+      default:
+        "Thank you for your message. Our office hours are 9:00 AM - 8:00 PM (BST). We have logged your inquiry and will contact you as soon as we open.",
+    },
+    waConnectionStatus: {
+      type: String,
+      enum: ["not_configured", "configured", "connected", "error"],
+      default: "not_configured",
+    },
+    waVerifiedName: { type: String, default: "" },
+    waLastSyncAt: Date,
+    waLastError: { type: String, default: "" },
+    waLastErrorAt: Date,
+
     autoScoreEnabled: { type: Boolean, default: true },
     autoScheduleFollowUp: { type: Boolean, default: true },
     autoCreateDeal: { type: Boolean, default: true },
@@ -963,7 +1027,11 @@ const CrmIntegrationConfigSchema = new Schema(
 
 const CrmWebhookLogSchema = new Schema(
   {
-    channel: { type: String, enum: ["facebook", "website", "public_form", "test"], required: true },
+    channel: {
+      type: String,
+      enum: ["facebook", "website", "public_form", "whatsapp", "whatsapp_organic", "whatsapp_ads", "test"],
+      required: true,
+    },
     status: { type: String, enum: ["processed", "duplicate", "ignored", "error"], default: "processed" },
     externalLeadId: String,
     leadId: { type: Schema.Types.ObjectId, ref: "Lead" },
@@ -972,10 +1040,52 @@ const CrmWebhookLogSchema = new Schema(
     sourceLabel: String,
     mcpScore: Number,
     summary: String,
+    errorDetail: String,
+    eventCount: { type: Number, default: 1 },
   },
   { timestamps: true },
 );
 CrmWebhookLogSchema.index({ createdAt: -1 });
+
+const CrmWhatsAppMessageSchema = new Schema(
+  {
+    leadId: { type: Schema.Types.ObjectId, ref: "Lead", index: true },
+    customerId: { type: Schema.Types.ObjectId, ref: "Contact", index: true },
+    wamid: { type: String, unique: true, sparse: true },
+    waPhone: { type: String, required: true, index: true },
+    normalizedPhone: { type: String, index: true },
+    waPhoneNumberId: String,
+    waBusinessNumber: String,
+    profileName: String,
+    direction: { type: String, enum: ["inbound", "outbound"], default: "inbound" },
+    messageType: { type: String, default: "text" },
+    text: String,
+    mediaId: String,
+    mediaMimeType: String,
+    mediaFileName: String,
+    mediaCaption: String,
+    mediaSha256: String,
+    referral: {
+      sourceType: String,
+      sourceId: String,
+      sourceUrl: String,
+      headline: String,
+      body: String,
+      ctwaClid: String,
+      adId: String,
+      adName: String,
+      campaignName: String,
+    },
+    deliveryStatus: { type: String, default: "received" },
+    assignedEmployeeName: String,
+    isAutoReply: { type: Boolean, default: false },
+    serviceIntent: String,
+    timestamp: { type: Date, default: Date.now },
+  },
+  { timestamps: true },
+);
+CrmWhatsAppMessageSchema.index({ leadId: 1, timestamp: -1 });
+CrmWhatsAppMessageSchema.index({ normalizedPhone: 1, timestamp: -1 });
 
 const RecipeSchema = new Schema(
   {
@@ -1489,6 +1599,8 @@ export const CrmIntegrationConfig =
   models.CrmIntegrationConfig || model("CrmIntegrationConfig", CrmIntegrationConfigSchema);
 export const CrmWebhookLog =
   models.CrmWebhookLog || model("CrmWebhookLog", CrmWebhookLogSchema);
+export const CrmWhatsAppMessage =
+  models.CrmWhatsAppMessage || model("CrmWhatsAppMessage", CrmWhatsAppMessageSchema);
 export const Recipe = models.Recipe || model("Recipe", RecipeSchema);
 export const Counter = models.Counter || model("Counter", CounterSchema);
 export const Role = models.Role || model("Role", RoleSchema);
@@ -1835,6 +1947,78 @@ try {
       houseId: { type: Schema.Types.ObjectId, ref: "Contact" },
       kind: { type: String, enum: ["lead", "client"], default: "lead" },
     });
+  }
+  if (!Lead.schema.path("normalizedPhone")) {
+    Lead.schema.add({
+      normalizedPhone: { type: String, index: true },
+      whatsappMessageCount: { type: Number, default: 0 },
+      lastInboundMessageAt: Date,
+      waWelcomeSentAt: Date,
+      isReturningCustomer: { type: Boolean, default: false },
+      adReferral: {
+        sourceType: String,
+        sourceId: String,
+        sourceUrl: String,
+        headline: String,
+        body: String,
+        ctwaClid: String,
+        adId: String,
+        adName: String,
+        campaignName: String,
+      },
+    });
+  }
+  if (!CrmIntegrationConfig.schema.path("whatsappEnabled")) {
+    CrmIntegrationConfig.schema.add({
+      whatsappEnabled: { type: Boolean, default: false },
+      waWabaId: { type: String, default: "" },
+      waPhoneNumberId: { type: String, default: "" },
+      waBusinessNumber: { type: String, default: "" },
+      waMetaAppId: { type: String, default: "" },
+      waAppSecretEnc: { type: String, default: "" },
+      waAccessTokenEnc: { type: String, default: "" },
+      waVerifyToken: { type: String, default: "" },
+      waDefaultRating: { type: String, enum: ["hot", "warm", "cold"], default: "hot" },
+      waDefaultStatus: { type: String, default: "new" },
+      waAutoFollowUpHours: { type: Number, default: 1 },
+      waOwnerName: { type: String, default: "" },
+      waOwnerId: { type: String, default: "" },
+      waAutoAssignEnabled: { type: Boolean, default: true },
+      waRoundRobinIndex: { type: Number, default: 0 },
+      waAutoReplyEnabled: { type: Boolean, default: false },
+      waWelcomeMessageBn: { type: String, default: "" },
+      waWelcomeMessageEn: { type: String, default: "" },
+      waBusinessHoursStart: { type: String, default: "09:00" },
+      waBusinessHoursEnd: { type: String, default: "20:00" },
+      waOutsideHoursMessage: { type: String, default: "" },
+      waConnectionStatus: {
+        type: String,
+        enum: ["not_configured", "configured", "connected", "error"],
+        default: "not_configured",
+      },
+      waVerifiedName: { type: String, default: "" },
+      waLastSyncAt: Date,
+      waLastError: { type: String, default: "" },
+      waLastErrorAt: Date,
+    });
+  }
+  const logCh = CrmWebhookLog.schema.path("channel") as mongoose.SchemaType & {
+    enumValues?: string[];
+    validators?: { type?: string; enumValues?: unknown[] }[];
+  };
+  if (logCh) {
+    for (const extra of ["whatsapp", "whatsapp_organic", "whatsapp_ads"]) {
+      if (Array.isArray(logCh.enumValues) && !logCh.enumValues.includes(extra)) {
+        logCh.enumValues.push(extra);
+      }
+      if (Array.isArray(logCh.validators)) {
+        for (const v of logCh.validators) {
+          if (v.type === "enum" && Array.isArray(v.enumValues) && !v.enumValues.includes(extra)) {
+            v.enumValues.push(extra);
+          }
+        }
+      }
+    }
   }
   if (!PaymentLedger.schema.path("docModel")) {
     PaymentLedger.schema.add({

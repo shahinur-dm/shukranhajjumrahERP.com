@@ -8,6 +8,15 @@ import {
   getOrCreateCrmIntegrationConfig,
   ingestInboundLead,
 } from "@/lib/crm-webhooks";
+import {
+  encryptCrmSecret,
+  ensureWhatsAppIntegrationConfig,
+  generateWhatsAppVerifyToken,
+  getActiveSalesAssignees,
+  ingestWhatsAppInboundEvent,
+  maskCrmSecret,
+  testWhatsAppCloudConnection,
+} from "@/lib/crm-whatsapp";
 import { CrmIntegrationConfig, CrmWebhookLog } from "@/models";
 
 function maskSecret(val: string) {
@@ -21,9 +30,10 @@ export async function GET() {
   if (!session) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   await connectDB();
 
-  const [config, logs] = await Promise.all([
-    getOrCreateCrmIntegrationConfig(),
-    CrmWebhookLog.find().sort({ createdAt: -1 }).limit(30).lean(),
+  const [config, logs, salesOwners] = await Promise.all([
+    ensureWhatsAppIntegrationConfig(),
+    CrmWebhookLog.find().sort({ createdAt: -1 }).limit(40).lean(),
+    getActiveSalesAssignees(),
   ]);
 
   return NextResponse.json({
@@ -46,12 +56,40 @@ export async function GET() {
         fbAutoFollowUpHours: config.fbAutoFollowUpHours,
         fbOwnerName: config.fbOwnerName,
 
+        whatsappEnabled: Boolean(config.whatsappEnabled),
+        waWabaId: config.waWabaId || "",
+        waPhoneNumberId: config.waPhoneNumberId || "",
+        waBusinessNumber: config.waBusinessNumber || "",
+        waMetaAppId: config.waMetaAppId || "",
+        hasWaAppSecret: Boolean(config.waAppSecretEnc),
+        waAppSecretMasked: maskCrmSecret(config.waAppSecretEnc || ""),
+        hasWaAccessToken: Boolean(config.waAccessTokenEnc),
+        waAccessTokenMasked: maskCrmSecret(config.waAccessTokenEnc || ""),
+        waVerifyToken: config.waVerifyToken || "",
+        waDefaultRating: config.waDefaultRating || "hot",
+        waDefaultStatus: config.waDefaultStatus || "new",
+        waAutoFollowUpHours: Number(config.waAutoFollowUpHours ?? 1),
+        waOwnerName: config.waOwnerName || "",
+        waAutoAssignEnabled: Boolean(config.waAutoAssignEnabled ?? true),
+        waAutoReplyEnabled: Boolean(config.waAutoReplyEnabled),
+        waWelcomeMessageBn: config.waWelcomeMessageBn || "",
+        waWelcomeMessageEn: config.waWelcomeMessageEn || "",
+        waBusinessHoursStart: config.waBusinessHoursStart || "09:00",
+        waBusinessHoursEnd: config.waBusinessHoursEnd || "20:00",
+        waOutsideHoursMessage: config.waOutsideHoursMessage || "",
+        waConnectionStatus: config.waConnectionStatus || "not_configured",
+        waVerifiedName: config.waVerifiedName || "",
+        waLastSyncAt: config.waLastSyncAt || null,
+        waLastError: config.waLastError || "",
+        waLastErrorAt: config.waLastErrorAt || null,
+
         autoScoreEnabled: config.autoScoreEnabled,
         autoScheduleFollowUp: config.autoScheduleFollowUp,
         autoCreateDeal: config.autoCreateDeal,
         urgentScoreThreshold: config.urgentScoreThreshold,
       },
       logs,
+      salesOwners,
     },
   });
 }
@@ -61,7 +99,7 @@ export async function PUT(req: NextRequest) {
   if (!session) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   if (!canWrite(session.role)) return NextResponse.json({ error: "forbidden" }, { status: 403 });
   await connectDB();
-  await getOrCreateCrmIntegrationConfig();
+  await ensureWhatsAppIntegrationConfig();
 
   const body = (await req.json()) as Record<string, unknown>;
   const $set: Record<string, unknown> = { updatedBy: session.name || session.email || "" };
@@ -76,6 +114,22 @@ export async function PUT(req: NextRequest) {
     "fbDefaultRating",
     "fbAutoFollowUpHours",
     "fbOwnerName",
+    "whatsappEnabled",
+    "waWabaId",
+    "waPhoneNumberId",
+    "waBusinessNumber",
+    "waMetaAppId",
+    "waDefaultRating",
+    "waDefaultStatus",
+    "waAutoFollowUpHours",
+    "waOwnerName",
+    "waAutoAssignEnabled",
+    "waAutoReplyEnabled",
+    "waWelcomeMessageBn",
+    "waWelcomeMessageEn",
+    "waBusinessHoursStart",
+    "waBusinessHoursEnd",
+    "waOutsideHoursMessage",
     "autoScoreEnabled",
     "autoScheduleFollowUp",
     "autoCreateDeal",
@@ -91,6 +145,24 @@ export async function PUT(req: NextRequest) {
   }
   if (body.clearFbAppSecret === true) $set.fbAppSecret = "";
   if (body.clearFbPageAccessToken === true) $set.fbPageAccessToken = "";
+
+  if (typeof body.waAppSecret === "string" && body.waAppSecret.trim()) {
+    $set.waAppSecretEnc = encryptCrmSecret(body.waAppSecret.trim());
+  }
+  if (typeof body.waAccessToken === "string" && body.waAccessToken.trim()) {
+    $set.waAccessTokenEnc = encryptCrmSecret(body.waAccessToken.trim());
+  }
+  if (body.clearWaAppSecret === true) $set.waAppSecretEnc = "";
+  if (body.clearWaAccessToken === true) $set.waAccessTokenEnc = "";
+
+  const existing = await CrmIntegrationConfig.findOne({ key: "default" }).lean();
+  const nextPhoneId = String(($set.waPhoneNumberId ?? existing?.waPhoneNumberId) || "").trim();
+  const nextTokenEnc = String(($set.waAccessTokenEnc ?? existing?.waAccessTokenEnc) || "").trim();
+  if (!nextPhoneId || !nextTokenEnc) {
+    $set.waConnectionStatus = "not_configured";
+  } else if (existing?.waConnectionStatus === "not_configured") {
+    $set.waConnectionStatus = "configured";
+  }
 
   await CrmIntegrationConfig.updateOne({ key: "default" }, { $set });
   return NextResponse.json({ ok: true });
@@ -116,6 +188,53 @@ export async function POST(req: NextRequest) {
     const nextToken = generateFbVerifyToken();
     await CrmIntegrationConfig.updateOne({ key: "default" }, { $set: { fbVerifyToken: nextToken } });
     return NextResponse.json({ ok: true, fbVerifyToken: nextToken });
+  }
+
+  if (action === "regenerate_wa_verify_token") {
+    const nextToken = generateWhatsAppVerifyToken();
+    await CrmIntegrationConfig.updateOne({ key: "default" }, { $set: { waVerifyToken: nextToken } });
+    return NextResponse.json({ ok: true, waVerifyToken: nextToken });
+  }
+
+  if (action === "test_wa_connection") {
+    const result = await testWhatsAppCloudConnection({
+      phoneNumberId: typeof body.phoneNumberId === "string" ? body.phoneNumberId : undefined,
+      accessToken: typeof body.accessToken === "string" ? body.accessToken : undefined,
+    });
+    return NextResponse.json(result, { status: result.ok ? 200 : 400 });
+  }
+
+  if (action === "test_whatsapp") {
+    const isAd = body.mode === "ads";
+    const uniqueSuffix = String(Date.now()).slice(-6);
+    const result = await ingestWhatsAppInboundEvent({
+      wamid: `wamid.TEST_${Date.now()}`,
+      fromPhone: String(body.mobile || (isAd ? "8801711009988" : "8801811009977")),
+      profileName: String(
+        body.name ||
+          (isAd ? `Mahmudul Hasan (Ad Test ${uniqueSuffix})` : `Sadia Rahman (WA Test ${uniqueSuffix})`),
+      ),
+      messageType: "text",
+      text: String(
+        body.text ||
+          (isAd
+            ? "আসসালামু আলাইকুম, আমি ডিসেম্বর ওমরাহ প্যাকেজ ও ফ্লাইট টিকিট সম্পর্কে জানতে চাই।"
+            : "Assalamu Alaikum, I need Saudi Visa Processing and Medical GAMCA info."),
+      ),
+      timestamp: new Date(),
+      referral: isAd
+        ? {
+            sourceType: "ad",
+            sourceId: "120219988776655",
+            sourceUrl: "https://fb.me/ad-umrah-promo",
+            headline: "Umrah Economy & VIP Package 2026 — Shukran Air International",
+            body: "Direct Saudia Flight + Makkah/Madinah 3-Star & 5-Star Hotels",
+            ctwaClid: `ctwa_test_${uniqueSuffix}`,
+          }
+        : undefined,
+      isTest: true,
+    });
+    return NextResponse.json({ ok: true, result });
   }
 
   if (action === "test_website" || action === "test_facebook") {

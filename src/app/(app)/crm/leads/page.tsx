@@ -27,6 +27,36 @@ import { McpAlertBar } from "@/components/crm/McpAlertBar";
 import { buildFollowUpWhatsAppMessage, buildTelUrl, buildWhatsAppUrl } from "@/lib/crm-contact-links";
 import { formatBDT, formatDateBD } from "@/lib/utils";
 
+type LeadAdReferral = {
+  sourceType?: string;
+  sourceId?: string;
+  sourceUrl?: string;
+  headline?: string;
+  body?: string;
+  ctwaClid?: string;
+  adName?: string;
+  campaignName?: string;
+};
+
+type WhatsAppMsgRow = {
+  _id: string;
+  wamid?: string;
+  waPhone: string;
+  direction: "inbound" | "outbound";
+  messageType: string;
+  text?: string;
+  mediaId?: string;
+  mediaMimeType?: string;
+  mediaFileName?: string;
+  mediaCaption?: string;
+  referral?: LeadAdReferral;
+  deliveryStatus?: string;
+  assignedEmployeeName?: string;
+  isAutoReply?: boolean;
+  serviceIntent?: string;
+  timestamp: string;
+};
+
 type Lead = {
   _id: string;
   name: string;
@@ -45,6 +75,10 @@ type Lead = {
   estimatedBudget?: number;
   mcpScore?: number;
   urgencyLevel?: string;
+  whatsappMessageCount?: number;
+  lastInboundMessageAt?: string;
+  isReturningCustomer?: boolean;
+  adReferral?: LeadAdReferral;
 };
 
 const emptyForm = {
@@ -81,10 +115,15 @@ export default function CrmLeadsPage() {
   const [rating, setRating] = useState("all");
   const [source, setSource] = useState("all");
   const [product, setProduct] = useState("all");
+  const [ownerFilter, setOwnerFilter] = useState("all");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
   const [viewMode, setViewMode] = useState<"table" | "board">("table");
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<Lead | null>(null);
   const [viewFollows, setViewFollows] = useState<{ _id: string; scheduledAt: string; status: string; notes?: string; clientName?: string }[]>([]);
+  const [viewWaMsgs, setViewWaMsgs] = useState<WhatsAppMsgRow[]>([]);
+  const [loadingWaMsgs, setLoadingWaMsgs] = useState(false);
   const [editing, setEditing] = useState<Lead | null>(null);
   const [form, setForm] = useState(emptyForm);
   const [busy, setBusy] = useState(false);
@@ -99,6 +138,9 @@ export default function CrmLeadsPage() {
       if (rating !== "all") params.set("rating", rating);
       if (source !== "all") params.set("source", source);
       if (product !== "all") params.set("product", product);
+      if (ownerFilter !== "all") params.set("ownerName", ownerFilter);
+      if (fromDate) params.set("from", fromDate);
+      if (toDate) params.set("to", toDate);
       const res = await fetch(`/api/crm/leads?${params}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "error");
@@ -108,7 +150,7 @@ export default function CrmLeadsPage() {
     } finally {
       setLoading(false);
     }
-  }, [q, status, rating, source, product, t]);
+  }, [q, status, rating, source, product, ownerFilter, fromDate, toDate, t]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -117,8 +159,13 @@ export default function CrmLeadsPage() {
     return () => clearTimeout(timer);
   }, [load]);
 
-  const sources = useMemo(
-    () => Array.from(new Set(rows.map((r) => r.source).filter(Boolean))) as string[],
+  const sources = useMemo(() => {
+    const base = new Set<string>(["WhatsApp", "WhatsApp Organic", "WhatsApp Ads"]);
+    for (const r of rows) if (r.source) base.add(r.source);
+    return Array.from(base);
+  }, [rows]);
+  const owners = useMemo(
+    () => Array.from(new Set(rows.map((r) => r.ownerName).filter(Boolean))) as string[],
     [rows],
   );
   const products = useMemo(
@@ -234,8 +281,18 @@ export default function CrmLeadsPage() {
 
   async function openView(row: Lead) {
     setView(row);
-    const json = await fetch(`/api/crm/followups?leadId=${row._id}&limit=50`).then((r) => r.json());
-    setViewFollows(json.data || []);
+    setViewWaMsgs([]);
+    setLoadingWaMsgs(true);
+    try {
+      const [followRes, waRes] = await Promise.all([
+        fetch(`/api/crm/followups?leadId=${row._id}&limit=50`).then((r) => r.json()),
+        fetch(`/api/crm/whatsapp/messages?leadId=${row._id}`).then((r) => (r.ok ? r.json() : { data: [] })),
+      ]);
+      setViewFollows(followRes.data || []);
+      setViewWaMsgs(waRes.data || []);
+    } finally {
+      setLoadingWaMsgs(false);
+    }
   }
 
   async function convertToClient(row: Lead) {
@@ -353,60 +410,86 @@ export default function CrmLeadsPage() {
 
       {msg ? <p className="text-sm font-semibold text-rose-600">{msg}</p> : null}
 
-      {/* Compact 1-Line Search, Filter & View Bar */}
-      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(190px,2fr)_repeat(4,minmax(0,1fr))_auto] items-center rounded-2xl border border-[#E2E8F0] bg-white p-2.5 shadow-sm">
-        <div className="relative min-w-0">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]" />
-          <input
-            className="gp-input gp-input-icon-left"
-            placeholder="Search name, mobile, email..."
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-          />
+      {/* Compact Search, Filter & View Bar */}
+      <div className="space-y-2 rounded-2xl border border-[#E2E8F0] bg-white p-2.5 shadow-sm">
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(190px,2fr)_repeat(4,minmax(0,1fr))_auto] items-center">
+          <div className="relative min-w-0">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]" />
+            <input
+              className="gp-input gp-input-icon-left"
+              placeholder="Search name, mobile, email..."
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+          </div>
+          <select className="gp-input text-xs" value={status} onChange={(e) => setStatus(e.target.value)}>
+            <option value="all">All statuses</option>
+            <option value="open">Open</option>
+            <option value="won">Won</option>
+            <option value="lost">Lost</option>
+          </select>
+          <select className="gp-input text-xs" value={rating} onChange={(e) => setRating(e.target.value)}>
+            <option value="all">All ratings</option>
+            <option value="hot">Hot</option>
+            <option value="warm">Warm</option>
+            <option value="cold">Cold</option>
+          </select>
+          <select className="gp-input text-xs" value={source} onChange={(e) => setSource(e.target.value)}>
+            <option value="all">All sources</option>
+            {sources.map((s) => (
+              <option key={s} value={s}>{s === "WhatsApp" ? "WhatsApp (All)" : s}</option>
+            ))}
+          </select>
+          <select className="gp-input text-xs" value={product} onChange={(e) => setProduct(e.target.value)}>
+            <option value="all">All packages</option>
+            {products.map((s) => (
+              <option key={s} value={s}>{s}</option>
+            ))}
+          </select>
+          <div className="flex items-center justify-self-end gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-1">
+            <button
+              type="button"
+              onClick={() => setViewMode("table")}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                viewMode === "table" ? "bg-white text-[#0F172A] shadow-sm" : "text-[#64748B]"
+              }`}
+            >
+              <List className="h-3.5 w-3.5" /> Table
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("board")}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                viewMode === "board" ? "bg-white text-[#0F172A] shadow-sm" : "text-[#64748B]"
+              }`}
+            >
+              <Columns3 className="h-3.5 w-3.5" /> Board
+            </button>
+          </div>
         </div>
-        <select className="gp-input text-xs" value={status} onChange={(e) => setStatus(e.target.value)}>
-          <option value="all">All statuses</option>
-          <option value="open">Open</option>
-          <option value="won">Won</option>
-          <option value="lost">Lost</option>
-        </select>
-        <select className="gp-input text-xs" value={rating} onChange={(e) => setRating(e.target.value)}>
-          <option value="all">All ratings</option>
-          <option value="hot">Hot</option>
-          <option value="warm">Warm</option>
-          <option value="cold">Cold</option>
-        </select>
-        <select className="gp-input text-xs" value={source} onChange={(e) => setSource(e.target.value)}>
-          <option value="all">All sources</option>
-          {sources.map((s) => (
-            <option key={s} value={s}>{s}</option>
-          ))}
-        </select>
-        <select className="gp-input text-xs" value={product} onChange={(e) => setProduct(e.target.value)}>
-          <option value="all">All packages</option>
-          {products.map((s) => (
-            <option key={s} value={s}>{s}</option>
-          ))}
-        </select>
-        <div className="flex items-center justify-self-end gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-1">
-          <button
-            type="button"
-            onClick={() => setViewMode("table")}
-            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-bold cursor-pointer ${
-              viewMode === "table" ? "bg-white text-[#0F172A] shadow-sm" : "text-[#64748B]"
-            }`}
-          >
-            <List className="h-3.5 w-3.5" /> Table
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode("board")}
-            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-bold cursor-pointer ${
-              viewMode === "board" ? "bg-white text-[#0F172A] shadow-sm" : "text-[#64748B]"
-            }`}
-          >
-            <Columns3 className="h-3.5 w-3.5" /> Board
-          </button>
+        <div className="flex flex-wrap items-center gap-2 border-t border-[#F1F5F9] pt-2 text-xs">
+          <select className="gp-input max-w-[185px] text-xs" value={ownerFilter} onChange={(e) => setOwnerFilter(e.target.value)}>
+            <option value="all">All Sales Employees</option>
+            {owners.map((o) => (
+              <option key={o} value={o}>{o}</option>
+            ))}
+          </select>
+          <input type="date" className="gp-input max-w-[150px] text-xs" value={fromDate} onChange={(e) => setFromDate(e.target.value)} title="From Date" />
+          <input type="date" className="gp-input max-w-[150px] text-xs" value={toDate} onChange={(e) => setToDate(e.target.value)} title="To Date" />
+          {(ownerFilter !== "all" || fromDate || toDate || source !== "all") ? (
+            <button
+              type="button"
+              onClick={() => {
+                setOwnerFilter("all");
+                setFromDate("");
+                setToDate("");
+                setSource("all");
+              }}
+              className="gp-btn gp-btn-ghost text-xs"
+            >
+              Reset
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -521,8 +604,18 @@ export default function CrmLeadsPage() {
                           >
                             {row.name}
                           </button>
-                          <div className="text-[11px] leading-tight text-[#64748B]">
-                            {[row.company, row.source].filter(Boolean).join(" · ") || "Direct"}
+                          <div className="flex flex-wrap items-center gap-1 text-[11px] leading-tight text-[#64748B]">
+                            <span>{[row.company, row.source].filter(Boolean).join(" · ") || "Direct"}</span>
+                            {row.source === "WhatsApp Ads" ? (
+                              <span className="rounded bg-pink-100 px-1.5 py-0.2 text-[9px] font-extrabold text-pink-700">
+                                CTWA AD
+                              </span>
+                            ) : row.source === "WhatsApp Organic" ? (
+                              <span className="rounded bg-emerald-100 px-1.5 py-0.2 text-[9px] font-extrabold text-emerald-700">
+                                WA ORGANIC
+                              </span>
+                            ) : null}
+                            {row.ownerName ? <span>· {row.ownerName}</span> : null}
                           </div>
                         </div>
                       </div>
@@ -725,12 +818,36 @@ export default function CrmLeadsPage() {
               <p><b>Mobile:</b> {view.mobile || "—"}</p>
               <p><b>WhatsApp:</b> {view.whatsapp || "—"}</p>
               <p><b>Email:</b> {view.email || "—"}</p>
-              <p><b>Location:</b> {view.company || "—"}</p>
+              <p><b>Source:</b> {view.source || "—"}</p>
+              <p><b>Owner:</b> {view.ownerName || "Unassigned"}</p>
               <p><b>Budget:</b> {view.estimatedBudget ? formatBDT(view.estimatedBudget) : "—"}</p>
+              <p><b>Location:</b> {view.company || "—"}</p>
               <p><b>Next Follow-up:</b> {view.nextFollowUp ? formatDateBD(view.nextFollowUp) : "—"}</p>
             </div>
-            {view.notes ? <p className="text-xs text-[#475569]">{view.notes}</p> : null}
+            {view.adReferral && (view.adReferral.headline || view.adReferral.sourceId || view.adReferral.ctwaClid) ? (
+              <div className="rounded-xl border border-pink-200 bg-pink-50/60 p-2.5 text-xs space-y-0.5">
+                <p className="font-extrabold text-pink-800">Click-to-WhatsApp Ad Referral</p>
+                {view.adReferral.headline ? <p><b>Ad Headline:</b> {view.adReferral.headline}</p> : null}
+                {view.adReferral.campaignName ? <p><b>Campaign:</b> {view.adReferral.campaignName}</p> : null}
+                {view.adReferral.sourceId ? <p className="font-mono text-[11px]"><b>Ad Source ID:</b> {view.adReferral.sourceId}</p> : null}
+                {view.adReferral.ctwaClid ? <p className="font-mono text-[11px] truncate"><b>CTWA Click ID:</b> {view.adReferral.ctwaClid}</p> : null}
+              </div>
+            ) : null}
+            {view.notes ? <p className="whitespace-pre-line text-xs text-[#475569]">{view.notes}</p> : null}
             <div className="flex flex-wrap gap-2">
+              {view.whatsapp || view.mobile ? (
+                <a
+                  href={buildWhatsAppUrl(
+                    view.whatsapp || view.mobile,
+                    buildFollowUpWhatsAppMessage({ partyName: view.name, notes: view.notes }),
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-emerald-700"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" /> Open WhatsApp
+                </a>
+              ) : null}
               <Link href={`/crm/followups?leadId=${view._id}&add=1`} className="gp-btn gp-btn-primary">
                 Follow up
               </Link>
@@ -742,6 +859,54 @@ export default function CrmLeadsPage() {
               <button type="button" className="gp-btn gp-btn-ghost" onClick={() => openEdit(view)}>
                 Edit
               </button>
+            </div>
+            <div className="border-t border-[#E2E8F0] pt-2 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-extrabold uppercase text-emerald-700">
+                  WhatsApp Messages ({viewWaMsgs.length})
+                </p>
+                {view.ownerName ? (
+                  <span className="text-[11px] text-[#64748B]">Assigned: {view.ownerName}</span>
+                ) : null}
+              </div>
+              {loadingWaMsgs ? (
+                <p className="text-xs text-[#64748B]">Loading WhatsApp messages...</p>
+              ) : viewWaMsgs.length === 0 ? (
+                <p className="text-xs text-[#64748B]">No WhatsApp Cloud API messages recorded for this lead yet.</p>
+              ) : (
+                <div className="max-h-56 overflow-y-auto space-y-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-2.5">
+                  {viewWaMsgs.map((m) => (
+                    <div
+                      key={m._id}
+                      className={`rounded-xl p-2 text-xs border ${
+                        m.direction === "outbound"
+                          ? "ml-6 bg-emerald-50 border-emerald-200"
+                          : "mr-6 bg-white border-[#E2E8F0]"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-[#64748B] mb-1">
+                        <span className="font-extrabold uppercase text-[#0F172A]">
+                          {m.direction === "outbound" ? (m.isAutoReply ? "Auto Reply" : "Outbound") : "Inbound"} · {m.waPhone}
+                        </span>
+                        <span>
+                          {formatDateBD(m.timestamp)} {m.deliveryStatus ? `· ${m.deliveryStatus}` : ""}
+                        </span>
+                      </div>
+                      {m.text ? <p className="text-[#0F172A] whitespace-pre-line">{m.text}</p> : null}
+                      {m.mediaId ? (
+                        <p className="mt-1 inline-block rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] text-slate-700">
+                          Attachment ({m.messageType}): {m.mediaFileName || m.mediaMimeType || m.mediaId}
+                        </p>
+                      ) : null}
+                      {m.referral?.headline ? (
+                        <p className="mt-1 text-[10px] font-semibold text-pink-700">
+                          Ad Referral: {m.referral.headline}
+                        </p>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
             <div className="border-t border-[#E2E8F0] pt-2">
               <p className="text-xs font-extrabold uppercase text-[#475569]">Follow-ups</p>

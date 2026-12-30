@@ -12,6 +12,7 @@ const PUBLIC = [
   "/api/favicon",
   "/api/crm/webhooks/facebook",
   "/api/crm/webhooks/website",
+  "/api/crm/webhooks/whatsapp",
   "/api/crm/public-inquiry",
 ];
 

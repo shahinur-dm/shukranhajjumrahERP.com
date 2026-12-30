@@ -9,6 +9,7 @@ import {
   Briefcase,
   Database,
   Flame,
+  MessageCircle,
   PhoneCall,
   Sparkles,
   Trash2,
@@ -24,6 +25,17 @@ import { formatBDT, formatDateBD } from "@/lib/utils";
 
 type Summary = {
   leads: { total: number; open: number; won: number; lost: number; hot: number; warm: number; cold: number };
+  whatsapp: {
+    total: number;
+    today: number;
+    organic: number;
+    ads: number;
+    hot: number;
+    pendingFollowUps: number;
+    converted: number;
+    conversionRate: number;
+  };
+  owners?: string[];
   followups: { total: number; overdue: number; today: number; upcoming: number };
   deals: { total: number; value: number; byStage: { _id: string; count: number; value: number }[] };
   campaigns: { total: number };
@@ -48,12 +60,20 @@ export default function CrmPage() {
   const [error, setError] = useState("");
   const [demoBusy, setDemoBusy] = useState(false);
   const [demoMsg, setDemoMsg] = useState("");
+  const [ownerFilter, setOwnerFilter] = useState("all");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const res = await fetch("/api/crm/summary");
+      const sp = new URLSearchParams();
+      if (ownerFilter !== "all") sp.set("ownerName", ownerFilter);
+      if (fromDate) sp.set("from", fromDate);
+      if (toDate) sp.set("to", toDate);
+      const qs = sp.toString();
+      const res = await fetch(`/api/crm/summary${qs ? `?${qs}` : ""}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "error");
       setData(json.data);
@@ -62,7 +82,7 @@ export default function CrmPage() {
     } finally {
       setLoading(false);
     }
-  }, [t]);
+  }, [ownerFilter, fromDate, toDate, t]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -260,6 +280,79 @@ export default function CrmPage() {
                 </span>
               </div>
             </Link>
+          </div>
+
+          {/* WhatsApp Business Cloud API Analytics & Filters */}
+          <div className="rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#25D366] text-white">
+                  <MessageCircle className="h-4 w-4" />
+                </span>
+                <div>
+                  <h2 className="text-sm font-extrabold text-[#0F172A]">WhatsApp Lead Acquisition &amp; Conversion</h2>
+                  <p className="text-[11px] text-[#64748B]">Real-time Cloud API tracking across Organic and Click-to-WhatsApp Ads</p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <select
+                  className="gp-input max-w-[175px] !py-1 text-xs"
+                  value={ownerFilter}
+                  onChange={(e) => setOwnerFilter(e.target.value)}
+                >
+                  <option value="all">All Employees</option>
+                  {(data.owners || []).map((o) => (
+                    <option key={o} value={o}>{o}</option>
+                  ))}
+                </select>
+                <input
+                  type="date"
+                  className="gp-input max-w-[140px] !py-1 text-xs"
+                  value={fromDate}
+                  onChange={(e) => setFromDate(e.target.value)}
+                />
+                <input
+                  type="date"
+                  className="gp-input max-w-[140px] !py-1 text-xs"
+                  value={toDate}
+                  onChange={(e) => setToDate(e.target.value)}
+                />
+                {(ownerFilter !== "all" || fromDate || toDate) ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOwnerFilter("all");
+                      setFromDate("");
+                      setToDate("");
+                    }}
+                    className="gp-btn gp-btn-ghost !py-1 text-xs"
+                  >
+                    Reset
+                  </button>
+                ) : null}
+              </div>
+            </div>
+            <div className="grid gap-2.5 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-8">
+              {[
+                { label: "Total WA Leads", val: data.whatsapp?.total ?? 0, tone: "border-emerald-200 bg-emerald-50/50 text-emerald-800" },
+                { label: "Today's WA Leads", val: data.whatsapp?.today ?? 0, tone: "border-sky-200 bg-sky-50/50 text-sky-800" },
+                { label: "WA Organic", val: data.whatsapp?.organic ?? 0, tone: "border-teal-200 bg-teal-50/50 text-teal-800" },
+                { label: "WA Ads (CTWA)", val: data.whatsapp?.ads ?? 0, tone: "border-pink-200 bg-pink-50/50 text-pink-800" },
+                { label: "Hot WA Leads", val: data.whatsapp?.hot ?? 0, tone: "border-rose-200 bg-rose-50/50 text-rose-800" },
+                { label: "Pending WA Follow-ups", val: data.whatsapp?.pendingFollowUps ?? 0, tone: "border-amber-200 bg-amber-50/50 text-amber-800" },
+                { label: "Converted WA", val: data.whatsapp?.converted ?? 0, tone: "border-indigo-200 bg-indigo-50/50 text-indigo-800" },
+                { label: "WA Conv. Rate", val: `${data.whatsapp?.conversionRate ?? 0}%`, tone: "border-violet-200 bg-violet-50/50 text-violet-800" },
+              ].map((stat) => (
+                <Link
+                  key={stat.label}
+                  href="/crm/leads"
+                  className={`rounded-xl border p-2.5 transition hover:shadow-sm ${stat.tone}`}
+                >
+                  <p className="text-[10px] font-extrabold uppercase tracking-wide opacity-80">{stat.label}</p>
+                  <p className="gp-money mt-1 text-lg font-extrabold">{stat.val}</p>
+                </Link>
+              ))}
+            </div>
           </div>
 
           {/* Pipeline Stages */}
