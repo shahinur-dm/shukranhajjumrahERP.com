@@ -506,7 +506,7 @@ export default function AccountingReadinessPage() {
   return (
     <div className="gp-desk">
       <PageHeader
-        kicker="Shukran Hajj Umrah · Accounting"
+        kicker="Shukran Air International · Accounting"
         title="Accounting Readiness Center"
         subtitle="Live, read-only readiness checks and one consolidated Financial Approval Package. Approval records acknowledgement only; it never posts journals, migrates data or activates production accounting."
         actions={

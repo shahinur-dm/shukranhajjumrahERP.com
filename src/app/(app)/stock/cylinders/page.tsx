@@ -107,8 +107,8 @@ export default function CylindersPage() {
         title={locale === "bn" ? "সিলিন্ডার ট্র্যাকিং" : "Cylinder tracking"}
         subtitle={
           locale === "bn"
-            ? "শুকরান হজ্ব ওমরাহ অপারেশনে এই মডিউল ব্যবহার হয় না। স্পেয়ার পার্টস স্টক পেজ দেখুন।"
-            : "Not used for Shukran Hajj Umrah operations. Use the stock page instead."
+            ? "শুকরান এয়ার ইন্টারন্যাশনাল অপারেশনে এই মডিউল ব্যবহার হয় না। স্পেয়ার পার্টস স্টক পেজ দেখুন।"
+            : "Not used for Shukran Air International operations. Use the stock page instead."
         }
         actions={
           <button type="button" className="gp-btn gp-btn-primary" onClick={() => setOpen(true)}>

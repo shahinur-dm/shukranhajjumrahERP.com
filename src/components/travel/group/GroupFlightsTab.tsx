@@ -18,7 +18,7 @@ import FlightFormModal, { type GroupOption, type VendorLite } from "@/components
 import type { FlightRow } from "@/components/travel/flight/FlightUI";
 import { fmtDate, moneyTk } from "@/components/travel/TravelUI";
 import FlightSmsModal from "@/components/travel/FlightSmsModal";
-import { BRAND } from "@/lib/brand";
+import { BRAND, DUAL_LOGO_PRINT_HTML } from "@/lib/brand";
 
 type GroupMemberLite = { passengerId: string; fullName: string; paxCode?: string };
 type FlightCard = Record<string, unknown> & {
@@ -343,7 +343,7 @@ export default function GroupFlightsTab({
         .join("");
       const html = `<!doctype html><html><head><meta charset="utf-8"><title>Flight Manifest — ${esc(f.flightNumber || "")}</title>
         <style>body{font-family:Arial;margin:18px;color:#0f172a}.head{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0b1120;padding-bottom:10px}h1{font-size:17px;margin:6px 0 2px}.sub{font-size:11px;color:#475569;margin-bottom:12px}table{width:100%;border-collapse:collapse;font-size:10px}th,td{border:1px solid #cbd5e1;padding:4px 6px;text-align:left}th{background:#f1f5f9}thead{display:table-header-group}tr{page-break-inside:avoid}@page{size:A4 portrait;margin:10mm}</style></head><body>
-        <div class="head"><img src="${esc(BRAND.logoPath)}" style="height:52px" alt="logo"/><div style="text-align:right"><strong>${esc(BRAND.company)}</strong><br/><span>${esc(BRAND.documentTagline)}</span></div></div>
+        <div class="head">${DUAL_LOGO_PRINT_HTML}<div style="text-align:right"><strong>${esc(BRAND.company)}</strong><br/><span>${esc(BRAND.documentTagline)}</span></div></div>
         <h1>Flight Manifest — ${esc(String(f.flightNumber || f.flightReference || ""))} · ${esc(String(f.airlineName || ""))}</h1>
         <p class="sub">${esc(String(f.departureAirport || ""))} → ${esc(String(f.arrivalAirport || ""))} · ${esc(fmtDhaka(f.departureAt))} → ${esc(fmtDhaka(f.arrivalAt))} · ${esc(String(f.segmentType || "").toUpperCase())} · ${esc(String(f.status || "").toUpperCase())} · Group ${esc(groupName)} (${esc(groupCode)}) · ${pax.length} passenger(s)</p>
         <table><thead><tr><th>#</th><th>Passenger</th><th>PAX Code</th><th>Passport</th><th>Mobile</th><th>Seat</th><th>Payment</th></tr></thead><tbody>${rows || '<tr><td colspan="7">No passengers assigned.</td></tr>'}</tbody></table>

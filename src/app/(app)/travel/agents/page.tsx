@@ -171,7 +171,7 @@ export default function TravelAgentsPage() {
       <TravelPrintLetterhead title="Agent & Client Ledger Directory" subtitle={`Agents: ${rows.length}`} />
       <div className="no-print">
         <PageHeader
-          kicker={bn ? "শুকরান হজ্ব ওমরাহ · মডিউল ২" : "Shukran Hajj Umrah · Module 2"}
+          kicker={bn ? "শুকরান এয়ার ইন্টারন্যাশনাল · মডিউল ২" : "Shukran Air International · Module 2"}
           title={bn ? "এজেন্ট ও ক্লায়েন্ট ব্যবস্থাপনা" : "Agent & Client Management"}
           subtitle={
             bn

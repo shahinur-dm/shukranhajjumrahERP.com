@@ -489,7 +489,7 @@ export default function TravelFinancePage() {
 
       <div className="no-print space-y-2.5">
         <PageHeader
-          kicker={bn ? "শুকরান হজ্ব ওমরাহ · মডিউল ৭" : "Shukran Hajj Umrah · Module 7"}
+          kicker={bn ? "শুকরান এয়ার ইন্টারন্যাশনাল · মডিউল ৭" : "Shukran Air International · Module 7"}
           title={bn ? "ভেন্ডর পেমেন্ট ও লাভ-ক্ষতি ব্যবস্থাপনা" : "Vendor Payment & Profit-Loss"}
           subtitle="Accrual P&L (Recognized Revenue vs Vendor Cost Incurred & Operating Expenses) + separate Cash Collections & Payables."
           actions={

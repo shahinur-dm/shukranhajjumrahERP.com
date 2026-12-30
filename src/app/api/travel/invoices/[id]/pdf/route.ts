@@ -51,7 +51,7 @@ export async function GET(
   doc.setFont("helvetica", "bold");
   doc.setFontSize(17);
   doc.setTextColor(48, 37, 27);
-  doc.text("SHUKRAN HAJJ UMRAH", pageW - m, 16, { align: "right" });
+  doc.text("SHUKRAN AIR INTERNATIONAL", pageW - m, 16, { align: "right" });
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);
   doc.setTextColor(140, 99, 24);
@@ -209,7 +209,7 @@ export async function GET(
   doc.rect(0, pageH - 12, pageW, 12, "F");
   doc.setFontSize(8);
   doc.setTextColor(117, 99, 79);
-  doc.text("Shukran Hajj Umrah — Official Computer Generated A4 Invoice", pageW / 2, pageH - 5, {
+  doc.text("Shukran Air International — Official Computer Generated A4 Invoice", pageW / 2, pageH - 5, {
     align: "center",
   });
 

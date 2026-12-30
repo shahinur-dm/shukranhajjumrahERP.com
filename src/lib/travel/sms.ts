@@ -17,9 +17,9 @@ export const SMS_TEMPLATE_VARIABLES = [
   "office_phone",
 ] as const;
 export const DEFAULT_SMS_TEMPLATE =
-  "Dear {passenger_name}, your flight {flight_number} is scheduled on {flight_date} at {flight_time}. Route: {route}. Please contact Shukran Hajj Umrah for reporting instructions.";
+  "Dear {passenger_name}, your flight {flight_number} is scheduled on {flight_date} at {flight_time}. Route: {route}. Please contact Shukran Air International for reporting instructions.";
 export const SMS_OFFSETS_ALLOWED = [7, 3, 1, 0];
-export const COMPANY_NAME = "Shukran Hajj Umrah";
+export const COMPANY_NAME = "Shukran Air International";
 export const OFFICE_PHONE = "";
 
 export type SmsSettingsView = {

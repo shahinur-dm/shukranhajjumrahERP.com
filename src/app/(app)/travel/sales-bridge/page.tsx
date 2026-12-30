@@ -428,7 +428,7 @@ export default function SalesBridgePage() {
   return (
     <div className="gp-desk">
       <PageHeader
-        kicker="Shukran Hajj Umrah · Travel Accounting"
+        kicker="Shukran Air International · Travel Accounting"
         title="Sales Bridge"
         subtitle="Read-only confirmed Sales order context and accounting-side linking to Travel invoices. Sales & CRM records are never modified."
         actions={

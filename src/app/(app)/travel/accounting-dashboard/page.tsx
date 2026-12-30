@@ -298,7 +298,7 @@ export default function AccountingDashboardPage() {
   return (
     <div className="gp-desk">
       <PageHeader
-        kicker="Shukran Hajj Umrah · Accounting"
+        kicker="Shukran Air International · Accounting"
         title="Accounting Dashboard"
         subtitle="Database-derived financial position, service profitability, reconciliation status and pending financial approvals."
         actions={<button type="button" className="gp-btn gp-btn-ghost text-xs" disabled={loading} onClick={() => void load()}><RefreshCw className="h-3.5 w-3.5" /> Refresh</button>}

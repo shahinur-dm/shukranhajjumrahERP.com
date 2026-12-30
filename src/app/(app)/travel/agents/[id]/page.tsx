@@ -822,8 +822,8 @@ export default function AgentStatementPage() {
   return (
     <div className="gp-desk">
       <TravelPrintLetterhead
-        title={`Agent Statement — ${data.agent.name}`}
-        subtitle={`${data.agent.agentCode} (${data.agent.agentType}) · ${data.agent.phone}`}
+        centerTitle={`STATEMENT — ${data.agent.name.toUpperCase()}`}
+        centerSubtitle={`${data.agent.agentCode}${data.agent.country ? ` · ${data.agent.country}` : ""}`}
       />
 
       <div className="no-print">
@@ -859,7 +859,7 @@ export default function AgentStatementPage() {
       </div>
 
       {/* Minimal 4-Card 1-Glance Summary */}
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4 no-print">
         {/* Card 1: Opening Balance (Clickable -> reveals due breakdown + edit/upload) */}
         <div
           onClick={focusBreakdown}
@@ -1783,53 +1783,138 @@ export default function AgentStatementPage() {
         </div>
       ) : null}
 
-      <SettlementManagerSection
-        settlementType="agent"
-        partyId={data.agent._id}
-        partyName={data.agent.name}
-        items={(data.invoices || []).map((inv) => ({
-          id: inv._id,
-          refNo: inv.invoiceNo,
-          date: inv.invoiceDate || inv.createdAt || "",
-          passengerId: inv.passengerId?._id,
-          passengerName: inv.passengerId?.fullName || "Agent Passenger",
-          serviceType: inv.purposeCode || inv.purposeName,
-          description: inv.purposeName,
-          grossAmount: inv.totalAmount,
-          paidAmount: inv.paidAmount,
-          outstandingAmount: inv.outstandingAmount,
-          status: inv.paymentStatus,
-        }))}
-        onRefreshParent={() => void load()}
-      />
+      <div className="no-print">
+        <SettlementManagerSection
+          settlementType="agent"
+          partyId={data.agent._id}
+          partyName={data.agent.name}
+          items={(data.invoices || []).map((inv) => ({
+            id: inv._id,
+            refNo: inv.invoiceNo,
+            date: inv.invoiceDate || inv.createdAt || "",
+            passengerId: inv.passengerId?._id,
+            passengerName: inv.passengerId?.fullName || "Agent Passenger",
+            serviceType: inv.purposeCode || inv.purposeName,
+            description: inv.purposeName,
+            grossAmount: inv.totalAmount,
+            paidAmount: inv.paidAmount,
+            outstandingAmount: inv.outstandingAmount,
+            status: inv.paymentStatus,
+          }))}
+          onRefreshParent={() => void load()}
+        />
+      </div>
 
       {/* Print-Only Full Statement View */}
-      <div className="hidden print:block space-y-4">
-        <div className="dash-panel space-y-2">
-          <h2 className="font-bold text-[#0F172A]">Transaction Ledger Statement</h2>
-          <table className="gp-table">
+      <div className="hidden print:block space-y-5">
+        <div className="rounded-xl border border-[#CBD5E1] bg-white p-3">
+          <table className="gp-table w-full text-xs">
             <thead>
-              <tr><th>Date</th><th>Type</th><th>Reference</th><th>Passenger</th><th>Notes</th><th>Debit (Bill)</th><th>Credit (Paid)</th><th>Balance</th></tr>
+              <tr>
+                <th>Date</th>
+                <th>Type</th>
+                <th>Reference</th>
+                <th>Passenger</th>
+                <th>Notes</th>
+                <th className="text-right">Debit (Bill)</th>
+                <th className="text-right">Credit (Paid)</th>
+                <th className="text-right">Balance</th>
+              </tr>
             </thead>
             <tbody>
+              {openingSigned !== 0 ? (
+                <tr className="bg-slate-50 font-semibold">
+                  <td>{data.agent.openingBalanceDate ? fmtDate(data.agent.openingBalanceDate) : "—"}</td>
+                  <td className="uppercase text-[11px] font-bold">OPENING</td>
+                  <td className="font-mono text-[11px]">{data.agent.openingBalanceRef || "Opening Balance"}</td>
+                  <td>—</td>
+                  <td>{openingSigned > 0 ? "Previous Receivable Balance" : "Previous Advance / Payable Balance"}</td>
+                  <td className="gp-money text-right">{openingSigned > 0 ? moneyTk(openingSigned) : "—"}</td>
+                  <td className="gp-money text-right">{openingSigned < 0 ? moneyTk(Math.abs(openingSigned)) : "—"}</td>
+                  <td className="gp-money text-right font-bold">{moneyTk(openingSigned)}</td>
+                </tr>
+              ) : null}
               {data.statement.length === 0 ? (
                 <tr><td colSpan={8} className="p-4 text-center text-xs text-[#64748B]">No ledger entries in this period.</td></tr>
               ) : (
                 data.statement.map((row) => (
                   <tr key={row._id}>
                     <td>{fmtDate(row.entryDate)}</td>
-                    <td className="uppercase text-xs font-bold">{row.entryType}</td>
-                    <td className="font-mono text-xs">{row.referenceNo}</td>
+                    <td className="uppercase text-[11px] font-bold">{row.entryType}</td>
+                    <td className="font-mono text-[11px]">{row.referenceNo}</td>
                     <td>{row.passengerId?.fullName || "—"}</td>
                     <td>{row.note}</td>
-                    <td className="gp-money">{row.debit > 0 ? moneyTk(row.debit) : "—"}</td>
-                    <td className="gp-money">{row.credit > 0 ? moneyTk(row.credit) : "—"}</td>
-                    <td className="gp-money font-bold">{moneyTk(row.runningBalance)}</td>
+                    <td className="gp-money text-right">{row.debit > 0 ? moneyTk(row.debit) : "—"}</td>
+                    <td className="gp-money text-right text-emerald-700">{row.credit > 0 ? moneyTk(row.credit) : "—"}</td>
+                    <td className="gp-money text-right font-bold">{moneyTk(row.runningBalance)}</td>
                   </tr>
                 ))
               )}
             </tbody>
           </table>
+        </div>
+
+        {/* Final Clear Financial Summary Box at Bottom */}
+        <div className="rounded-xl border-2 border-[#0F172A] bg-white p-4 space-y-3">
+          <div className="grid grid-cols-2 gap-4 text-xs sm:grid-cols-4">
+            <div className="rounded-lg border border-[#E2E8F0] p-2.5">
+              <p className="text-[10px] font-bold uppercase text-[#64748B]">Total Billed</p>
+              <p className="gp-money mt-0.5 text-sm font-extrabold text-[#0F172A]">{moneyTk(data.summary.totalBilling)}</p>
+            </div>
+            <div className="rounded-lg border border-[#E2E8F0] p-2.5">
+              <p className="text-[10px] font-bold uppercase text-[#64748B]">Total Paid / Collected</p>
+              <p className="gp-money mt-0.5 text-sm font-extrabold text-emerald-700">{moneyTk(data.summary.totalCollected)}</p>
+            </div>
+            <div className="rounded-lg border border-sky-200 bg-sky-50/50 p-2.5">
+              <p className="text-[10px] font-bold uppercase text-[#0284C7]">Advance / Receivable</p>
+              <p className="gp-money mt-0.5 text-sm font-extrabold text-[#0284C7]">
+                Adv: {moneyTk(totalAdvanceHeld)} · Recv: {moneyTk(clientDue)}
+              </p>
+            </div>
+            <div className="rounded-lg border border-violet-200 bg-violet-50/50 p-2.5">
+              <p className="text-[10px] font-bold uppercase text-violet-700">Payable / Commission</p>
+              <p className="gp-money mt-0.5 text-sm font-extrabold text-violet-700">{moneyTk(agentPayable)}</p>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between border-t-2 border-[#E2E8F0] pt-3">
+            <div>
+              <p className="text-xs font-extrabold uppercase tracking-wider text-[#0F172A]">
+                {netPosition > 0
+                  ? "Total Due Balance (Receivable)"
+                  : netPosition < 0
+                    ? "Total Payable Balance"
+                    : "Final Account Balance"}
+              </p>
+              <p className="text-[11px] text-[#64748B]">
+                {netPosition > 0
+                  ? `Receivable ${moneyTk(clientDue)}${agentPayable > 0 ? ` minus Payable/Advance ${moneyTk(agentPayable)}` : ""}`
+                  : netPosition < 0
+                    ? `Advance / Payable ${moneyTk(agentPayable)} minus Receivable ${moneyTk(clientDue)}`
+                    : "All bills and advances are settled."}
+              </p>
+            </div>
+            <div
+              className={`gp-money text-2xl font-black ${
+                netPosition !== 0 ? "text-rose-700" : "text-emerald-700"
+              }`}
+            >
+              {netPosition > 0
+                ? `DUE: ${moneyTk(netPosition)}`
+                : netPosition < 0
+                  ? `PAYABLE: ${moneyTk(Math.abs(netPosition))}`
+                  : "৳0 (SETTLED)"}
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-10 pt-8 text-xs text-[#475569]">
+          <div className="border-t border-slate-400 pt-1.5 font-semibold">
+            {data.agent.name} Signature
+          </div>
+          <div className="border-t border-slate-400 pt-1.5 text-right font-semibold">
+            Authorized Signature — Shukran Air International
+          </div>
         </div>
       </div>
 

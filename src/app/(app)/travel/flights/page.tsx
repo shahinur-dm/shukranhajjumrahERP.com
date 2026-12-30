@@ -407,7 +407,7 @@ export default function FlightListPage() {
         thead{display:table-header-group} th{background:#f1f5f9}
         @page{size:A4 landscape;margin:12mm}
       </style></head><body>
-      <h1>${escapeHtml("Shukran Hajj Umrah — Flight List")}</h1>
+      <h1>${escapeHtml("Shukran Air International — Flight List")}</h1>
       <div class="sub">${escapeHtml(new Date().toLocaleString())} · ${rows.length} flight(s) shown · Filters applied: ${activeFilterCount}</div>
       <table><thead><tr><th>Reference</th><th>Airline</th><th>Flight</th><th>Route</th><th>Departure</th><th>Segment</th><th>Pax</th><th>Status</th><th>Outstanding</th></tr></thead>
       <tbody>${bodyRows || '<tr><td colspan="9">No flights match the current filters.</td></tr>'}</tbody></table>
@@ -484,7 +484,7 @@ export default function FlightListPage() {
           <div className="relative flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
               <p className="text-[0.7rem] font-bold uppercase tracking-[0.18em] text-[#38BDF8]">
-                SHUKRAN HAJJ UMRAH · FLIGHT OPERATIONS
+                SHUKRAN AIR INTERNATIONAL · FLIGHT OPERATIONS
               </p>
               <h1 className="mt-1 flex items-center gap-2 text-xl font-extrabold tracking-tight !text-white sm:text-2xl">
                 <Plane className="h-5 w-5 text-[#38BDF8]" /> Flight Operations

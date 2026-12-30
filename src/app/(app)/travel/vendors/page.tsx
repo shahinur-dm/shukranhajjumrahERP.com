@@ -239,7 +239,7 @@ export default function TravelVendorsPage() {
           <div className="relative flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
               <p className="text-[0.7rem] font-bold uppercase tracking-[0.18em] text-[#38BDF8]">
-                Shukran Hajj Umrah · Module 3
+                Shukran Air International · Module 3
               </p>
               <h1 className="mt-1 flex items-center gap-2 text-xl font-extrabold tracking-tight text-white sm:text-2xl">
                 <Building2 className="h-5 w-5 text-[#38BDF8]" />

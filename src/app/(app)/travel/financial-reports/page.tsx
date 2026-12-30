@@ -179,7 +179,7 @@ export default function TravelFinancialReportsPage() {
       <TravelPrintLetterhead title="Travel Financial Reports" subtitle={`${from} to ${to} · BDT · Asia/Dhaka`} />
       <div className="no-print">
         <PageHeader
-          kicker="Shukran Hajj Umrah · Accounting"
+          kicker="Shukran Air International · Accounting"
           title="Financial Reports"
           subtitle="GL-derived Trial Balance, P&L, Balance Sheet, Cash Flow and Books; source-document receivables, payables and ledgers."
           actions={

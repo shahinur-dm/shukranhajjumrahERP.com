@@ -156,7 +156,7 @@ export default function LegacyReconciliationPage() {
   return (
     <div className="gp-desk">
       <PageHeader
-        kicker="Shukran Hajj Umrah · Accounting"
+        kicker="Shukran Air International · Accounting"
         title="Legacy Reconciliation Center"
         subtitle="Approval-based remediation of legacy agent openings, historical discounts, orphan entries and unlinked medical fees. No arbitrary balancing entry is permitted."
         actions={<Link href="/travel/accounting-controls" className="gp-btn gp-btn-ghost"><ArrowLeft className="h-4 w-4" /> Controls</Link>}

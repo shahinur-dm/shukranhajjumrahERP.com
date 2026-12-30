@@ -1396,7 +1396,7 @@ const FlightSmsSettingSchema = new Schema(
     template: {
       type: String,
       default:
-        "Dear {passenger_name}, your flight {flight_number} is scheduled on {flight_date} at {flight_time}. Route: {route}. Please contact Shukran Hajj Umrah for reporting instructions.",
+        "Dear {passenger_name}, your flight {flight_number} is scheduled on {flight_date} at {flight_time}. Route: {route}. Please contact Shukran Air International for reporting instructions.",
     },
     senderId: { type: String, default: "" },
     lastReconciledAt: { type: Date, default: null },

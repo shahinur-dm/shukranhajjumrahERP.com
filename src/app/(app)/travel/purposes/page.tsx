@@ -391,7 +391,7 @@ export default function WorkPurposesPage() {
   return (
     <div className="gp-desk">
       <PageHeader
-        kicker="Shukran Hajj Umrah · Module 4"
+        kicker="Shukran Air International · Module 4"
         title="Service & Workflow Management Center"
         subtitle="Manage service purposes, dynamic invoice fields and operational configurations."
         actions={

@@ -223,7 +223,7 @@ export default function OpeningBalancesPage() {
   return (
     <div className="gp-desk">
       <PageHeader
-        kicker="Shukran Hajj Umrah · Accounting"
+        kicker="Shukran Air International · Accounting"
         title="Opening Balance Management"
         subtitle="Verified account-wise opening balances with independent approval, supporting references and full audit history."
         actions={<Link href="/travel/accounting-controls" className="gp-btn gp-btn-ghost"><ArrowLeft className="h-4 w-4" /> Controls</Link>}

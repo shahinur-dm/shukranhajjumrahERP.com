@@ -40,6 +40,6 @@ export function buildFollowUpWhatsAppMessage(params: {
     .trim()
     .slice(0, 140);
   return cleanNote
-    ? `Assalamu Alaikum ${params.partyName}, Shukran Hajj Umrah theke bolchi. (${cleanNote}) — kotha bolar jonno message korlam.`
-    : `Assalamu Alaikum ${params.partyName}, Shukran Hajj Umrah theke bolchi. Apnar sathe package o service bishoye kotha bolar jonno message korlam.`;
+    ? `Assalamu Alaikum ${params.partyName}, Shukran Air International theke bolchi. (${cleanNote}) — kotha bolar jonno message korlam.`
+    : `Assalamu Alaikum ${params.partyName}, Shukran Air International theke bolchi. Apnar sathe package o service bishoye kotha bolar jonno message korlam.`;
 }

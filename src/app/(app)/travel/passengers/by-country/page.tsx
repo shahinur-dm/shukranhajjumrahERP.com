@@ -173,7 +173,7 @@ function ByCountryInner() {
       />
 
       <PageHeader
-        kicker="SHUKRAN HAJJ UMRAH · DESTINATION INTELLIGENCE"
+        kicker="SHUKRAN AIR INTERNATIONAL · DESTINATION INTELLIGENCE"
         title="Passenger Search by Country"
         subtitle="Filter passengers by normalized travel destination country (authoritative from visas, air tickets, Umrah, and Hajj records), separate from passport nationality."
         stats={[

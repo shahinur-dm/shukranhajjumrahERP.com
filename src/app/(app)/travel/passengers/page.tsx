@@ -702,7 +702,7 @@ export default function TravelPassengersPage() {
 
       <div className="no-print">
         <PageHeader
-          kicker={bn ? "শুকরান হজ্ব ওমরাহ · মডিউল ১" : "Shukran Hajj Umrah · Module 1"}
+          kicker={bn ? "শুকরান এয়ার ইন্টারন্যাশনাল · মডিউল ১" : "Shukran Air International · Module 1"}
           title={bn ? "পাসপোর্ট ও যাত্রী ব্যবস্থাপনা" : "Passport & Pax Management"}
           subtitle={
             bn

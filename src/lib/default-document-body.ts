@@ -7,7 +7,7 @@ export function defaultDocumentBody(companyName = "") {
   return [
     "Dear Sir,",
     `Thank you for your valued inquiry. We are submitting Quotation for ${name}.`,
-    "Shukran Hajj Umrah is committed to delivering reliable, high-standard services and dedicated support to all our valued clients.",
+    "Shukran Air International is committed to delivering reliable, high-standard services and dedicated support to all our valued clients.",
     "Please review the details below and let us know if you need any clarification or assistance.",
   ].join("\n");
 }
@@ -18,7 +18,7 @@ export function defaultProposalBody(companyName = "") {
     "Dear Sir,",
     `Thank you for your valued inquiry. We are submitting a commercial proposal for ${name}.`,
     "This proposal outlines the scope and terms. After your acceptance we will issue a formal quotation / PI, then confirm the order.",
-    "Shukran Hajj Umrah is committed to delivering reliable, high-standard services and dedicated support to all our valued clients.",
+    "Shukran Air International is committed to delivering reliable, high-standard services and dedicated support to all our valued clients.",
   ].join("\n");
 }
 

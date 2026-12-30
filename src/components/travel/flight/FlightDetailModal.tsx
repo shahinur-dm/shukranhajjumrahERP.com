@@ -16,7 +16,7 @@ import {
   UserPlus,
 } from "lucide-react";
 import { Modal } from "@/components/ui";
-import { BRAND } from "@/lib/brand";
+import { BRAND, DUAL_LOGO_PRINT_HTML } from "@/lib/brand";
 import { FLIGHT_STATUSES } from "@/lib/travel/flight-constants";
 import {
   FlightStatusBadge,
@@ -330,7 +330,7 @@ export default function FlightDetailModal({
         tr{page-break-inside:avoid}
         @page{size:A4 landscape;margin:12mm}
       </style></head><body>
-      <div class="head"><div><img src="${escapeHtml(BRAND.logoPath)}" alt="logo"/></div>
+      <div class="head"><div>${DUAL_LOGO_PRINT_HTML}</div>
       <div style="text-align:right"><strong>${escapeHtml(BRAND.company)}</strong><br/><span>${escapeHtml(BRAND.documentTagline)}</span></div></div>
       <h1>FLIGHT PASSENGER MANIFEST</h1>
       <div class="meta">

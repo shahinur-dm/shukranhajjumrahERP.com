@@ -145,7 +145,7 @@ export default function LoginPage() {
         </div>
 
         <div className="erp-login-hero">
-          <p className="erp-login-kicker">{bn ? "শুকরান হজ্ব ওমরাহ ইআরপি ডেস্ক" : "Shukran Hajj Umrah Operations Desk"}</p>
+          <p className="erp-login-kicker">{bn ? "শুকরান এয়ার ইন্টারন্যাশনাল ইআরপি ডেস্ক" : "Shukran Air International Operations Desk"}</p>
           <h1>
             {bn ? (
               <>

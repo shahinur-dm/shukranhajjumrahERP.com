@@ -142,7 +142,7 @@ export default function AccountingSettingsPage() {
   return (
     <div className="gp-desk">
       <PageHeader
-        kicker="Shukran Hajj Umrah · Accounting Settings"
+        kicker="Shukran Air International · Accounting Settings"
         title="Accounting Settings & Policy Management"
         subtitle="Approved revenue recognition policy per service, with read-only status of accounting policies that are not implemented yet."
         actions={

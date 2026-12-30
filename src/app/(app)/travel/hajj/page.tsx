@@ -29,7 +29,7 @@ import { AlertBanner, EmptyState, Field, Modal, TableSkeleton } from "@/componen
 import { PaymentAccountFields } from "@/components/travel/PaymentAccountFields";
 import { fmtDate, moneyTk, newIdempotencyKey } from "@/components/travel/TravelUI";
 import { costComponentsPayload, emptyCostComponents, PackageCostingFields, type CostComponentForm } from "@/components/travel/PackageCostingFields";
-import { BRAND } from "@/lib/brand";
+import { BRAND, DUAL_LOGO_PRINT_HTML } from "@/lib/brand";
 
 type Installment = {
   _id?: string;
@@ -547,7 +547,7 @@ export default function HajjManagementPage() {
       .join("");
     const html = `<!doctype html><html><head><meta charset="utf-8"><title>Hajj Dossier — ${escapeHtml(pax?.fullName || "")}</title>
       <style>body{font-family:Arial;margin:18px;color:#0f172a}.head{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0b1120;padding-bottom:10px}h1{font-size:18px;margin:6px 0 2px}.sub{font-size:11px;color:#475569;margin-bottom:12px}table{width:100%;border-collapse:collapse;font-size:10.5px;margin-bottom:12px}th,td{border:1px solid #cbd5e1;padding:4px 6px;text-align:left}th{background:#f1f5f9}.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:11px;margin-bottom:10px}.box{border:1px solid #cbd5e1;border-radius:6px;padding:8px}@page{size:A4;margin:10mm}</style></head><body>
-      <div class="head"><img src="${escapeHtml(BRAND.logoPath)}" style="height:52px" alt="logo"/><div style="text-align:right"><strong>${escapeHtml(BRAND.company)}</strong><br/><span>${escapeHtml(BRAND.documentTagline)}</span></div></div>
+      <div class="head">${DUAL_LOGO_PRINT_HTML}<div style="text-align:right"><strong>${escapeHtml(BRAND.company)}</strong><br/><span>${escapeHtml(BRAND.documentTagline)}</span></div></div>
       <h1>Hajj Dossier — ${escapeHtml(pax?.fullName || "")}</h1>
       <p class="sub">Passport ${escapeHtml(pax?.passportNumber || "")} · ${escapeHtml(reg.seasonId?.title || "")} · ${escapeHtml(reg.packageName)}${reg.govtRef ? ` · Govt Ref ${escapeHtml(reg.govtRef)}` : ""}${agent ? ` · Agent ${escapeHtml(agent)}` : ""}</p>
       <div class="grid">
@@ -586,7 +586,7 @@ export default function HajjManagementPage() {
           <div className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full opacity-40 blur-3xl" style={{ background: "radial-gradient(circle, #B45309 0%, transparent 70%)" }} />
           <div className="relative flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-[0.7rem] font-bold uppercase tracking-[0.18em] text-[#FBBF24]">SHUKRAN HAJJ UMRAH · HAJJ OPERATIONS</p>
+              <p className="text-[0.7rem] font-bold uppercase tracking-[0.18em] text-[#FBBF24]">SHUKRAN AIR INTERNATIONAL · HAJJ OPERATIONS</p>
               <h1 className="mt-1 flex items-center gap-2 text-xl font-extrabold tracking-tight text-white sm:text-2xl">
                 <Landmark className="h-5 w-5 text-[#FBBF24]" /> Hajj Registrations &amp; Annual Registry
               </h1>

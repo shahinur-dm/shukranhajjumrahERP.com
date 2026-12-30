@@ -182,7 +182,7 @@ export default function AccountingControlsPage() {
   return (
     <div className="gp-desk">
       <PageHeader
-        kicker="Shukran Hajj Umrah · Accounting Controls"
+        kicker="Shukran Air International · Accounting Controls"
         title="Accounting Controls"
         subtitle="Financial period locking, read-only payroll/office-expense posting and paid-commission recovery."
         actions={<div className="flex flex-wrap gap-2"><Link href="/travel/accounting-dashboard" className="gp-btn gp-btn-ghost">Dashboard</Link><a href="#payment-accounts" className="gp-btn gp-btn-ghost">Payment Accounts</a><Link href="/travel/opening-balances" className="gp-btn gp-btn-ghost">Opening Balances</Link><Link href="/travel/reconciliation" className="gp-btn gp-btn-ghost">Reconciliation</Link><Link href="/travel/legacy-reconciliation" className="gp-btn gp-btn-ghost">Legacy Center</Link><Link href="/travel/chart-of-accounts" className="gp-btn gp-btn-ghost">Chart of Accounts</Link><Link href="/travel/cost-estimates" className="gp-btn gp-btn-ghost">Estimated vs Actual</Link><Link href="/travel/sales-bridge" className="gp-btn gp-btn-ghost">Sales Bridge</Link><Link href="/travel/accounting-readiness" className="gp-btn gp-btn-ghost">Readiness Center</Link><Link href="/travel/accounting-settings" className="gp-btn gp-btn-ghost">Accounting Settings</Link><Link href="/travel/finance" className="gp-btn gp-btn-ghost"><ArrowLeft className="h-4 w-4" /> Finance</Link></div>}

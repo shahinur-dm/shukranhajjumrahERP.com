@@ -28,7 +28,7 @@ import {
 import { AlertBanner, EmptyState, Field, Modal, TableSkeleton } from "@/components/ui";
 import { fmtDate, moneyTk } from "@/components/travel/TravelUI";
 import { costComponentsPayload, emptyCostComponents, PackageCostingFields, type CostComponentForm } from "@/components/travel/PackageCostingFields";
-import { BRAND } from "@/lib/brand";
+import { BRAND, DUAL_LOGO_PRINT_HTML } from "@/lib/brand";
 import PassengerSearchSelect, { type ActiveMembershipLite, type PassengerLite } from "@/components/travel/PassengerSearchSelect";
 import RecordPaymentModal, { type PayInvoiceLike } from "@/components/travel/RecordPaymentModal";
 import GroupFlightsTab from "@/components/travel/group/GroupFlightsTab";
@@ -628,7 +628,7 @@ export default function UmrahGroupsPage() {
       .join("");
     const html = `<!doctype html><html><head><meta charset="utf-8"><title>Umrah Passenger Manifest — ${escapeHtml(data.group.groupName)}</title>
       <style>body{font-family:Arial;margin:18px;color:#0f172a}.head{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0b1120;padding-bottom:10px}h1{font-size:18px;margin:6px 0 2px}.sub{font-size:11px;color:#475569;margin-bottom:12px}table{width:100%;border-collapse:collapse;font-size:10.5px}th,td{border:1px solid #cbd5e1;padding:4px 6px;text-align:left}th{background:#f1f5f9}thead{display:table-header-group}tr{page-break-inside:avoid}@page{size:A4 portrait;margin:10mm}</style></head><body>
-      <div class="head"><img src="${escapeHtml(BRAND.logoPath)}" style="height:52px" alt="logo"/><div style="text-align:right"><strong>${escapeHtml(BRAND.company)}</strong><br/><span>${escapeHtml(BRAND.documentTagline)}</span></div></div>
+      <div class="head">${DUAL_LOGO_PRINT_HTML}<div style="text-align:right"><strong>${escapeHtml(BRAND.company)}</strong><br/><span>${escapeHtml(BRAND.documentTagline)}</span></div></div>
       <h1>Umrah Passenger Manifest — ${escapeHtml(data.group.groupName)}</h1>
       <p class="sub">${escapeHtml(data.group.groupCode)} · ${escapeHtml(data.group.packageName)} · Travel ${escapeHtml(data.group.travelMonth)}${data.group.departureDate ? ` · ${escapeHtml(fmtDate(data.group.departureDate))}${data.group.returnDate ? ` → ${escapeHtml(fmtDate(data.group.returnDate))}` : ""}` : ""} · ${data.summary.occupiedSeats}/${data.group.paxLimit} seats · ${escapeHtml(data.group.airline || "Airline not set")}</p>
       <table><thead><tr><th>#</th><th>Passenger</th><th>PAX Code</th><th>Passport</th><th>Passport Expiry</th><th>Sub-package</th><th>Mobile</th><th>Agreed Price</th></tr></thead><tbody>${rows || '<tr><td colspan="8">No members yet.</td></tr>'}</tbody></table>
@@ -707,7 +707,7 @@ export default function UmrahGroupsPage() {
           <div className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full opacity-40 blur-3xl" style={{ background: "radial-gradient(circle, #0EA5E9 0%, transparent 70%)" }} />
           <div className="relative flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-[0.7rem] font-bold uppercase tracking-[0.18em] text-[#38BDF8]">SHUKRAN HAJJ UMRAH · UMRAH OPERATIONS</p>
+              <p className="text-[0.7rem] font-bold uppercase tracking-[0.18em] text-[#38BDF8]">SHUKRAN AIR INTERNATIONAL · UMRAH OPERATIONS</p>
               <h1 className="mt-1 flex items-center gap-2 text-xl font-extrabold tracking-tight text-white sm:text-2xl">
                 <Users className="h-5 w-5 text-[#38BDF8]" /> Umrah Groups &amp; Seat Tracker
               </h1>

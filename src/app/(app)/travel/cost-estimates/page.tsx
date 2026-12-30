@@ -945,7 +945,7 @@ export default function CostEstimatesPage() {
   return (
     <div className="gp-desk">
       <PageHeader
-        kicker="Shukran Hajj Umrah · Accounting"
+        kicker="Shukran Air International · Accounting"
         title="Estimated vs Actual Profitability"
         subtitle="Invoice-level estimated cost baselines compared with database-derived actual costs, recognized revenue, deferred revenue and margin. Only approved current estimates create variance."
         actions={

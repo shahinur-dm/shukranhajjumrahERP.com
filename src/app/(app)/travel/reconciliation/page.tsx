@@ -141,7 +141,7 @@ export default function ReconciliationPage() {
   return (
     <div className="gp-desk">
       <PageHeader
-        kicker="Shukran Hajj Umrah · Accounting"
+        kicker="Shukran Air International · Accounting"
         title="Cash, Bank & Mobile Banking Reconciliation"
         subtitle="Journal-derived GL (authoritative) reconciled to every wallet account with unmatched transactions, duplicate checks and independent approval."
         actions={<Link href="/travel/accounting-controls" className="gp-btn gp-btn-ghost"><ArrowLeft className="h-4 w-4" /> Controls</Link>}

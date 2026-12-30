@@ -278,7 +278,7 @@ export async function runShukranDemoSeed(opts: DemoSeedOptions = {}) {
   let business = await Business.findOne();
   if (!business) {
     business = await Business.create({
-      name: "Shukran Hajj Umrah",
+      name: "Shukran Air International",
       nameBn: "শুকরান হজ্জ ওমরাহ",
       phone: "01798880111",
       email: "info@shukranhajjumrah.com",
@@ -645,7 +645,7 @@ export async function runShukranDemoSeed(opts: DemoSeedOptions = {}) {
       trainingWorkshop: true,
       sourceUrl: "https://shukranhajjumrah.com/",
       retrievedDate: "2026-12-05",
-      notes: "[DEMO] Linked to official Shukran Hajj Umrah reference catalog",
+      notes: "[DEMO] Linked to official Shukran Air International reference catalog",
       isDemoData: true,
       demoSeedTag: DEMO_SEED_TAG,
       createdBy: adminUser._id,
@@ -1641,7 +1641,7 @@ export async function runShukranDemoSeed(opts: DemoSeedOptions = {}) {
     entityType: "System",
     entityId: DEMO_SEED_TAG,
     action: "seed_complete",
-    summary: "Seeded complete isolated Shukran Hajj Umrah ERP demo dataset",
+    summary: "Seeded complete isolated Shukran Air International ERP demo dataset",
     actorId: adminUser._id,
     actorName: adminUser.name,
   });

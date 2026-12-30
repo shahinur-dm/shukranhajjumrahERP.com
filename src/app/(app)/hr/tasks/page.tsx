@@ -151,7 +151,7 @@ export default function HrTasksPage() {
     const dueStr = task.dueDate ? formatDateBD(task.dueDate, "en") : "As soon as possible";
     const text = [
       `Assalamu Alaikum *${task.employeeName || "Team"}*,`,
-      `You have a new task assigned in *Shukran Hajj Umrah ERP*:`,
+      `You have a new task assigned in *Shukran Air International ERP*:`,
       ``,
       `*Task:* ${task.title}`,
       `*Category:* ${task.category || "General"}`,

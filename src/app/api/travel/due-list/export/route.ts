@@ -112,9 +112,9 @@ export async function GET(req: NextRequest) {
 
   if (format === "xlsx") {
     const wb = new ExcelJS.Workbook();
-    wb.creator = "Shukran Hajj Umrah ERP";
+    wb.creator = "Shukran Air International ERP";
     const ws = wb.addWorksheet(report === "service" ? "Service Summary" : report === "agent" ? "Agent Summary" : "Due List");
-    ws.addRow([`Shukran Hajj Umrah — Master Due List${report === "service" ? " (Service Summary)" : report === "agent" ? " (Grouped by Agent)" : ""}`]);
+    ws.addRow([`Shukran Air International — Master Due List${report === "service" ? " (Service Summary)" : report === "agent" ? " (Grouped by Agent)" : ""}`]);
     ws.addRow([`As of ${payload.reconciliation.businessDate} · Source: ${payload.reconciliation.source}`]);
     ws.addRow([]);
     ws.addRow(header);

@@ -414,7 +414,7 @@ export default function SmartDynamicInvoicesPage() {
       />
       <div className="no-print">
         <PageHeader
-          kicker={bn ? "শুকরান হজ্ব ওমরাহ · মডিউল ৬" : "Shukran Hajj Umrah · Module 6"}
+          kicker={bn ? "শুকরান এয়ার ইন্টারন্যাশনাল · মডিউল ৬" : "Shukran Air International · Module 6"}
           title={bn ? "স্মার্ট ডাইনামিক ইনভয়েস" : "Smart Dynamic Invoice"}
           subtitle="Service-driven billing for Air Ticket, Umrah, Hajj, Visa, Hotel, Medical, BMET & custom purposes."
           actions={

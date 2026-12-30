@@ -42,7 +42,7 @@ import {
 import { AlertBanner, EmptyState, Field, Modal, TableSkeleton } from "@/components/ui";
 import { PaymentAccountFields } from "@/components/travel/PaymentAccountFields";
 import { fmtDate, newIdempotencyKey } from "@/components/travel/TravelUI";
-import { BRAND } from "@/lib/brand";
+import { BRAND, DUAL_LOGO_PRINT_HTML } from "@/lib/brand";
 import { buildWhatsAppUrl } from "@/lib/crm-contact-links";
 import { DUE_CATEGORIES, type DueCategoryKey } from "@/lib/travel/due-categories";
 import type { DueKpis, DueRow } from "@/lib/travel/due-list";
@@ -209,7 +209,7 @@ function dueTableHtml(rows: DueRow[], title: string, subtitle: string) {
       .totals{margin-top:8px;font-size:12px;font-weight:700;text-align:right}
       @page{size:A4 landscape;margin:10mm}
     </style></head><body>
-    <div class="head"><img src="${escapeHtml(BRAND.logoPath)}" alt="logo"/><div style="text-align:right"><strong>${escapeHtml(BRAND.company)}</strong><br/><span>${escapeHtml(BRAND.documentTagline)}</span></div></div>
+    <div class="head">${DUAL_LOGO_PRINT_HTML}<div style="text-align:right"><strong>${escapeHtml(BRAND.company)}</strong><br/><span>${escapeHtml(BRAND.documentTagline)}</span></div></div>
     <h1>${escapeHtml(title)}</h1>
     <p class="sub">${escapeHtml(subtitle)} · Printed ${escapeHtml(new Date().toLocaleString())}</p>
     <table><thead><tr><th>Ref / Inv</th><th>Category</th><th>Type</th><th>Debtor</th><th>Passenger</th><th>PAX</th><th>Group / Route</th><th>Billed</th><th>Received</th><th>Outstanding</th><th>Due</th><th>Aging</th><th>Departure</th><th>Status</th></tr></thead>
@@ -276,7 +276,7 @@ function DueRowsTable({
                 const isTicket = r.entrySource === "air_ticket";
                 const waHref = buildWhatsAppUrl(
                   r.mobile,
-                  `Assalamu Alaikum ${r.debtorName}, friendly reminder from Shukran Hajj Umrah ERP: ${r.purposeName} (${r.invoiceNo}) has an outstanding balance of ${money(r.outstandingAmount)}.${r.nextDepartureAt ? ` Scheduled travel: ${fmtDate(r.nextDepartureAt)}.` : ""}`,
+                  `Assalamu Alaikum ${r.debtorName}, friendly reminder from Shukran Air International ERP: ${r.purposeName} (${r.invoiceNo}) has an outstanding balance of ${money(r.outstandingAmount)}.${r.nextDepartureAt ? ` Scheduled travel: ${fmtDate(r.nextDepartureAt)}.` : ""}`,
                 );
 
                 return (
@@ -841,7 +841,7 @@ export default function DueListClient() {
   const reminderWaHref = firstContactable
     ? buildWhatsAppUrl(
         firstContactable.mobile,
-        `Assalamu Alaikum ${firstContactable.debtorName}, reminder regarding your ${firstContactable.purposeName} (${firstContactable.invoiceNo}) outstanding balance of ${money(firstContactable.outstandingAmount)}. Thank you — Shukran Hajj Umrah.`,
+        `Assalamu Alaikum ${firstContactable.debtorName}, reminder regarding your ${firstContactable.purposeName} (${firstContactable.invoiceNo}) outstanding balance of ${money(firstContactable.outstandingAmount)}. Thank you — Shukran Air International.`,
       )
     : "";
 
@@ -879,7 +879,7 @@ export default function DueListClient() {
           <div>
             <div className="flex items-center gap-2">
               <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 border border-emerald-200">
-                SHUKRAN HAJJ UMRAH · LIVE LEDGER
+                SHUKRAN AIR INTERNATIONAL · LIVE LEDGER
               </span>
               <span className="text-[11px] font-semibold text-slate-400">
                 {reconciliation ? `Business Date: ${reconciliation.businessDate}` : "Real-time Receivables"}

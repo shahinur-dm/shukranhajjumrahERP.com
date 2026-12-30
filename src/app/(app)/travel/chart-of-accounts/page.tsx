@@ -377,7 +377,7 @@ export default function ChartOfAccountsPage() {
   return (
     <div className="gp-desk">
       <PageHeader
-        kicker="Shukran Hajj Umrah · Accounting"
+        kicker="Shukran Air International · Accounting"
         title="Chart of Accounts"
         subtitle="Ledger hierarchy, opening balances, posting flags and the default travel accounting template."
         stats={

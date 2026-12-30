@@ -43,7 +43,7 @@ const SAMPLE: Record<string, string> = {
   arrival_airport: "JED",
   route: "DAC → JED",
   group_name: "Test Group",
-  company_name: "Shukran Hajj Umrah",
+  company_name: "Shukran Air International",
   office_phone: "—",
 };
 

@@ -530,7 +530,7 @@ function TicketProcessingModalInner({
         <div className="flex shrink-0 items-center justify-between bg-[#0B0F19] px-6 py-4 text-white border-b border-[#1E293B]">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#38BDF8]">
-              Shukran Hajj Umrah ERP
+              Shukran Air International ERP
             </p>
             <h2 id="ticket-modal-title" className="mt-0.5 text-lg font-extrabold tracking-tight text-white">
               Ticket Processing — {initial.paxName}

@@ -296,7 +296,7 @@ function PendingWorkInner() {
       />
 
       <PageHeader
-        kicker="SHUKRAN HAJJ UMRAH · OPERATIONS"
+        kicker="SHUKRAN AIR INTERNATIONAL · OPERATIONS"
         title="Pending Work Tracker"
         subtitle="Track all open passenger processing stages across Medical, TTC, Finger, BMET Clearance, and Air Ticket with live status updates."
         stats={[

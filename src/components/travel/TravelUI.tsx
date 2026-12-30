@@ -1,6 +1,7 @@
 "use client";
 
 import { BRAND } from "@/lib/brand";
+import { DualBrandLogos } from "@/components/BrandLogo";
 import { cn } from "@/lib/utils";
 
 export function moneyTk(amount: unknown) {
@@ -70,25 +71,42 @@ export function TravelStatusBadge({
 export function TravelPrintLetterhead({
   title,
   subtitle,
+  centerTitle,
+  centerSubtitle,
 }: {
-  title: string;
+  title?: string;
   subtitle?: string;
+  centerTitle?: string;
+  centerSubtitle?: string;
 }) {
   return (
-    <div className="hidden print:flex items-center justify-between border-b-2 border-[#0B0F19] pb-3 mb-4">
-      <div className="flex items-center gap-3">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={BRAND.logoPath} alt={BRAND.appName} className="h-16 w-auto object-contain" />
-        <div>
-          <p className="text-lg font-extrabold tracking-tight text-[#0B0F19]">{BRAND.company}</p>
-          <p className="text-[11px] font-semibold text-[#0284C7]">{BRAND.documentTagline}</p>
+    <div className="hidden print:block mb-4">
+      <div className="flex items-center justify-between gap-4 border-b-2 border-[#0B0F19] pb-3">
+        <div className="flex items-center">
+          <DualBrandLogos size="invoice" className="h-14 w-auto bg-white" />
+        </div>
+        <div className="text-right">
+          {title ? (
+            <>
+              <p className="text-sm font-extrabold text-[#0B0F19]">{BRAND.company}</p>
+              <p className="text-base font-extrabold uppercase text-[#0B0F19]">{title}</p>
+              {subtitle ? <p className="text-xs text-[#475569]">{subtitle}</p> : null}
+            </>
+          ) : (
+            <>
+              <p className="text-base font-extrabold tracking-tight text-[#0B0F19]">{BRAND.company}</p>
+              <p className="text-[11px] font-semibold text-[#0284C7]">{BRAND.documentTagline}</p>
+            </>
+          )}
+          <p className="text-[11px] text-[#475569]">Printed: {fmtDate(new Date())}</p>
         </div>
       </div>
-      <div className="text-right">
-        <p className="text-base font-extrabold uppercase text-[#0B0F19]">{title}</p>
-        {subtitle ? <p className="text-xs text-[#475569]">{subtitle}</p> : null}
-        <p className="text-[11px] text-[#475569]">Printed: {fmtDate(new Date())}</p>
-      </div>
+      {centerTitle ? (
+        <div className="mt-3 text-center">
+          <h1 className="text-lg font-black uppercase tracking-wide text-[#0B0F19]">{centerTitle}</h1>
+          {centerSubtitle ? <p className="text-xs font-semibold text-[#475569]">{centerSubtitle}</p> : null}
+        </div>
+      ) : null}
     </div>
   );
 }

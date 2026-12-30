@@ -161,7 +161,7 @@ export default function SharedInvoicesPage() {
   return (
     <div className="gp-desk">
       <PageHeader
-        kicker="Shukran Hajj Umrah · Accounting"
+        kicker="Shukran Air International · Accounting"
         title="Shared Invoices"
         subtitle="One invoice for multiple passengers with passenger-wise rates, discounts, payments, refunds and outstanding balances."
         actions={
