@@ -86,24 +86,17 @@ export default function PassengerSearchSelect({
     return () => document.removeEventListener("mousedown", onDocDown);
   }, []);
 
-  // Debounced server-side search.
+  // Debounced server-side search (loads initial list even when query is empty).
   useEffect(() => {
     if (!open) return;
     const text = query.trim();
-    if (text.length < 2) {
-      const t = setTimeout(() => {
-        setResults([]);
-        setLoading(false);
-      }, 0);
-      return () => clearTimeout(t);
-    }
     const timer = setTimeout(async () => {
       const requestId = ++requestRef.current;
       setLoading(true);
       setError("");
       try {
         const q = normalizeMobileQuery(text);
-        const res = await fetch(`/api/travel/passengers?limit=8&q=${encodeURIComponent(q)}`, { cache: "no-store" });
+        const res = await fetch(`/api/travel/passengers?limit=20&q=${encodeURIComponent(q)}`, { cache: "no-store" });
         const json = await res.json().catch(() => ({}));
         if (requestId !== requestRef.current) return;
         if (!res.ok) throw new Error(json.message || "Passenger search failed.");
@@ -128,7 +121,7 @@ export default function PassengerSearchSelect({
       } finally {
         if (requestId === requestRef.current) setLoading(false);
       }
-    }, 260);
+    }, text ? 220 : 0);
     return () => clearTimeout(timer);
   }, [query, open]);
 
@@ -214,9 +207,7 @@ export default function PassengerSearchSelect({
 
       {open ? (
         <div className="absolute left-0 right-0 z-40 mt-1 max-h-72 overflow-auto rounded-xl border border-[#CBD5E1] bg-white shadow-xl" role="listbox" id="passenger-search-listbox">
-          {query.trim().length < 2 && !selectedId ? (
-            <p className="px-3 py-3 text-xs text-[#64748B]">Type at least 2 characters to search by name, passport, mobile or PAX code.</p>
-          ) : loading ? (
+          {loading ? (
             <p className="px-3 py-3 text-xs text-[#64748B]">Searching…</p>
           ) : error ? (
             <p className="px-3 py-3 text-xs font-semibold text-rose-700">{error}</p>

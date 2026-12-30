@@ -242,7 +242,6 @@ export default function UmrahGroupsPage() {
     notes: "",
   });
   const [createCosts, setCreateCosts] = useState<CostComponentForm[]>(emptyCostComponents);
-  const [editCosts, setEditCosts] = useState<CostComponentForm[]>(emptyCostComponents);
 
   const [detail, setDetail] = useState<DetailData | null>(null);
   const [detailTab, setDetailTab] = useState<(typeof TABS)[number]>("Overview");
@@ -457,13 +456,6 @@ export default function UmrahGroupsPage() {
       madinahHotel: group.madinahHotel || "",
       notes: group.notes || "",
     });
-    const saved = Array.isArray((group as GroupRow & { costComponents?: Array<{ key?: string; amount?: number; basis?: CostComponentForm["basis"]; quantity?: number }> }).costComponents)
-      ? (group as GroupRow & { costComponents?: Array<{ key?: string; amount?: number; basis?: CostComponentForm["basis"]; quantity?: number }> }).costComponents || []
-      : [];
-    setEditCosts(emptyCostComponents().map((row) => {
-      const match = saved.find((item) => item.key === row.key);
-      return match ? { ...row, amount: String(match.amount ?? ""), basis: match.basis || row.basis, quantity: String(match.quantity ?? 1) } : row;
-    }));
     setEditOpen(true);
   }
 
@@ -479,7 +471,6 @@ export default function UmrahGroupsPage() {
           ...editForm,
           packagePrice: Number(editForm.packagePrice || 0),
           paxLimit: Number(editForm.paxLimit || 1),
-          costComponents: costComponentsPayload(editCosts),
         }),
       });
       const json = await res.json().catch(() => ({}));
@@ -1069,48 +1060,62 @@ export default function UmrahGroupsPage() {
 
             {activeTab === "Members" ? (
               <div className="space-y-2">
-                {detail.canManage && detail.group.isActive !== false ? (
-                  <form onSubmit={assignPassenger} className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
-                    <p className="mb-2 flex items-center gap-1 text-xs font-extrabold text-[#0F172A]"><UserPlus className="h-3.5 w-3.5 text-[#0284C7]" /> Add Member</p>
-                    <div className="grid gap-2 sm:grid-cols-4">
-                      <div className="sm:col-span-2">
-                        <Field label="Passenger">
-                          <PassengerSearchSelect
-                            selectedId={assignForm.passengerId}
-                            selectedLabel={selectedPax ? `${selectedPax.fullName} · ${selectedPax.paxCode || "No PAX"}` : ""}
-                            onSelect={(p) => {
-                              setSelectedPax(p);
-                              setAssignForm((f) => ({ ...f, passengerId: p._id }));
-                            }}
-                            onClear={() => {
-                              setSelectedPax(null);
-                              setAssignForm((f) => ({ ...f, passengerId: "" }));
-                            }}
-                            onBlocked={(p, membership) => setBlocked({ passenger: p, membership })}
-                            placeholder="Search name, passport, mobile or PAX code..."
-                          />
-                        </Field>
+                {detail.canManage ? (
+                  detail.group.isActive !== false ? (
+                    <form onSubmit={assignPassenger} className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+                      <p className="mb-2 flex items-center gap-1 text-xs font-extrabold text-[#0F172A]"><UserPlus className="h-3.5 w-3.5 text-[#0284C7]" /> Add Member</p>
+                      <div className="grid gap-2 sm:grid-cols-4">
+                        <div className="sm:col-span-2">
+                          <Field label="Passenger">
+                            <PassengerSearchSelect
+                              selectedId={assignForm.passengerId}
+                              selectedLabel={selectedPax ? `${selectedPax.fullName} · ${selectedPax.paxCode || "No PAX"}` : ""}
+                              onSelect={(p) => {
+                                setSelectedPax(p);
+                                setAssignForm((f) => ({ ...f, passengerId: p._id }));
+                              }}
+                              onClear={() => {
+                                setSelectedPax(null);
+                                setAssignForm((f) => ({ ...f, passengerId: "" }));
+                              }}
+                              onBlocked={(p, membership) => setBlocked({ passenger: p, membership })}
+                              placeholder="Search passenger by name, passport, mobile or PAX code..."
+                            />
+                          </Field>
+                        </div>
+                        <Field label="Sub-package"><input className="gp-input" value={assignForm.packageSubOption} onChange={(e) => setAssignForm({ ...assignForm, packageSubOption: e.target.value })} placeholder="Optional" /></Field>
+                        <Field label="Agreed Price (BDT)"><input type="number" min="0" step="0.01" className="gp-input" value={assignForm.agreedPrice} onChange={(e) => setAssignForm({ ...assignForm, agreedPrice: e.target.value })} /></Field>
                       </div>
-                      <Field label="Sub-package"><input className="gp-input" value={assignForm.packageSubOption} onChange={(e) => setAssignForm({ ...assignForm, packageSubOption: e.target.value })} placeholder="Optional" /></Field>
-                      <Field label="Agreed Price (BDT)"><input type="number" min="0" step="0.01" className="gp-input" value={assignForm.agreedPrice} onChange={(e) => setAssignForm({ ...assignForm, agreedPrice: e.target.value })} /></Field>
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <span className="font-semibold text-[#475569]">
+                          {selectedPassenger ? `${selectedPassenger.fullName} · ${selectedPassenger.paxCode || "No PAX"}` : "Select a passenger"}
+                          {" "}· After saving: {detail.summary.occupiedSeats + 1}/{detail.group.paxLimit} booked, {expectedRemaining} available
+                        </span>
+                        <button type="submit" disabled={assigning || detail.summary.availableSeats <= 0} className="gp-btn gp-btn-primary text-xs" title={detail.summary.availableSeats <= 0 ? "Group capacity is full" : "Assign passenger"}>
+                          {assigning ? "Assigning..." : detail.summary.availableSeats <= 0 ? "Group Full" : "Assign & Generate Invoice"}
+                        </button>
+                      </div>
+                      <p className="mt-1 text-[10px] text-[#64748B]">Existing automatic group invoice generation is used — no additional invoice is created by this screen.</p>
+                    </form>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                      <div>
+                        <p className="font-extrabold">Group is currently Inactive — member assignment is paused</p>
+                        <p className="mt-0.5 text-[11px] text-amber-800">Activate this Umrah group to search and add new passengers into it.</p>
+                      </div>
+                      {isAdmin ? (
+                        <button type="button" className="gp-btn gp-btn-primary text-xs" onClick={() => void toggleActive(detail.group)}>
+                          Activate Group to Add Members
+                        </button>
+                      ) : null}
                     </div>
-                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                      <span className="font-semibold text-[#475569]">
-                        {selectedPassenger ? `${selectedPassenger.fullName} · ${selectedPassenger.paxCode || "No PAX"}` : "Select a passenger"}
-                        {" "}· After saving: {detail.summary.occupiedSeats + 1}/{detail.group.paxLimit} booked, {expectedRemaining} available
-                      </span>
-                      <button type="submit" disabled={assigning || detail.summary.availableSeats <= 0} className="gp-btn gp-btn-primary text-xs" title={detail.summary.availableSeats <= 0 ? "Group capacity is full" : "Assign passenger"}>
-                        {assigning ? "Assigning..." : detail.summary.availableSeats <= 0 ? "Group Full" : "Assign & Generate Invoice"}
-                      </button>
-                    </div>
-                    <p className="mt-1 text-[10px] text-[#64748B]">Existing automatic group invoice generation is used — no additional invoice is created by this screen.</p>
-                  </form>
+                  )
                 ) : null}
 
                 <div className="rounded-xl border border-[#E2E8F0] bg-white p-2">
                   <div className="relative">
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]" />
-                    <input className="gp-input gp-input-icon-left" value={memberSearch} onChange={(e) => setMemberSearch(e.target.value)} placeholder="Search members by name, PAX code or passport..." aria-label="Search members" />
+                    <input className="gp-input gp-input-icon-left" value={memberSearch} onChange={(e) => setMemberSearch(e.target.value)} placeholder="Filter added group members below by name, PAX code or passport..." aria-label="Filter added group members" />
                   </div>
                 </div>
 
@@ -1419,8 +1424,6 @@ export default function UmrahGroupsPage() {
           <Field label="Makkah Hotel"><input className="gp-input" value={editForm.makkahHotel || ""} onChange={(e) => setEditForm({ ...editForm, makkahHotel: e.target.value })} /></Field>
           <Field label="Madinah Hotel"><input className="gp-input" value={editForm.madinahHotel || ""} onChange={(e) => setEditForm({ ...editForm, madinahHotel: e.target.value })} /></Field>
           <Field label="Notes"><input className="gp-input sm:col-span-2" value={editForm.notes || ""} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} /></Field>
-          <PackageCostingFields rows={editCosts} onChange={setEditCosts} />
-          <p className="text-[11px] text-[#64748B] sm:col-span-2">Changing the package price does not change historical invoices or already agreed member prices.</p>
           <div className="flex justify-end gap-2 sm:col-span-2">
             <button type="button" className="gp-btn gp-btn-ghost" onClick={() => setEditOpen(false)}>Cancel</button>
             <button type="submit" disabled={editBusy} className="gp-btn gp-btn-primary">{editBusy ? "Saving..." : "Save Changes"}</button>

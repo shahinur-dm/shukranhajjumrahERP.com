@@ -26,11 +26,12 @@ export async function GET(req: NextRequest) {
 
   const filter: Record<string, unknown> = { isDeleted: false };
   if (q) {
+    const safeQ = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     filter.$or = [
-      { fullName: { $regex: q, $options: "i" } },
-      { passportNumber: { $regex: q, $options: "i" } },
-      { mobile: { $regex: q, $options: "i" } },
-      { paxCode: { $regex: q, $options: "i" } },
+      { fullName: { $regex: safeQ, $options: "i" } },
+      { passportNumber: { $regex: safeQ, $options: "i" } },
+      { mobile: { $regex: safeQ, $options: "i" } },
+      { paxCode: { $regex: safeQ, $options: "i" } },
     ];
   }
   if (originalStatus) filter.originalPassportStatus = originalStatus;
